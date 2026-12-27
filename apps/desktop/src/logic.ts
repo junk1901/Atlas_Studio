@@ -303,6 +303,12 @@ export function measuredText(recipe: Recipe | null): string | null {
   return `${what} 실제 모델에서 잰 것이고, AI가 짐작한 것이 아닙니다.`;
 }
 
+/** 보여 줄 동작의 차례. 아직 고르지 않았으면(undefined) 첫 동작, null이면 멈춘 자세다. */
+export const clipOf = (
+  chosen: number | null | undefined,
+  clips: Clip[] | undefined,
+) => (chosen === undefined ? (clips?.length ? 0 : null) : chosen);
+
 export const clipText = (c: Clip) =>
   `${c.name || "이름 없음"} ${Number((c.duration_ms / 1000).toFixed(1))}초`;
 
@@ -540,6 +546,13 @@ export const jobProgress = (j: Job, event: JobEvent | null | undefined) =>
   isActive(j.state) && event?.job_id === j.id
     ? { done: event.done, total: event.total }
     : { done: j.succeeded + j.failed, total: j.total };
+/** Blender로 바꾸는 동안 지금 하는 일. 처음 소식이 오기 전에는 Blender가 켜지고 파일을 읽는 중이다. */
+export const stepText = (e: JobEvent | null | undefined) =>
+  e?.step
+    ? `${e.step}.${e.total > 1 ? ` (${e.done}/${e.total})` : ""}`
+    : "Blender를 켜고 파일을 읽고 있습니다.";
+export const elapsedText = (seconds: number) =>
+  `${seconds >= 60 ? `${Math.floor(seconds / 60)}분 ` : ""}${seconds % 60}초 지남`;
 /** 파일 하나를 알릴 것 없이 가져왔을 때, 새로 만든 에셋. 연 화면에서도 보이는 알림은 세지 않는다. */
 export function onlyMade(items: JobItem[] | undefined): string | null {
   const [item, ...more] = items ?? [];

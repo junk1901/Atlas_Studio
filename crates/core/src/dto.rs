@@ -272,6 +272,8 @@ pub struct JobEvent {
     /// 끝난 항목 수. 실패한 항목도 센다. 항목이 하나면 그 안에서 끝난 몫일 수 있다(그림 96장 가운데 40장).
     pub done: u32,
     pub total: u32,
+    /// 지금 하는 일. 여러 일을 차례로 하는 작업에만 있고, 일마다 `done`과 `total`을 새로 센다.
+    pub step: Option<String>,
 }
 
 /// 묶음의 그림을 견준 결과. 어느 방향인지는 `findings`의 `evidence.azimuths`에 있다.

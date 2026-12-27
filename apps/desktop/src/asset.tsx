@@ -32,6 +32,7 @@ import {
   approvalProblem,
   baseOf,
   CATEGORY,
+  clipOf,
   deletedText,
   drawable,
   fileSize,
@@ -241,7 +242,9 @@ function Detail(
   const left = revisions.find(
     (r) => r.id === leftId && r.id !== right?.id && isImage(r),
   );
-  const [clip, setClip] = useState(right?.model?.clips.length ? 0 : null);
+  // 새 결과를 고를 때 그 결과의 정보가 아직 없을 수 있어, 첫 동작은 그릴 때 정한다.
+  const [chosenClip, setClip] = useState<number | null>();
+  const clip = clipOf(chosenClip, right?.model?.clips);
   const image = right !== undefined && isImage(right);
   const sheet = useSheet(image ? right.id : null).data;
   const [tag, setTag] = useState<string | null>(null);
@@ -276,8 +279,7 @@ function Detail(
     setFlat(false);
     setTag(null);
     setRight(id);
-    const model = revisions.find((r) => r.id === id)?.model;
-    if (model) setClip(model.clips.length ? 0 : null);
+    setClip(undefined);
   };
   // 가장 새 결과를 보고 있었으면 그다음 결과도 저절로 연다. 옛 결과를 골라 보는 중이면 그대로 둔다.
   const newest = useRef(row.revision_id);

@@ -1,6 +1,6 @@
 // 3D 모델을 표준 좌표의 GLB로 맞추고, 방향마다 그림으로 그린다.
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import type { ModelInfo } from "./bindings/ModelInfo";
 import type { Project } from "./bindings/Project";
 import type { RenderLook } from "./bindings/RenderLook";
@@ -9,6 +9,7 @@ import { useProgress, useRevisionJob } from "./data";
 import { ipc } from "./ipc";
 import {
   clipText,
+  elapsedText,
   type Fitting,
   fitted,
   heightOf,
@@ -16,6 +17,7 @@ import {
   LOOKS,
   quickFit,
   sizeText,
+  stepText,
 } from "./logic";
 import { cameraText, PresetDialog, useProjectPreset } from "./preset";
 import {
@@ -71,7 +73,7 @@ export function NormalizePanel(props: {
   });
   // 뼈가 있는 캐릭터는 만든 사람이 두 발 사이를 원점으로 잡아 둔 경우가 많다.
   const [center, setCenter] = useState(model.bones === 0);
-  const { working, error, start } = useRevisionJob(props.onSaved);
+  const { jobId, working, error, start } = useRevisionJob(props.onSaved);
   const through = original.format !== "glb";
   const blender = useBlender();
   const ready = !through || blender;
@@ -126,6 +128,7 @@ export function NormalizePanel(props: {
         </p>
       )}
       <ErrorBox error={error} />
+      {working && through && <Converting jobId={jobId} />}
       <button
         type="button"
         className="btn btn-go"
@@ -369,6 +372,34 @@ const Dots = () => (
     )}
   </svg>
 );
+
+/** Blender로 바꾸는 동안 무엇을 어디까지 했고 얼마나 지났는지. 남은 시간은 알 수 없다. */
+export function Converting({ jobId }: { jobId: string | null }) {
+  const progress = useProgress();
+  const now = progress && progress.job_id === jobId ? progress : null;
+  const [since] = useState(Date.now);
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(
+      () => setSeconds(Math.floor((Date.now() - since) / 1000)),
+      1000,
+    );
+    return () => clearInterval(timer);
+  }, [since]);
+  return (
+    <div className="space-y-1">
+      <p>
+        {stepText(now)}{" "}
+        <span className="text-soft">{elapsedText(seconds)}</span>
+      </p>
+      <Progress
+        done={now?.step ? now.done : 0}
+        total={now?.step ? now.total : 1}
+        label="바꾸는 중"
+      />
+    </div>
+  );
+}
 
 /** 몇 장째 그리는지. 차례를 기다리거나 Blender가 켜지고 모델을 읽는 동안에는 아직 소식이 없다. */
 function Drawing({ jobId }: { jobId: string | null }) {

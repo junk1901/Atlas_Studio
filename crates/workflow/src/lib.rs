@@ -32,8 +32,8 @@ use studio_core::{Cancel, JobOutput, Result};
 pub use studio_storage::Library;
 use studio_storage::{job, rusqlite::Transaction};
 
-/// 끝난 몫과 전체를 화면에 알리는 길.
-pub type Report = Arc<dyn Fn(u32, u32) + Send + Sync>;
+/// 지금 하는 일, 끝난 몫, 전체를 화면에 알리는 길.
+pub type Report = Arc<dyn Fn(Option<String>, u32, u32) + Send + Sync>;
 
 /// 작업 실행기가 항목 하나를 처리할 때 넘기는 정보. 작업 없이 부를 때는 기본값을 쓴다.
 #[derive(Clone, Default)]

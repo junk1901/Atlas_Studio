@@ -149,6 +149,8 @@ pub fn fit_and_render(
         None => {
             let first = Item {
                 more: true,
+                // 이 작업은 그린 장수를 알린다.
+                report: None,
                 ..item.clone()
             };
             let blender = (from.format != "glb").then_some(blender);
@@ -190,10 +192,15 @@ fn through(
     blender: &Blender,
     item: &Item,
 ) -> Result<Made> {
+    let tell = |p: blender::Progress| {
+        if let Some(report) = &item.report {
+            report(Some(p.step), p.done, p.total);
+        }
+    };
     let model = (from.file_name.clone(), bytes.to_vec());
     let max = Limits::default().max_file_bytes;
     with_files(lib, from, model, item, |dir, input, cancel| {
-        blender::to_glb(blender, dir, input, max, cancel)
+        blender::to_glb(blender, dir, input, max, cancel, &tell)
     })
 }
 
@@ -228,7 +235,7 @@ pub fn render(
     let count = (spec.directions.len() * spec.times_s().len()) as u32;
     let tell = |made| {
         if let Some(report) = &item.report {
-            report(made, count);
+            report(None, made, count);
         }
     };
     let Drawn {
@@ -1305,6 +1312,44 @@ pub(crate) mod tests {
         let all = 2 * 15;
         assert_eq!(heard[..2], [(0, 1), (1, all)], "{heard:?}");
         assert_eq!(heard[heard.len() - 3..], [(all, all), (1, 1), (1, 1)]);
+    }
+
+    #[test]
+    fn the_screen_hears_what_the_conversion_is_doing() {
+        let env = Env::new();
+        let mine = Env::source(SourceOrigin::SelfMade);
+        let shape = b"# slow\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+        let (_, id) = env.import("a.obj", shape, mine);
+        let blender = blender(&env);
+        let tool = || ToolInfo {
+            kind: ToolKind::Blender,
+            path: Some(blender.exe.to_string_lossy().into_owned()),
+            version: None,
+            problem: None,
+        };
+        let same = ModelNormalize {
+            scale: 1.0,
+            up: UpAxis::Y,
+            turn: 0,
+            center: false,
+            blender: None,
+            lost: vec![],
+            skipped: vec![],
+        };
+        let spec = JobSpec::model(&env.lib, &env.project, &id, same, tool, &blender.script);
+        let (tx, rx) = mpsc::channel();
+        let jobs = Jobs::start(env.lib.clone(), move |e| drop(tx.send(e))).unwrap();
+        jobs.submit(&spec.unwrap()).unwrap();
+        let mut heard = vec![];
+        loop {
+            let e = rx.recv_timeout(Duration::from_secs(30)).unwrap();
+            heard.push((e.step, e.done, e.total));
+            if e.state != JobState::Running {
+                break;
+            }
+        }
+        assert_eq!(heard[..2], [(None, 0, 1), (Some("모양 정리".into()), 1, 3)]);
+        assert_eq!(heard.last(), Some(&(None, 1, 1)));
     }
 
     /// 두 번째 동작의 이름을 바꾼 GLB.

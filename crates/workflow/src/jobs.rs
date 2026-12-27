@@ -850,6 +850,7 @@ impl Jobs {
             self.shared.emit(
                 id,
                 JobState::Cancelled,
+                None,
                 job.succeeded + job.failed,
                 job.total,
             );
@@ -923,12 +924,13 @@ impl Shared {
         self.cancels.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn emit(&self, id: &str, state: JobState, done: u32, total: u32) {
+    fn emit(&self, id: &str, state: JobState, step: Option<String>, done: u32, total: u32) {
         (self.sink)(JobEvent {
             job_id: id.to_owned(),
             state,
             done,
             total,
+            step,
         });
     }
 
@@ -947,11 +949,11 @@ impl Shared {
             .filter(|n| n.state == NodeState::Succeeded)
             .count() as u32;
         let mut throttle = Throttle::default();
-        self.emit(id, JobState::Running, done, total);
+        self.emit(id, JobState::Running, None, done, total);
         let mut tick = || {
             done += 1;
             if throttle.allow(Instant::now()) {
-                self.emit(id, JobState::Running, done, total);
+                self.emit(id, JobState::Running, None, done, total);
             }
         };
         let context = Context {
@@ -992,7 +994,7 @@ impl Shared {
             return Ok(());
         }
         self.lib.write(|tx| job::finish(tx, id, state))?;
-        self.emit(id, state, done, total);
+        self.emit(id, state, None, done, total);
         Ok(())
     }
 
@@ -1000,10 +1002,10 @@ impl Shared {
     fn report(self: &Arc<Self>, id: &str) -> Report {
         let (shared, id) = (self.clone(), id.to_owned());
         let throttle = Mutex::new(Throttle::default());
-        Arc::new(move |done, total| {
+        Arc::new(move |step, done, total| {
             let mut throttle = throttle.lock().unwrap_or_else(PoisonError::into_inner);
             if throttle.allow(Instant::now()) || done == total {
-                shared.emit(&id, JobState::Running, done, total);
+                shared.emit(&id, JobState::Running, step, done, total);
             }
         })
     }
@@ -1012,7 +1014,7 @@ impl Shared {
     fn abandon(&self, id: &str, error: &AppError) {
         tracing::error!(job = id, %error, "작업을 중단했습니다");
         let _ = self.lib.write(|tx| job::finish(tx, id, JobState::Failed));
-        self.emit(id, JobState::Failed, 0, 0);
+        self.emit(id, JobState::Failed, None, 0, 0);
     }
 }
 

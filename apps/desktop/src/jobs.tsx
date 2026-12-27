@@ -110,6 +110,9 @@ function JobLine(props: {
       <td>
         {done} / {total}
         {active && <Progress done={done} total={total} label={jobTitle(job)} />}
+        {active && progress?.job_id === job.id && progress.step && (
+          <p>{progress.step}</p>
+        )}
       </td>
       <td>{timeAgo(job.created_at)}</td>
       <td className="text-right">

@@ -234,7 +234,13 @@ mod tests {
             set(&env.lib, &id, Some(BaseKind::Body)).unwrap();
             file
         });
-        let (lib, item, blender) = (&env.lib, env.item(), &blender);
+        let (tx, heard) = std::sync::mpsc::channel();
+        let tell = move |step, done, total| tx.send((step, done, total)).unwrap();
+        let item = crate::Item {
+            report: Some(std::sync::Arc::new(tell)),
+            ..env.item()
+        };
+        let (lib, blender) = (&env.lib, &blender);
         let run = |f: &String| normalize(lib, f, &KEEP, Some(blender), &item);
         let run = &run;
         // Blender를 한꺼번에 너무 많이 켜면 느려져 제한 시간을 넘긴다.
@@ -246,6 +252,9 @@ mod tests {
             })
         });
         let mut made: std::collections::HashMap<_, _> = names.into_iter().zip(all).collect();
+        // 무엇을 하는지는 0.2초마다 보므로 마지막 소식만 꼭 들린다.
+        let last = (Some("동작을 옮기고 있습니다".into()), 1, 1);
+        assert!(heard.try_iter().any(|h| h == last));
         let mut to_glb = |name: &str| made.remove(name).unwrap();
         let lost = |id: &str| {
             let found = check(&env.lib, id, &env.project).unwrap();

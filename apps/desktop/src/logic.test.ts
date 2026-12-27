@@ -20,9 +20,11 @@ import {
   baseNext,
   baseOf,
   cellGuess,
+  clipOf,
   directions,
   dotSizes,
   drawable,
+  elapsedText,
   enlarge,
   errorAt,
   findingSummary,
@@ -68,6 +70,7 @@ import {
   sideAt,
   sideFrame,
   stepAt,
+  stepText,
   suggestDot,
   tagNames,
   timeAgo,
@@ -922,8 +925,12 @@ describe("쉽게 쓰기", () => {
       state: "running",
       done: 40,
       total: 96,
+      step: null,
     } as const;
-    expect(jobProgress(one, event)).toEqual({ done: 40, total: 96 });
+    expect(jobProgress(one, event)).toEqual({
+      done: 40,
+      total: 96,
+    });
     expect(jobProgress(one, { ...event, job_id: "k" })).toEqual({
       done: 0,
       total: 1,
@@ -1109,4 +1116,26 @@ describe("빙 돌려 찍은 영상", () => {
       }),
     ).toBe("5초, 1280 × 720");
   });
+});
+
+test("동작을 고르지 않았으면 늦게 온 모델이라도 첫 동작을 보여 준다", () => {
+  const clips = [{ name: "걷기", duration_ms: 1000 }];
+  expect(clipOf(undefined, undefined)).toBeNull();
+  expect(clipOf(undefined, [])).toBeNull();
+  expect(clipOf(undefined, clips)).toBe(0);
+  // 사람이 멈춘 자세를 골랐으면 그대로 둔다.
+  expect(clipOf(null, clips)).toBeNull();
+});
+
+test("오래 걸리는 일은 지금 하는 것과 지난 시간을 보여 준다", () => {
+  const event = { job_id: "a", state: "running" as const, done: 0, total: 1 };
+  expect(stepText(null)).toBe("Blender를 켜고 파일을 읽고 있습니다.");
+  expect(stepText({ ...event, step: null })).toBe(stepText(null));
+  const step = "동작을 옮기고 있습니다";
+  expect(stepText({ ...event, step })).toBe("동작을 옮기고 있습니다.");
+  expect(stepText({ ...event, step, done: 12, total: 26 })).toBe(
+    "동작을 옮기고 있습니다. (12/26)",
+  );
+  expect(elapsedText(9)).toBe("9초 지남");
+  expect(elapsedText(80)).toBe("1분 20초 지남");
 });

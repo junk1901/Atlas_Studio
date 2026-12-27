@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Asset Studio가 Blender 안에서 실행하는 스크립트. 앱과는 job.json과 result.json으로만 이야기한다.
+"""Asset Studio가 Blender 안에서 실행하는 스크립트. 앱과는 job.json, progress.json, result.json으로만 이야기한다.
 
 blender -b --factory-startup --disable-autoexec --offline-mode --python-exit-code 1
         -P run.py -- job.json
 """
 
+import contextlib
 import json
 import math
 import os
@@ -135,7 +136,8 @@ def open_blend(path):
     rigs = [(rig, rig.pose_position) for rig in bpy.data.armatures]
     for rig, _ in rigs:
         rig.pose_position = "REST"
-    for shape in shapes:
+    for i, shape in enumerate(shapes):
+        tell("모양을 정리하고 있습니다", i, len(shapes))
         bake_modifiers(shape)
     for rig, pose in rigs:
         rig.pose_position = pose
@@ -342,6 +344,28 @@ def fix_materials(path):
     return changed, bumps
 
 
+def tell(step, done, total):
+    """지금 하는 일을 앱에 알린다. 앱이 읽는 중이라 못 쓰면 다음 소식에서 알린다."""
+    news = json.dumps({"step": step, "done": done, "total": total}, ensure_ascii=False)
+    with contextlib.suppress(OSError):
+        job_file.with_name("progress.json").write_text(news, encoding="utf-8")
+
+
+def tell_motions():
+    """GLB를 쓰는 동안 몇 번째 동작을 옮기는지 알린다. 내보내기는 동작을 하나씩 걸고 프레임을 넘긴다."""
+    total, seen = len(bpy.data.actions), set()
+
+    def look(scene, _):
+        moving = [o.animation_data for o in scene.objects if o.animation_data]
+        new = {m.action.name for m in moving if m.action} - seen
+        if new:
+            seen.update(new)
+            tell("동작을 옮기고 있습니다", len(seen), total)
+
+    tell("GLB로 옮기고 있습니다", 0, 1)
+    bpy.app.handlers.frame_change_post.append(look)
+
+
 def convert(folder, input, output):
     """모델을 GLB로 바꾸고, Blender가 읽은 것을 센다."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -372,6 +396,7 @@ def convert(folder, input, output):
         if poses:
             skipped.append(f"한 프레임뿐인 포즈 {len(poses)}개")
         bpy.data.batch_remove(poses)
+    tell_motions()
     bpy.ops.export_scene.gltf(
         filepath=str(folder / output),
         export_def_bones=game_bones,

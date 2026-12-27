@@ -16,7 +16,7 @@ import {
   RIGHTS,
   revisionName,
 } from "./logic";
-import { useBlender } from "./model";
+import { Converting, useBlender } from "./model";
 import { Choice, Dock, ErrorBox, Thumb } from "./ui";
 
 /** 에셋을 기본 모델로 등록하거나 종류를 바꾼다. */
@@ -95,7 +95,7 @@ export function BlendPanel(props: {
   onSaved: (revisionId: string) => void;
   onSettings: () => void;
 }) {
-  const { working, error, start } = useRevisionJob(props.onSaved);
+  const { jobId, working, error, start } = useRevisionJob(props.onSaved);
   const blender = useBlender();
   return (
     <Dock
@@ -132,6 +132,7 @@ export function BlendPanel(props: {
         )
       }
     >
+      {working && <Converting jobId={jobId} />}
       {blender === false && (
         <p>바꾸려면 설정에서 Blender를 먼저 골라 주세요.</p>
       )}
