@@ -13,4 +13,8 @@ views: Array<ReferenceView>,
 /**
  * 서비스에 올리려고 내보낸 기록. 최신이 먼저다.
  */
-handoffs: Array<Handoff>, };
+handoffs: Array<Handoff>, 
+/**
+ * 그 그림으로 만들어 받은 에셋. 최신이 먼저다.
+ */
+made: Array<string>, };

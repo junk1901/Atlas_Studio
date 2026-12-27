@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import type { Project } from "./bindings/Project";
 import type { Revision } from "./bindings/Revision";
 import type { Turntable } from "./bindings/Turntable";
-import { useAction, useRevisionJob } from "./data";
+import { useAction } from "./data";
 import { ipc, previewUrl, soundUrl } from "./ipc";
 import {
   azimuthOf,
@@ -44,7 +44,7 @@ export function VideoView({ revision }: { revision: Revision }) {
 export function TurnPanel(props: {
   project: Project;
   revision: Revision;
-  onMade: () => void;
+  onStart: (jobId: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const { data } = useQuery({
@@ -82,7 +82,7 @@ function TurnDialog(props: {
   project: Project;
   revision: Revision;
   onClose: () => void;
-  onMade: () => void;
+  onStart: (jobId: string) => void;
 }) {
   const { project, revision } = props;
   const [turn, setTurn] = useState<Turntable | null>(null);
@@ -106,7 +106,7 @@ function Picker(props: {
   project: Project;
   revision: Revision;
   turn: Turntable;
-  onMade: () => void;
+  onStart: (jobId: string) => void;
 }) {
   const { turn } = props;
   const { frames } = turn;
@@ -118,7 +118,7 @@ function Picker(props: {
   const [count, setCount] = useState<keyof typeof COUNT>("4");
   /** 사람이 바꾼 그림. */
   const [moved, setMoved] = useState<Partial<Record<string, number>>>({});
-  const { working, error, start } = useRevisionJob(props.onMade);
+  const { busy, error, run } = useAction();
   const side = sideFrame(frames, front, Number(span));
   const views = turnViews(
     frames,
@@ -260,14 +260,20 @@ function Picker(props: {
           <button
             type="button"
             className="btn btn-go btn-big"
-            disabled={working}
+            disabled={busy}
             onClick={() =>
-              start(() =>
-                ipc.turntableSplit(props.project.id, props.revision.id, picks),
+              run(async () =>
+                props.onStart(
+                  await ipc.turntableSplit(
+                    props.project.id,
+                    props.revision.id,
+                    picks,
+                  ),
+                ),
               )
             }
           >
-            {working ? "만드는 중" : `그림 ${picks.length}개로 묶음 만들기`}
+            그림 {picks.length}개로 묶음 만들기
           </button>
         </section>
       )}

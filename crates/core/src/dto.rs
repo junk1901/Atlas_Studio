@@ -183,6 +183,8 @@ pub struct ReferenceSet {
     pub views: Vec<ReferenceView>,
     /// 서비스에 올리려고 내보낸 기록. 최신이 먼저다.
     pub handoffs: Vec<Handoff>,
+    /// 그 그림으로 만들어 받은 에셋. 최신이 먼저다.
+    pub made: Vec<String>,
 }
 
 /// 저장된 프리셋 리비전. `spec`은 바뀌지 않는다.

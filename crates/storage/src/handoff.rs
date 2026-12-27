@@ -48,6 +48,17 @@ pub fn create(db: &Connection, set_id: &str, views: &[ReferencePlace]) -> Result
     get(db, &id)
 }
 
+/// 이 묶음의 그림으로 만들어 받은 에셋. 최신이 먼저고, 지운 것은 빠진다.
+pub fn made(db: &Connection, set_id: &str) -> Result<Vec<String>> {
+    let mut q = db.prepare(
+        "SELECT a.id FROM handoff h JOIN handoff_result r ON r.handoff_id = h.id
+         JOIN asset a ON a.id = r.asset_id AND a.deleted_at IS NULL
+         WHERE h.set_id = ?1 ORDER BY a.id DESC",
+    )?;
+    Ok(q.query_map([set_id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
 /// 받은 모델을 올린 그림에 잇는다. 이미 이은 에셋은 그대로 둔다.
 pub fn receive(
     db: &Connection,

@@ -18,7 +18,7 @@ use studio_core::{
     AppError, Cancel, Canvas, Category, ErrorCode, ExportRequest, GenerateRequest, ImportOptions,
     Job, JobEvent, JobItem, JobKind, JobOutput, JobState, ModelNormalize, NodeState, Projection,
     Recipe, RenderChoice, RenderClip, RenderLook, Result, SheetPack, SheetSplit, ToolInfo,
-    TurnPick,
+    TurnPick, new_id,
 };
 use studio_processing::{Limits, image_memory};
 use studio_storage::{Library, asset, job, paid, preset, project, revision};
@@ -32,7 +32,9 @@ use crate::{
     matte::{self, ModelFiles},
     pipeline, reference,
     scheduler::{Amounts, Context, Ended, Scheduler, Turn, Turns},
-    sheet, sound, turntable,
+    sheet, sound,
+    template::Template,
+    turntable,
 };
 
 /// 다시 실행하는 데 필요한 모든 입력. `job.graph_json`에 저장한다.
@@ -135,6 +137,8 @@ pub enum JobSpec {
         /// 설정에서 찾은 프로그램. 화면에서 받지 않는다.
         exe: PathBuf,
     },
+    /// 3D로 만들 그림을 준비하는 여러 단계. 항목이 단계다.
+    Template(Template),
     /// 유료 서비스로 그림 한 장을 만든다.
     Generate {
         project_id: String,
@@ -480,6 +484,7 @@ impl JobSpec {
             | Self::Align { .. }
             | Self::Turntable { .. }
             | Self::Estimate { .. }
+            | Self::Template(_)
             | Self::RemoveBackground { .. } => JobKind::Pipeline,
             Self::Download { .. } => JobKind::Maintenance,
             Self::Generate { .. } => JobKind::Generate,
@@ -506,6 +511,7 @@ impl JobSpec {
             | Self::Turntable { project_id, .. }
             | Self::Estimate { project_id, .. }
             | Self::RemoveBackground { project_id, .. } => project_id,
+            Self::Template(t) => &t.project_id,
             Self::Export { request, .. } => &request.project_id,
         })
     }
@@ -532,6 +538,7 @@ impl JobSpec {
             | Self::Estimate { input, .. } => {
                 vec![input.label.clone()]
             }
+            Self::Template(t) => t.labels(),
             Self::Graph { graph, .. } => graph.nodes.iter().map(|n| n.key.clone()).collect(),
         }
     }
@@ -561,6 +568,7 @@ impl JobSpec {
                 .read(|c| revision::get(c, &input.revision_id))
                 .map_or(Amounts::memory(0), |r| depth::need(lib, &r.hash)),
             Self::Align { views, .. } => reference::need(lib, views),
+            Self::Template(t) => t.need(lib, index),
             Self::Turntable { input, picks, .. } => {
                 turntable::need(lib, &input.revision_id, picks.len())
             }
@@ -653,7 +661,11 @@ impl JobSpec {
                 input,
                 picks,
                 exe,
-            } => turntable::split(lib, project_id, &input.revision_id, picks, exe, item).map(drop),
+            } => {
+                let from = (&**project_id, &*input.revision_id);
+                turntable::split(lib, from, &new_id(), picks, exe, item).map(drop)
+            }
+            Self::Template(t) => t.run(lib, index, item),
             Self::Estimate {
                 project_id,
                 input,
@@ -949,6 +961,17 @@ impl Shared {
                 &mut tick,
             )?
             .state
+        } else if let JobSpec::Template(_) = spec {
+            // 앞 단계의 결과로 다음 단계를 한다. 안 되면 거기서 멈추고, 다시 하면 거기서 잇는다.
+            let mut state = JobState::Succeeded;
+            for node in nodes {
+                let step = vec![node];
+                state = run_items(context, &self.services, id, &spec, step, None, &mut tick)?;
+                if state != JobState::Succeeded {
+                    break;
+                }
+            }
+            state
         } else {
             let report = (total == 1).then(|| self.report(id));
             run_items(context, &self.services, id, &spec, nodes, report, &mut tick)?

@@ -156,8 +156,8 @@ pub(crate) fn side(azimuth_deg: f64) -> Result<&'static str> {
 /// 고른 그림을 원래 크기로 꺼내 새 에셋으로 만들고 방향별로 묶는다. 하나라도 안 되면 아무것도 남기지 않는다.
 pub fn split(
     lib: &Library,
-    project_id: &str,
-    revision_id: &str,
+    (project_id, revision_id): (&str, &str),
+    set_id: &str,
     picks: &[TurnPick],
     exe: &Path,
     item: &Item,
@@ -238,7 +238,8 @@ pub fn split(
             });
             ids.push(id);
         }
-        reference::save(tx, None, project_id, &title, &places)?;
+        reference::add(tx, set_id, project_id, &title)?;
+        reference::save(tx, Some(set_id), project_id, &title, &places)?;
         let output = JobOutput::Revision {
             revision_id: ids[0].clone(),
             asset_id: Some(revision::get(tx, &ids[0])?.asset_id),
@@ -300,7 +301,15 @@ mod tests {
         let id = look(&env, &exe);
         // 얼굴 색이 앞에서는 보이고 뒤에서는 보이지 않는다.
         let of = [(0, 0.0), (12, 90.0), (24, 180.0), (37, 270.0)];
-        let made = split(&env.lib, &env.project, &id, &picks(&of), &exe, &env.item()).unwrap();
+        let made = split(
+            &env.lib,
+            (&env.project, &id),
+            &new_id(),
+            &picks(&of),
+            &exe,
+            &env.item(),
+        )
+        .unwrap();
         let sets = env.lib.read(|c| reference::list(c, &env.project)).unwrap();
         assert_eq!(sets.len(), 1);
         assert_eq!(sets[0].name, "회전");
@@ -350,7 +359,14 @@ mod tests {
             (&id, &[(0, 0.0), (900, 90.0)]),
             (&other, &[(0, 0.0)]),
         ] {
-            let made = split(&env.lib, &env.project, id, &picks(of), &exe, &env.item());
+            let made = split(
+                &env.lib,
+                (&env.project, id),
+                &new_id(),
+                &picks(of),
+                &exe,
+                &env.item(),
+            );
             assert_eq!(made.unwrap_err().code, ErrorCode::InvalidInput, "{of:?}");
         }
         assert_eq!(env.count("asset"), 2);
@@ -412,7 +428,17 @@ mod tests {
         let env = Env::new();
         let id = look(&env, exe);
         let one = picks(&[(12, 90.0)]);
-        let make = || split(&env.lib, &env.project, &id, &one, exe, &env.item()).unwrap();
+        let make = || {
+            split(
+                &env.lib,
+                (&env.project, &id),
+                &new_id(),
+                &one,
+                exe,
+                &env.item(),
+            )
+            .unwrap()
+        };
         let hash = |id: &str| env.lib.read(|c| revision::get(c, id)).unwrap().hash;
         assert_eq!(hash(&make()[0]), hash(&make()[0]), "다시 꺼내도 같다");
     }

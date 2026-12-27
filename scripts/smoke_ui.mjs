@@ -551,15 +551,14 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await shot("set-new");
   await run(`await fill("묶음 이름", "소녀"); await fill("예제 1", "앞"); await fill("예제 2", "앞"); await see("'앞'을 고른 그림이 둘입니다")`);
   check("한 방향에 그림이 둘이면 묶지 않고 이유를 알린다", await run(`return !button("묶음 만들기")`));
-  await run(`await fill("예제 2", "왼쪽"); await press("묶음 만들기"); await heading("방향별 묶음"); await see('"소녀"에 그림 2개를 묶었습니다'); await see("뒤 없음")`);
+  await run(`await fill("예제 2", "왼쪽"); await press("묶음 만들기"); await heading("방향별 묶음"); await see('"소녀"에 그림 2개를 묶었습니다'); await see("뒤 없음"); await see("모두 키가 같고 발이 같은 줄에 있습니다")`);
   check("같은 캐릭터의 그림을 방향별로 묶는다", await run(`return document.querySelector('nav [aria-current="step"]').ariaLabel === "만들기"`));
   await shot("sets");
-  await run(`await press("그림 고르러 가기"); await mark("예제 0"); await press("방향별로 묶기"); await fill("어디에 넣을까요?", "소녀"); await wait("있던 그림", () => all("select", scope()).length === 4); await fill("예제 0", "뒤"); await press("묶음 저장"); await see("그림 3개를 묶었습니다"); await wait("뒤", () => !document.body.innerText.includes("뒤 없음"))`);
-  const views = await run(`const id = (await cmd("project_list")).find((p) => p.name === "시험").id; const [set] = await cmd("reference_list", { projectId: id }); return Promise.all(set.views.map(async (v) => [v.azimuth_deg, v.name, (await cmd("asset_get", { id: v.asset_id })).row.base_id === v.revision_id]))`);
-  check("있는 묶음에 다른 방향을 더한다", views.join() === "0,예제 1,true,90,예제 2,true,180,예제 0,true", views);
+  await run(`await press("그림 고르러 가기"); await mark("예제 0"); await press("방향별로 묶기"); await fill("어디에 넣을까요?", "소녀"); await wait("있던 그림", () => all("select", scope()).length === 4); await fill("예제 0", "뒤"); await press("묶음 저장"); await see("그림 3개를 묶었습니다"); await wait("뒤", () => !document.body.innerText.includes("뒤 없음")); await see("모두 키가 같고 발이 같은 줄에 있습니다")`);
+  const views = await run(`const id = (await cmd("project_list")).find((p) => p.name === "시험").id; const [set] = await cmd("reference_list", { projectId: id }); return set.views.map((v) => [v.azimuth_deg, v.name])`);
+  check("있는 묶음에 다른 방향을 더한다", views.join() === "0,예제 1,90,예제 2,180,예제 0", views);
   await shot("sets-three");
-  // 키와 발 위치 맞추기 (REQ-M05-07, REQ-M05-08)
-  await run(`await press("크기와 발 위치 맞추기"); await see("모두 키가 같고 발이 같은 줄에 있습니다")`);
+  // 묶으면 키와 발 위치 맞추기까지 이어서 한다 (REQ-M05-07, REQ-M05-08, REQ-M17-07)
   await shot("sets-aligned");
   const aligned = await run(`const id = (await cmd("project_list")).find((p) => p.name === "시험").id; const [set] = await cmd("reference_list", { projectId: id }); return Promise.all(set.views.map(async (v) => [v.width, v.aligned, (await cmd("asset_get", { id: v.asset_id })).row.revision_id !== v.revision_id]))`);
   // 어긋난 곳 찾기 (REQ-M20-03, REQ-M20-04)
@@ -631,14 +630,14 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   check("얼굴의 방향을 답하기 전에는 묶을 수 없다", !(await run(`return document.querySelector("dialog").innerText.includes("묶음 만들기")`)));
   await run(`await press("왼쪽을 봅니다"); await see("그림 4개로 묶음 만들기"); await press("뒤: 다음 그림으로")`);
   await shot("turntable");
-  await run(`await press("그림 4개로 묶음 만들기"); await see("고른 그림을 방향별로 묶었습니다"); await heading("방향별 묶음"); for (const s of ["앞", "왼쪽", "뒤", "오른쪽"]) await see("turn " + s)`);
+  await run(`await press("그림 4개로 묶음 만들기"); await heading("방향별 묶음"); for (const s of ["앞", "왼쪽", "뒤", "오른쪽"]) await see("turn " + s); const id = (await cmd("project_list")).find((p) => p.name === "시험").id; await wait("맞춘 그림", async () => (await cmd("reference_list", { projectId: id }))[0].views.every((v) => v.aligned)); await see("Tripo에 올릴 그림 4장")`);
   await shot("turntable-set");
-  check("영상에서 고른 네 방향이 묶음이 된다", true);
+  check("영상에서 고른 네 방향이 맞춘 묶음이 된다", true);
   // Tripo에 올릴 자료와 받은 모델 (REQ-M18-10, REQ-M22-04)
   const handed = join(temp, "Tripo");
   mkdirSync(handed);
   pick(handed);
-  await run(`await press("폴더에 담기"); await see("그림 2장과 올리는 방법을 넣었습니다"); await see("받은 모델 넣기")`);
+  await run(`await wait("소녀 묶음", () => [...(document.querySelector('[aria-label="소녀"]')?.querySelectorAll("button") ?? [])].find((b) => b.innerText.trim() === "폴더에 담기")).then((b) => b.click()); await see("그림 2장과 올리는 방법을 넣었습니다"); await see("받은 모델 넣기")`);
   const [folder] = readdirSync(handed);
   check("올릴 그림과 안내 글을 폴더에 담는다", folder === "소녀 Tripo에 올리기" && readdirSync(join(handed, folder)).sort().join() === "1 앞.png,2 왼쪽.png,읽어 주세요.txt", folder);
   await shot("handoff");
@@ -653,6 +652,11 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await run(`await press("출처 고치기"); await press("증빙 넣기"); await wait("증빙", () => scope().innerText.includes("(증빙 있음)")); await press("닫기"); await see("(증빙 있음)")`);
   check("TC-M22-04 약관 사본을 넣으면 그 부족함이 풀린다", !(await run(`return document.querySelector(".side").innerText.includes("증빙 없음")`)));
   await shot("handoff-asset");
+  // 그림 한 장으로 시작하기와 순서 표시 (REQ-M17-07)
+  await run(`await press("모든 에셋"); await openTile("예제 1"); await heading("예제 1"); await press("고치기"); await openSide("자세한 설정"); await press("이 그림으로 시작하기"); await heading("방향별 묶음"); await see("Tripo에 올릴 그림 1장")`);
+  const paths = await run(`return Object.fromEntries(["예제 1", "소녀"].map((n) => { const panel = document.querySelector('[aria-label="' + n + '"]'); return [n, [panel.querySelector('[aria-current="step"]')?.innerText.trim() ?? "", panel.innerText.includes("받은 모델 1개 보기")]]; }))`);
+  check("TC-M17-07 그림 한 장으로 시작해 올릴 준비까지 하고, 묶음마다 다음 할 일을 짚는다", paths["예제 1"][0].includes("폴더에 담기") && !paths["예제 1"][1] && paths["소녀"][0] === "" && paths["소녀"][1], paths);
+  await shot("template");
   const unknown = problems.filter((p) => p !== known);
   check("화면 오류와 막힌 요청이 없다", unknown.length === 0, unknown);
 }, { testServer: `http://127.0.0.1:${fake.address().port}` });

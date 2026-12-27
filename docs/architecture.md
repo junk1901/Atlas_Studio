@@ -53,7 +53,6 @@ Asset_Studio/
 │  ├─ src/          React
 │  └─ src-tauri/    명령, 권한, 프로토콜
 ├─ scripts/         check.ps1, blender/*.py
-├─ templates/       파이프라인 JSON(T3B-12에서 만든다)
 ├─ tests/fixtures/  직접 만든 테스트 파일과 출처 기록
 └─ docs/
 ```
@@ -202,7 +201,7 @@ BLAKE3( "node-cache/1"
 | A 단일 이미지→3D | source → background_remove → reference_align → review → model_generate → mesh_validate → mesh_simplify → review | 3B |
 | B 다중 이미지→3D | source×n → reference_align → consistency_check → reference_select → review → model_generate → mesh_validate → review | 3B |
 | C 지오메트리 참조 | source×n(클레이) → reference_align → depth_estimate → normal_from_depth → consistency_check → reference_select → review → model_generate → mesh_validate → retopo → uv_unwrap → texture_generate 또는 bake → rig_apply → review | 3C |
-| D 턴테이블→3D | video_frames → turntable_select → background_remove → consistency_check → reference_select → review → model_generate → mesh_validate → review | 3B |
+| D 턴테이블→3D | video_frames → turntable_select → background_remove → reference_align → consistency_check → reference_select → review → model_generate → mesh_validate → review | 3B |
 | E 베이스 메시 제작 | source(base) → 매개변수 적용 → 외부 편집 → mesh_validate → attach → uv_unwrap → bake 또는 texture_generate → rig_apply → review | 3C |
 | P04 파츠 조합 | 파츠 n개 → 조합 → sheet_pack → validate → review → export | 5 |
 | P05 타일셋 | source → 타일 분할 → validate → review → export | 5 |
@@ -211,6 +210,19 @@ BLAKE3( "node-cache/1"
 파이프라인 C에서 깊이·노멀 맵은 **일관성 검사와 사람의 검토에만** 쓴다. 조사한 세 서비스 모두 깊이·노멀 입력을 받지 않기 때문이다. 근거는 [multi-view-pipeline.md](multi-view-pipeline.md#4-공급자-입력-규격)에 있다.
 
 F는 JSON이 아니라 렌더링 작업에 `fit`을 더해 구현했다(T3A-06). 맞추기와 그리기가 한 작업에서 이어지고 두 결과가 리비전으로 남는다. 그래프 노드는 파일 내용만 주고받는데, 모델은 함께 가져온 텍스처와 동작 정보가 있어야 하기 때문이다. 검수와 export는 사람이 결과를 보고 한다.
+
+A·B·D도 JSON이 아니라 작업 하나(`workflow::template`)로 구현했다(T3B-12). 셋은 시작하는 것만 다르고 뒤는 같다.
+
+| 시작 | 앱이 이어서 하는 단계 | 사람이 하는 단계 |
+|---|---|---|
+| A 앞모습 한 장 | 복잡한 배경 지우기 → 키와 발 위치 맞추기 | 살펴보고 폴더에 담기 → Tripo에서 만들기 → 받은 모델 넣기 |
+| B 여러 방향 그림 | A와 같다 | A와 같다 |
+| D 빙 돌려 찍은 영상 | 영상에서 그림 꺼내기 → A와 같다 | A와 같다 |
+
+- 한 단계가 끝나야 다음 단계를 한다. 안 되면 거기서 멈추고, 다시 하면 거기서 잇는다. 단계마다 결과가 리비전으로 남는다.
+- 배경은 단색으로 지우지 못하는 그림만 AI 모델로 지운다. 모델을 받지 않았으면 어느 그림인지와 할 일을 알린다.
+- 어긋난 곳 찾기와 올릴 그림 고르기는 저장하지 않고 화면에서 볼 때 계산한다. `mesh_validate`도 받은 모델을 열 때 한다.
+- 표의 `model_generate`는 구독 서비스에서 사람이 한다. 그래서 작업은 그 앞에서 끝나고, `handoff`가 결과를 묶음에 잇는다. A의 `mesh_simplify`는 넣지 않았다. T3A-04의 기능을 받은 모델에서 따로 쓴다.
 
 `review`는 유료 호출 앞과 최종 결과 앞에 반드시 있다. 템플릿은 프로젝트로 복제하면 그 프로젝트의 워크플로 리비전이 되고 이후 수정이 원본에 영향을 주지 않는다.
 
