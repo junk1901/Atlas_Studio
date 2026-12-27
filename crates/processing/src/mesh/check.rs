@@ -46,6 +46,29 @@ pub(super) struct Shape {
     uv_outside: usize,
 }
 
+impl Shape {
+    /// 삼각형마다 처음 자세에서 세 꼭짓점이 놓인 자리.
+    pub(super) fn triangles(&self) -> impl Iterator<Item = [[f32; 3]; 3]> {
+        self.corners.as_chunks::<3>().0.iter().filter_map(|ids| {
+            let [a, b, c] = ids.map(|i| self.placed.get(i as usize));
+            Some([*a?, *b?, *c?]).filter(|t| t.iter().flatten().all(|v| v.is_finite()))
+        })
+    }
+}
+
+/// 면이 셋 이상 만나는 모서리마다 양 끝의 점. `corners`는 삼각형마다 `points`의 번호 셋이다.
+pub(super) fn crowded(points: &[[f32; 3]], corners: &[u32]) -> Vec<u32> {
+    let shape = Shape {
+        points: points.to_vec(),
+        corners: corners.to_vec(),
+        ends: (3..=corners.len()).step_by(3).collect(),
+        splits: true,
+        ..Default::default()
+    };
+    let ([Found(_, ends), ..], _) = inspect(&shape);
+    ends
+}
+
 /// 한 규칙으로 찾은 수와, 화면에서 짚어 줄 `Shape::points`의 번호.
 #[derive(Default)]
 struct Found(usize, Vec<u32>);

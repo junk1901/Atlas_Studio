@@ -13,15 +13,17 @@ use studio_adapters::{
 };
 use studio_core::{
     AppError, BaseKind, Cancel, Category, Clip, ErrorCode, Finding, MediaKind, ModelInfo,
-    ModelNormalize, ModelRender, Recipe, RenderLook, Result, Revision, Severity, SheetTag,
-    TagDirection, ToolKind, new_id, recipe::Op,
+    ModelNormalize, ModelReduce, ModelReduced, ModelRender, Recipe, RenderLook, Result, Revision,
+    Severity, SheetTag, TagDirection, ToolKind, new_id, recipe::Op,
 };
 use studio_processing::{
     Limits,
     atlas::{self, Frame},
     decode, links, mesh, run_recipe,
 };
-use studio_storage::{Library, Source, asset, base, preset, project, revision};
+use studio_storage::{
+    Library, Source, asset, base, preset, project, revision, rusqlite::Connection,
+};
 
 use crate::{
     Item,
@@ -44,6 +46,14 @@ pub fn need(lib: &Library, revision_id: &str) -> Amounts {
         gpu: 1,
         ..Amounts::memory((512 << 20) + size * 32)
     }
+}
+
+/// 면을 줄이는 데 쓰는 메모리.
+pub fn reduce_need(lib: &Library, revision_id: &str) -> Amounts {
+    let size = lib
+        .read(|c| revision::get(c, revision_id))
+        .map_or(0, |r| r.size);
+    Amounts::memory(size * 16)
 }
 
 /// 방향과 프레임마다 그리는 데 더 드는 메모리. 크게 그린 한 장과, 줄인 그림과 시트를 함께 펴 놓는다.
@@ -80,9 +90,9 @@ pub fn normalize(
                 AppError::new(ErrorCode::InvalidInput).with_detail("이미 표준 좌표에 맞습니다")
             })?;
             // 앞에서 빠진 것은 여기서도 빠져 있다.
-            if let Some(Op::ModelNormalize(before)) = first_op(&from) {
-                options.lost.clone_from(&before.lost);
-                options.skipped.clone_from(&before.skipped);
+            if let Some(before) = lib.read(|c| fit_of(c, &from))? {
+                options.lost = before.lost;
+                options.skipped = before.skipped;
             }
             (glb, from.file_name.clone())
         }
@@ -101,14 +111,52 @@ pub fn normalize(
     };
     item.cancel.check()?;
     let model = mesh::probe("glb", &glb, &|_| None)?;
-    let media = media(&model);
-    let recipe = Recipe::single("normalize", Op::ModelNormalize(options), None);
+    // GLB도 그림을 밖에 둘 수 있다. Blender가 만든 GLB에는 모두 들어 있다.
+    let beside = blender.is_none();
+    let op = Op::ModelNormalize(options);
+    keep(lib, &from, (&glb, &model, &file_name), op, beside, item)
+}
+
+/// GLB의 삼각형을 `triangles`개쯤으로 줄여 새 리비전으로 만들고, 줄이기 전과 얼마나 다른지 함께 적는다.
+pub fn reduce(lib: &Library, revision_id: &str, triangles: u32, item: &Item) -> Result<String> {
+    let from = lib.read(|c| revision::get(c, revision_id))?;
+    let before = lib.read_blob(&from.hash)?;
+    let glb = mesh::reduce(&before, triangles, &item.cancel)?;
+    let model = mesh::probe("glb", &glb, &|_| None)?;
+    let made = ModelReduced {
+        before: from.model.as_ref().map_or(0, |m| m.triangles),
+        after: model.triangles,
+        drift: mesh::compare(&before, &glb)?,
+    };
+    item.cancel.check()?;
+    let op = ModelReduce {
+        triangles,
+        made: Some(made),
+    };
+    let op = Op::ModelReduce(op);
+    keep(lib, &from, (&glb, &model, &from.file_name), op, true, item)
+}
+
+/// 만든 GLB를 `from`의 새 리비전으로 넣는다. `beside`면 함께 보관한 파일도 이어받는다.
+fn keep(
+    lib: &Library,
+    from: &Revision,
+    (glb, model, file_name): (&[u8], &ModelInfo, &str),
+    op: Op,
+    beside: bool,
+    item: &Item,
+) -> Result<String> {
+    let name = match op {
+        Op::ModelReduce(_) => "reduce",
+        _ => "normalize",
+    };
+    let recipe = Recipe::single(name, op, None);
     // 모델은 화면을 열 때와 승인할 때 검사한다.
-    let sources = [Source::Bytes(&glb)];
+    let sources = [Source::Bytes(glb)];
     store(
         lib,
         (&sources, &["glb"]),
-        &media,
+        &media(model),
         &[],
         item,
         |tx, files, node_run_id| {
@@ -118,19 +166,30 @@ pub fn normalize(
                 inputs: &[&from.id],
                 recipe: &recipe,
                 node_run_id,
-                file_name: &file_name,
+                file_name,
                 hash: &files[0].hash,
                 sheet: None,
                 mask: None,
             };
             let id = revision::insert_derived(tx, &new)?;
-            // GLB도 그림을 밖에 둘 수 있다. Blender가 만든 GLB에는 모두 들어 있다.
-            if blender.is_none() {
+            if beside {
                 revision::share_sidecars(tx, &from.id, &id)?;
             }
             Ok(id)
         },
     )
+}
+
+/// 모델을 맞춘 처리. 맞춘 뒤에 면을 줄였으면 거슬러 올라가 찾는다.
+fn fit_of(c: &Connection, r: &Revision) -> Result<Option<ModelNormalize>> {
+    let mut at = r.clone();
+    loop {
+        match (first_op(&at), &at.parent_id) {
+            (Some(Op::ModelNormalize(made)), _) => return Ok(Some(made.clone())),
+            (Some(Op::ModelReduce(_)), Some(id)) => at = revision::get(c, id)?,
+            _ => return Ok(None),
+        }
+    }
 }
 
 fn first_op(r: &Revision) -> Option<&Op> {
@@ -481,7 +540,7 @@ pub fn check(lib: &Library, revision_id: &str, project_id: &str) -> Result<Vec<F
     static ONE: Mutex<()> = Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
 
-    let (model, from, category, limit) = lib.read(|c| {
+    let (model, from, category, limit, fit) = lib.read(|c| {
         let model = revision::get(c, revision_id)?;
         let from = model.parent_id.as_ref().map(|id| revision::get(c, id));
         let from = from.transpose()?.and_then(|r| r.model);
@@ -495,15 +554,18 @@ pub fn check(lib: &Library, revision_id: &str, project_id: &str) -> Result<Vec<F
             Some(_) => Category::Prop,
             None => asset::label(c, &model.asset_id)?.1,
         };
-        Ok((model, from, category, limit))
+        let fit = fit_of(c, &model)?;
+        Ok((model, from, category, limit, fit))
     })?;
     let mut found = with_beside(lib, &model, |bytes, beside| {
         mesh::validate(&model.format, bytes, beside, category, limit)
     })?
     .unwrap_or_else(|e| vec![check_failed(&e)]);
     let mut chosen = false;
-    if let Some(Op::ModelNormalize(made)) = first_op(&model) {
-        chosen = !made.without.is_empty();
+    if let Some(made) = fit {
+        // 뺀 뒤에 또 고친 것은 뺀 것과 견준다.
+        chosen =
+            !made.without.is_empty() && matches!(first_op(&model), Some(Op::ModelNormalize(_)));
         found.extend(lost(&made.lost));
         if !made.skipped.is_empty() {
             found.push(Finding {
@@ -516,7 +578,26 @@ pub fn check(lib: &Library, revision_id: &str, project_id: &str) -> Result<Vec<F
         }
     }
     // 일부러 물체를 뺐으면 수가 다른 것이 당연하다.
-    let both = from.zip(model.model).filter(|_| !chosen);
+    let mut both = from.zip(model.model.clone()).filter(|_| !chosen);
+    if let Some(Op::ModelReduce(op)) = first_op(&model) {
+        let after = op.made.as_ref().map_or(0, |m| m.after);
+        if f64::from(after) > f64::from(op.triangles) * (1.0 + mesh::NEAR) {
+            found.push(Finding {
+                rule_id: "model.reduce_goal".into(),
+                rule_version: 1,
+                severity: Severity::Warn,
+                message: format!(
+                    "목표는 {}개였지만 {after}개까지만 줄었습니다. 더 줄이면 모양이 깨집니다",
+                    op.triangles
+                ),
+                evidence: serde_json::json!({ "goal": op.triangles, "made": after }),
+            });
+        }
+        // 면은 일부러 줄였다.
+        if let Some((from, to)) = &mut both {
+            from.triangles = to.triangles;
+        }
+    }
     found.extend(both.and_then(|(from, to)| changed(&from, &to)));
     Ok(found)
 }
@@ -758,6 +839,115 @@ pub(crate) mod tests {
         };
         let e = normalize(&env.lib, &from.id, &to, Some(&blender(&env)), &env.item());
         assert_eq!(e.unwrap_err().code, ErrorCode::InvalidInput);
+    }
+
+    fn ball(env: &Env) -> Revision {
+        let source = Env::source(SourceOrigin::SelfMade);
+        get(env, &env.import("ball.glb", &robot("ball.glb"), source).1)
+    }
+
+    #[test]
+    fn tc_m07_10_a_lighter_model_is_kept_with_its_report() {
+        let env = Env::new();
+        let first = ball(&env);
+        let before = first.model.as_ref().unwrap().triangles;
+        let goal = before / 4;
+        let id = reduce(&env.lib, &first.id, goal, &env.item()).unwrap();
+        let made = get(&env, &id);
+        assert_eq!(
+            (made.format.as_str(), made.file_name.as_str(), made.state),
+            ("glb", "ball.glb", RevisionState::InReview)
+        );
+        assert_eq!(made.parent_id.as_ref(), Some(&first.id));
+        let after = made.model.as_ref().unwrap().triangles;
+        assert!(f64::from(after.abs_diff(goal)) <= f64::from(goal) * 0.05);
+        let Op::ModelReduce(op) = &made.recipe.unwrap().nodes[0].op else {
+            panic!("다른 처리다");
+        };
+        let report = op.made.as_ref().unwrap();
+        assert_eq!(
+            (op.triangles, report.before, report.after),
+            (goal, before, after)
+        );
+        let drift = report.drift.as_ref().unwrap();
+        assert!(0.0 < drift.mean && drift.mean < drift.max && drift.max < 0.02);
+        assert!((0.9..1.0).contains(&drift.outline), "{drift:?}");
+        // 새 결함이 없고, 삼각형이 준 것은 일부러 한 일이라 알리지 않는다.
+        let rules = |id| {
+            let found = check(&env.lib, id, &env.project).unwrap();
+            found.into_iter().map(|f| f.rule_id).collect::<Vec<_>>()
+        };
+        let old = rules(&first.id);
+        assert!(rules(&id).iter().all(|r| old.contains(r)), "{old:?}");
+        assert_eq!(get(&env, &first.id).state, RevisionState::Draft);
+    }
+
+    #[test]
+    fn what_was_lost_before_is_still_told_after_reducing() {
+        let env = Env::new();
+        let to = ModelNormalize {
+            scale: 0.5,
+            lost: vec!["피부.png".into()],
+            skipped: vec!["높이 그림 2개".into()],
+            ..KEEP
+        };
+        // 시험에서만 `lost`를 미리 적는다. 맞추면 앞의 것이 이어진다.
+        let made = normalize(&env.lib, &ball(&env).id, &to, None, &env.item()).unwrap();
+        let light = reduce(&env.lib, &made, 200, &env.item()).unwrap();
+        let again = ModelNormalize { scale: 3.0, ..KEEP };
+        let again = normalize(&env.lib, &light, &again, None, &env.item()).unwrap();
+        for id in [light, again] {
+            let found = check(&env.lib, &id, &env.project).unwrap();
+            let rules: Vec<_> = found.iter().map(|f| f.rule_id.as_str()).collect();
+            assert!(rules.contains(&"model.pictures_lost"), "{rules:?}");
+            assert!(rules.contains(&"model.skipped"), "{rules:?}");
+            assert!(!rules.contains(&"model.changed"), "{rules:?}");
+        }
+    }
+
+    #[test]
+    fn a_goal_that_was_not_met_is_told() {
+        let env = Env::new();
+        let first = ball(&env);
+        // 물체 하나에 네 개는 남긴다.
+        let id = reduce(&env.lib, &first.id, 1, &env.item()).unwrap();
+        let found = check(&env.lib, &id, &env.project).unwrap();
+        let short = found.iter().find(|f| f.rule_id == "model.reduce_goal");
+        assert_eq!(short.unwrap().severity, Severity::Warn);
+        assert!(short.unwrap().message.contains("목표는 1개"));
+    }
+
+    #[test]
+    fn several_weights_are_made_at_once() {
+        let env = Env::new();
+        let first = ball(&env);
+        let all = first.model.as_ref().unwrap().triangles;
+        let goals = vec![all / 2, all / 4, all / 10];
+        let spec = |goals| JobSpec::reduce(&env.lib, &env.project, &first.id, goals);
+        let (tx, rx) = mpsc::channel();
+        let jobs = Jobs::start(env.lib.clone(), move |e| drop(tx.send(e))).unwrap();
+        jobs.submit(&spec(goals).unwrap()).unwrap();
+        while rx.recv_timeout(Duration::from_secs(30)).unwrap().state == JobState::Running {}
+        let made = env
+            .lib
+            .read(|c| revision::list(c, &first.asset_id))
+            .unwrap();
+        let mut left: Vec<_> = made
+            .iter()
+            .map(|r| r.model.as_ref().unwrap().triangles)
+            .collect();
+        left.sort_unstable();
+        assert_eq!(left.len(), 4);
+        for (now, part) in left.iter().zip([10, 4, 2, 1]) {
+            assert!(now.abs_diff(all / part) * 20 <= all / part, "{left:?}");
+        }
+
+        for wrong in [vec![], vec![0], vec![all], vec![1; 9]] {
+            assert_eq!(spec(wrong).unwrap_err().code, ErrorCode::InvalidInput);
+        }
+        let other = bring(&env, &[("robot.obj", &robot("robot.obj"))]);
+        let e = JobSpec::reduce(&env.lib, &env.project, &other.id, vec![5]).unwrap_err();
+        assert!(e.detail.unwrap().contains("GLB로 바꾼 뒤"));
     }
 
     #[test]

@@ -75,6 +75,7 @@ pub enum Op {
     OggEncode(OggEncode),
     VideoFrame(VideoFrame),
     ModelNormalize(ModelNormalize),
+    ModelReduce(ModelReduce),
     ModelRender(ModelRender),
 }
 
@@ -141,6 +142,14 @@ params! {
         #[serde(default, skip_serializing_if = "Vec::is_empty")] #[ts(as = "Option<Vec<String>>", optional)] skipped: Vec<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")] #[ts(as = "Option<Vec<u32>>", optional)] without: Vec<u32>,
     }
+    /// GLB의 삼각형을 모두 합쳐 `triangles`개쯤으로 줄인다. `made`는 줄인 뒤에 잰 것이다.
+    ModelReduce { triangles: u32, #[serde(default)] made: Option<ModelReduced> }
+    /// 줄이기 전과 뒤의 삼각형 수. `drift`는 잴 모양이 없으면 없다.
+    ModelReduced { before: u32, after: u32, drift: Option<ModelDrift> }
+    /// 줄인 모델이 원래와 얼마나 다른지. 두 겉면 사이의 거리(평균, 95%, 최대)를 원래 모델의 대각선에 대한 비율로
+    /// 적는다. `outline`은 물체마다 둘레 여덟 방향에서 본
+    /// 윤곽이 겹치는 비율(IoU) 가운데 가장 낮은 것이다.
+    ModelDrift { mean: f64, p95: f64, max: f64, outline: f64 }
     /// 표준 좌표의 모델을 방향마다 직교 카메라로 그린다. 한 장은 `width`×`height`의 `supersample`배이고,
     /// 1m가 `pixels_per_meter`픽셀이며, 모델의 원점이 `anchor`에 온다(셋 다 배율을 곱하기 전의 값).
     /// 조명은 카메라를 따라 돌므로 어느 방향에서나 같은 쪽에서 비친다. `blender`는 그때 쓴 버전이다.

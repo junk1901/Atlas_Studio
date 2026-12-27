@@ -217,6 +217,8 @@ export const ipc = {
     revisionId: string,
     options: ModelNormalize,
   ) => call<string>("model_normalize", { projectId, revisionId, options }),
+  modelReduce: (projectId: string, revisionId: string, triangles: number[]) =>
+    call<string>("model_reduce", { projectId, revisionId, triangles }),
   modelDrawn: (revision: string, png: ArrayBuffer) =>
     call<null>("model_drawn", png, { headers: { revision } }),
   modelRender: (projectId: string, revisionId: string, how: RenderChoice) =>

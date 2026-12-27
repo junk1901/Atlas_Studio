@@ -13,9 +13,13 @@ use studio_core::{AppError, Clip, ErrorCode, ModelInfo, Result, Skeleton};
 use crate::{guard, links};
 
 mod check;
+mod compare;
 mod fit;
+mod reduce;
 pub use check::validate;
+pub use compare::compare;
 pub use fit::{normalize, only_clip};
+pub use reduce::{NEAR, reduce};
 
 /// 이보다 큰 파일은 읽지 않고 보관만 한다.
 pub const MAX_BYTES: u64 = 512 << 20;

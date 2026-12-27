@@ -14,10 +14,12 @@ import {
   type Fitting,
   fitted,
   heightOf,
+  type Lighter,
   LOOK_USE,
   LOOKS,
   type ModelPart,
   quickFit,
+  reduceGoals,
   sizeText,
   stepText,
 } from "./logic";
@@ -129,7 +131,8 @@ export function NormalizePanel(props: {
       </p>
       {through && (
         <p>
-          GLB로 바꾸고 나면 배경판처럼 필요 없는 물체를 골라 뺄 수 있습니다.
+          GLB로 바꾸고 나면 필요 없는 물체를 빼거나 모델을 가볍게 할 수
+          있습니다.
         </p>
       )}
       {ready === false && (
@@ -228,6 +231,83 @@ export function PartsPanel(props: {
           : hidden.length
             ? `물체 ${hidden.length}개 빼고 만들기`
             : "뺄 물체를 끄세요"}
+      </button>
+    </section>
+  );
+}
+
+/** 멀리 보이거나 많이 나오는 모델에 쓰도록 면을 줄인 GLB를 만든다. */
+export function ReducePanel(props: {
+  project: Project;
+  /** 줄이기 전의 GLB. */
+  source: Revision;
+  model: ModelInfo;
+  /** 지금 보는 것이 줄인 모델이면 달라진 정도. */
+  report: string | null;
+  onSaved: (revisionId: string) => void;
+}) {
+  const { project, source, model } = props;
+  const now = model.triangles;
+  const limit = useProjectPreset(project)?.spec.max_triangles ?? null;
+  const over = limit !== null && now > limit;
+  const [chosen, setChosen] = useState<Lighter | null>(null);
+  const [own, setOwn] = useState("");
+  const { working, error, start } = useRevisionJob(props.onSaved);
+  // 규격보다 많으면 규격에 맞추는 것이 먼저다.
+  const how = chosen ?? (over ? "limit" : "2");
+  const goals = reduceGoals(how, own, now, limit);
+  const about = (part: number) =>
+    `${Math.round(now / part).toLocaleString()}개`;
+  return (
+    <section className="panel space-y-3">
+      <h2>모델 가볍게 하기</h2>
+      <p>
+        모델을 이루는 작은 면의 수를 줄입니다. 화면에 작게 보이거나 한꺼번에
+        많이 나오는 모델에 씁니다. 뼈, 동작, 색은 그대로입니다.
+      </p>
+      <p className="text-ink">
+        {props.report ?? `지금 면이 ${now.toLocaleString()}개입니다.`}
+      </p>
+      <Choice
+        label="얼마나 줄일까요?"
+        value={how}
+        options={{
+          ...(over && {
+            limit: `규격에 맞게 (${limit.toLocaleString()}개)`,
+          }),
+          "2": `절반 (${about(2)})`,
+          "4": `4분의 1 (${about(4)})`,
+          "10": `10분의 1 (${about(10)})`,
+          all: "위의 세 가지를 한꺼번에",
+          own: "직접 적기",
+        }}
+        onChange={(key) => setChosen(key as Lighter)}
+      />
+      {how === "own" && (
+        <TextField
+          label="남길 면의 수"
+          type="number"
+          value={own}
+          onChange={setOwn}
+        />
+      )}
+      {!goals && (how !== "own" || own !== "") && (
+        <p className="text-bad">
+          {how === "own"
+            ? `1부터 ${(now - 1).toLocaleString()} 사이의 수를 적어 주세요.`
+            : "너무 단순한 모델이라 더 줄일 수 없습니다."}
+        </p>
+      )}
+      <ErrorBox error={error} />
+      <button
+        type="button"
+        className="btn btn-go"
+        disabled={working || !goals}
+        onClick={() =>
+          goals && start(() => ipc.modelReduce(project.id, source.id, goals))
+        }
+      >
+        {working ? "줄이는 중" : "가벼운 모델 만들기"}
       </button>
     </section>
   );

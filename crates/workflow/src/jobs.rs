@@ -100,6 +100,12 @@ pub enum JobSpec {
         /// 설정에서 찾은 프로그램. 화면에서 받지 않는다.
         blender: Option<Blender>,
     },
+    /// 같은 모델을 면의 수가 다른 여럿으로 줄인다. 항목 하나가 결과 하나다.
+    Reduce {
+        project_id: String,
+        input: PipelineInput,
+        triangles: Vec<u32>,
+    },
     Render {
         project_id: String,
         input: PipelineInput,
@@ -333,6 +339,29 @@ impl JobSpec {
         })
     }
 
+    /// GLB의 삼각형을 `triangles`에 적은 수마다 하나씩 줄이는 작업.
+    pub fn reduce(
+        lib: &Library,
+        project_id: &str,
+        revision_id: &str,
+        triangles: Vec<u32>,
+    ) -> Result<Self> {
+        let bad = |why: &str| Err(AppError::new(ErrorCode::InvalidInput).with_detail(why));
+        let file = lib.read(|c| revision::get(c, revision_id))?;
+        let Some(now) = file.model.filter(|_| file.format == "glb") else {
+            return bad("GLB로 바꾼 뒤에 면을 줄일 수 있습니다");
+        };
+        let fits = |n: &u32| (1..now.triangles).contains(n);
+        if triangles.is_empty() || triangles.len() > 8 || !triangles.iter().all(fits) {
+            return bad("지금보다 적은 면 수를 골라 주세요");
+        }
+        Ok(Self::Reduce {
+            project_id: project_id.to_owned(),
+            input: named(lib, &[revision_id.to_owned()])?.remove(0),
+            triangles,
+        })
+    }
+
     /// 모델을 지금 프로젝트 규격의 방향마다 그리는 작업.
     pub fn render(
         lib: &Library,
@@ -487,6 +516,7 @@ impl JobSpec {
             | Self::SvgRaster { .. }
             | Self::Ogg { .. }
             | Self::Model { .. }
+            | Self::Reduce { .. }
             | Self::Render { .. }
             | Self::Align { .. }
             | Self::Turntable { .. }
@@ -513,6 +543,7 @@ impl JobSpec {
             | Self::Generate { project_id, .. }
             | Self::Ogg { project_id, .. }
             | Self::Model { project_id, .. }
+            | Self::Reduce { project_id, .. }
             | Self::Render { project_id, .. }
             | Self::Align { project_id, .. }
             | Self::Turntable { project_id, .. }
@@ -545,6 +576,12 @@ impl JobSpec {
             | Self::Estimate { input, .. } => {
                 vec![input.label.clone()]
             }
+            Self::Reduce {
+                input, triangles, ..
+            } => {
+                let label = |n| format!("{} 면 {n}개", input.label);
+                triangles.iter().map(label).collect()
+            }
             Self::Template(t) => t.labels(),
             Self::Graph { graph, .. } => graph.nodes.iter().map(|n| n.key.clone()).collect(),
         }
@@ -567,6 +604,7 @@ impl JobSpec {
             Self::SvgRaster { side, .. } => Amounts::memory(image_memory((*side, *side))),
             Self::Ogg { inputs, .. } => sound::need(lib, &inputs[index].revision_id),
             Self::Model { input, .. } => crate::model::need(lib, &input.revision_id),
+            Self::Reduce { input, .. } => crate::model::reduce_need(lib, &input.revision_id),
             Self::Render { input, recipe, .. } => {
                 let mut need = crate::model::need(lib, &input.revision_id);
                 need.memory += crate::model::picture_need(recipe);
@@ -644,6 +682,9 @@ impl JobSpec {
                 ..
             } => crate::model::normalize(lib, &input.revision_id, options, blender.as_ref(), item)
                 .map(drop),
+            Self::Reduce {
+                input, triangles, ..
+            } => crate::model::reduce(lib, &input.revision_id, triangles[index], item).map(drop),
             Self::Render {
                 project_id,
                 input,

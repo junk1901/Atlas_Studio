@@ -67,7 +67,7 @@
 | keyring | 4.2.0 | MIT OR Apache-2.0 | 2026-08-29 | API 키를 Windows 자격 증명에 보관 | N | 2 |
 | meshopt | 0.7.0 | MIT OR Apache-2.0 | 2026-10-17 | 메시 감소·LOD | N | 3C |
 | bevy_mikktspace | 1.0.0 | Zlib AND (MIT OR Apache-2.0) | 2026-02-17 | 탄젠트 계산 | N | 3C |
-| cc | 1.15.0 | MIT OR Apache-2.0 | - | xatlas C++ 빌드 | build | 3C |
+| cc | 1.15.0 | MIT OR Apache-2.0 | - | meshopt와 xatlas의 C++ 빌드 | build | 3C |
 | tiled | 0.16.1 | MIT | 2026-12-02 | TMX·TSX 읽기 | N | 5 |
 | ttf-parser | 0.25.1 | MIT OR Apache-2.0 | 2024-11-29 | 폰트 정보 | N | 5 |
 | symphonia | 0.6.1 | MPL-2.0 | 2026-08-13 | 오디오 디코딩 | N | 5 |

@@ -138,6 +138,7 @@ pub fn need<'a>(lib: &Library, hash: &str, ops: impl IntoIterator<Item = &'a Op>
             | Op::OggEncode(_)
             | Op::VideoFrame(_)
             | Op::ModelNormalize(_)
+            | Op::ModelReduce(_)
             | Op::ModelRender(_) => size,
         };
         largest = largest.max(image_memory(size));

@@ -21,6 +21,7 @@ import {
   baseOf,
   cellGuess,
   clipOf,
+  comparable,
   directions,
   dotSizes,
   drawable,
@@ -62,8 +63,11 @@ import {
   READY,
   readyPresets,
   receivedText,
+  reduceGoals,
+  reduceSource,
   resized,
   retryLabel,
+  revisionName,
   rowStatus,
   sequenceNotes,
   serviceTerms,
@@ -889,6 +893,95 @@ describe("필요 없는 물체 빼기", () => {
     expect(fitSource(all, less)).toBe(less);
     expect(fitSource(all, last)).toBe(less);
     expect(fitSource([blend], blend)).toBeUndefined();
+  });
+
+  const light = (id: string, parent_id: string | null, type?: string) =>
+    ({
+      id,
+      parent_id,
+      model: {},
+      recipe: type && { nodes: [{ type, params: {} }] },
+    }) as unknown as Revision;
+  const reduced = {
+    ...light("3", "2", "model_reduce"),
+    origin: "derived",
+    seq: 3,
+    recipe: {
+      nodes: [
+        {
+          type: "model_reduce",
+          params: {
+            triangles: 2500,
+            made: {
+              before: 10000,
+              after: 2510,
+              drift: { mean: 0.0005, p95: 0.001, max: 0.002, outline: 0.9912 },
+            },
+          },
+        },
+      ],
+    },
+    model: { size: [0, 2, 0] },
+  } as unknown as Revision;
+  test("면은 늘 줄이기 전의 것에서 줄이고, 줄인 것은 맞춰도 남는다", () => {
+    const first = light("1", null);
+    const fitted = light("2", "1", "model_normalize");
+    const less = light("4", "3", "model_reduce");
+    const again = light("5", "3", "model_normalize");
+    const all = [again, less, reduced, fitted, first];
+    expect(reduceSource(all, less)).toBe(fitted);
+    expect(reduceSource(all, fitted)).toBe(fitted);
+    // 줄인 것을 버리고 처음 것에서 맞추면 도로 무거워진다.
+    expect(fitSource(all, again)).toBe(reduced);
+    expect(fitSource(all, reduced)).toBe(reduced);
+  });
+  test("줄인 모델은 얼마나 달라졌는지 말해 준다", () => {
+    expect(revisionName(reduced)).toBe("3번 25% 결과");
+    // 절반을 골랐으면 조금 어긋나도 50%다. 많이 어긋나면 실제로 남은 만큼 적는다.
+    const name = (triangles: number, after: number) =>
+      revisionName({
+        ...reduced,
+        recipe: {
+          nodes: [
+            {
+              type: "model_reduce",
+              params: { triangles, made: { before: 10000, after } },
+            },
+          ],
+        },
+      } as unknown as Revision);
+    expect(name(5000, 5200)).toBe("3번 50% 결과");
+    expect(name(1000, 3000)).toBe("3번 30% 결과");
+    const text = measuredText(reduced.recipe, reduced.model);
+    expect(text).toContain("10,000개에서 2,510개로");
+    expect(text).toContain("평균 1mm, 가장 큰 곳은 4mm");
+    expect(text).toContain("99% 겹칩니다");
+    expect(text).not.toContain("견주어");
+    const rough = structuredClone(reduced);
+    const node = rough.recipe?.nodes[0];
+    if (node?.type === "model_reduce" && node.params.made?.drift)
+      node.params.made.drift.outline = 0.9;
+    expect(measuredText(rough.recipe, rough.model)).toContain("견주어");
+  });
+  test("고른 만큼 줄일 면의 수를 정한다", () => {
+    expect(reduceGoals("2", "", 1001, null)).toEqual([501]);
+    expect(reduceGoals("all", "", 1000, null)).toEqual([500, 250, 100]);
+    expect(reduceGoals("limit", "", 1000, 300)).toEqual([300]);
+    expect(reduceGoals("own", "700", 1000, null)).toEqual([700]);
+    for (const wrong of ["", "0", "1000", "1.5", "많이"])
+      expect(reduceGoals("own", wrong, 1000, null)).toBeNull();
+    // 너무 단순한 모델은 줄일 것이 없다.
+    expect(reduceGoals("10", "", 3, null)).toBeNull();
+  });
+  test("그림은 그림과, 모델은 모델과 견준다", () => {
+    const picture = { ...light("1", null), model: null, width: 8 } as Revision;
+    const model = { ...light("2", null), width: null, format: "glb", size: 1 };
+    const heavy = { ...model, format: "fbx", size: 101 * 1024 * 1024 };
+    expect(comparable(picture, picture)).toBe(true);
+    expect(comparable(model, model)).toBe(true);
+    expect(comparable(picture, model)).toBe(false);
+    expect(comparable(model, picture)).toBe(false);
+    expect(comparable(model, heavy)).toBe(false);
   });
 });
 

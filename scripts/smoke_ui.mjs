@@ -533,6 +533,23 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await run(`await press("원본"); await openSide("자세한 설정"); await see("필요 없는 물체 빼기"); await tick("팔"); await press("도트 그림 만들기"); await see("왼쪽"); await press("모든 에셋"); await openTile("walker"); await heading("walker"); await see("3번 결과")`);
   const torso = await run(`${drawn} return view().dataset.size`);
   check("TC-M07-13 뺀 것을 새 결과로 남기고, 보이는 대로 그림을 만든다", !less.more && less.size !== torso, { less, torso });
+  // 면 줄이기 (REQ-M07-04, REQ-M07-10). 줄인 모델은 줄이기 전과 나란히 보이고 함께 돌아간다.
+  pick(join(models, "ball.glb"));
+  await run(`await press("가져오기"); await press("파일 고르기"); await see("ball"); await press("1개 가져오기"); await heading("ball"); await openSide("자세한 설정"); await see("모델 가볍게 하기")`);
+  await run(`await see("지금 면이 9,216개입니다."); await fill("얼마나 줄일까요?", "4분의 1 (2,304개)")`);
+  await run(`await press("가벼운 모델 만들기"); await wait("줄인 결과가 열림", () => all('[aria-pressed="true"]').some((b) => b.innerText.includes("2번 25% 결과"))); await openSide("자세한 설정"); await see("줄였습니다"); await wait("두 모양", () => all("[data-size]").length === 2 && all("[data-size]").every((v) => v.dataset.size))`);
+  await shot("model-reduced");
+  const light = await run(`const text = document.body.innerText; const counts = all("p").map((p) => /^(.+), 면 ([\\d,]+)개$/.exec(p.innerText)).filter(Boolean).map((m) => Number(m[2].replace(",", "")));
+    const shots = () => all("[data-size]").map((v) => { const c = v.querySelector("canvas"), to = new OffscreenCanvas(64, 64).getContext("2d"); to.drawImage(c, 0, 0, 64, 64); return to.getImageData(0, 0, 64, 64).data; });
+    const apart = (a, b) => { let n = 0; for (let i = 3; i < a.length; i += 4) n += (a[i] > 200) !== (b[i] > 200); return n / (a.length / 4); };
+    await new Promise((r) => setTimeout(r, 300)); const [right, left] = shots(); await press("확대"); await press("확대"); await new Promise((r) => setTimeout(r, 300)); const [right2, left2] = shots();
+    return { report: /겉모양은 평균 .+ 달라졌고, 가장 많이 달라진 물체의 윤곽은 원래와 \\d+% 겹칩니다/.test(text), counts, same: apart(left, right), moved: apart(left, left2), together: apart(left2, right2) }`);
+  check("TC-M07-04 고른 만큼 면이 줄고 원본은 그대로 남는다", light.counts.length === 2 && light.counts.includes(9216) && Math.abs(Math.min(...light.counts) / 2304 - 1) <= 0.05, light);
+  check("TC-M07-10 줄이기 전과 나란히 함께 움직이고, 얼마나 달라졌는지 적혀 있다", light.report && light.same < 0.03 && light.moved > 0.03 && light.together < 0.03, light);
+  const many = await run(`await fill("얼마나 줄일까요?", "위의 세 가지를 한꺼번에"); await press("가벼운 모델 만들기"); await wait("세 결과", () => all('section[aria-label="만든 결과"] button[aria-pressed]').length === 5); const names = all('section[aria-label="만든 결과"] button[aria-pressed]').map((b) => b.innerText);
+    await press("원본"); await wait("혼자 보기", () => all("[data-size]").length === 1); return names`);
+  await shot("model-lods");
+  check("TC-M07-04 세 가지 무게를 한 번에 만든다", ["50%", "25%", "10%"].every((p) => many.some((n) => n.includes(p))), many);
   // FBX도 한 번 눌러 시트까지 만든다. 맞춘 GLB는 원래 에셋에 남는다 (REQ-M10-05).
   await run(`await press("모든 에셋"); await openTile("robot fbx"); await heading("robot fbx"); await press("원본"); await openSide("자세한 설정");  await see("그리기 전에 GLB로 맞추고"); await fill("동작", "walk 1.2초"); await fill("모델의 높이(m)", "0"); await see("높이는 0보다 커야 합니다."); if (button("도트 그림 만들기")) throw new Error("높이가 0인데 누를 수 있다"); await fill("모델의 높이(m)", "0.85")`);
   await shot("model-at-once");
