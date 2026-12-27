@@ -12,6 +12,7 @@ import {
   useState,
 } from "react";
 import type { Route, Screen } from "./app";
+import { BasePanel, BlendPanel } from "./bases";
 import type { AppError } from "./bindings/AppError";
 import type { AssetDetail } from "./bindings/AssetDetail";
 import type { Category } from "./bindings/Category";
@@ -52,6 +53,7 @@ import {
   placesOf,
   RIGHTS,
   receivedText,
+  revisionName,
   rowStatus,
   SEVERITY,
   STATE,
@@ -185,12 +187,6 @@ const shown = (r: Revision): Shown => ({
   height: r.height ?? 1,
   converted: r.origin !== "original",
 });
-const revisionName = (r: Revision) =>
-  r.origin === "original"
-    ? "원본"
-    : r.recipe?.nodes[0]?.type === "reference_align"
-      ? `${r.seq}번 맞춘 그림`
-      : `${r.seq}번 결과`;
 /** 자세한 설정에서 먼저 할 일이 있는 원본. 펼쳐 두지 않으면 모르고 지나친다. */
 const needsMore = (r: Revision | undefined) =>
   r?.origin === "original" &&
@@ -234,7 +230,8 @@ function Detail(
   /** 시트를 움직이는 대신 통째로 본다. */
   const [flat, setFlat] = useState(false);
   const right = revisions.find((r) => r.id === rightId) ?? revisions[0];
-  const ask = asked ?? (right ? firstAsk(right, props.review) : "make");
+  const ask =
+    asked ?? (right ? firstAsk(right, props.review, detail.base) : "make");
   const showPreview = useCallback((next: PreviewInfo | null) => {
     setSpot(null);
     setPreview(next);
@@ -290,6 +287,8 @@ function Detail(
     if (before !== row.revision_id && rightId === before) pick(row.revision_id);
   });
   if (!right || !original) return null;
+  // BLEND는 정보를 읽지 못해, 맨 처음 바꾼 GLB에서 맞춘다.
+  const readable = revisions.findLast((r) => r.model);
 
   const sound = isSound(original.format);
   const base = baseOf(revisions, right);
@@ -323,16 +322,18 @@ function Detail(
   const closeSide = () => setSide(null);
   const more = { open: side === "more", toggle: () => toggle("more") };
   const back =
-    firstAsk(right, false) === "decide" ? () => setAsked("decide") : undefined;
+    firstAsk(right, false, detail.base) === "decide"
+      ? () => setAsked("decide")
+      : undefined;
 
   const panels = !preview && (
     <>
-      {original.model && (
+      {readable?.model && (
         <NormalizePanel
-          key={`fit${original.id}`}
+          key={`fit${readable.id}`}
           project={project}
-          original={original}
-          model={original.model}
+          original={readable}
+          model={readable.model}
           onSaved={pick}
         />
       )}
@@ -461,7 +462,9 @@ function Detail(
                     ? "팔레트입니다. 프로젝트 규격에서 골라 쓸 수 있습니다."
                     : isModel(right.format)
                       ? "읽은 정보가 없습니다. 원본을 다시 가져오면 정보를 읽거나 읽지 못한 까닭을 알려 줍니다."
-                      : "이 형식은 아직 그림으로 볼 수 없어 원본만 보관합니다."}
+                      : right.format === "blend"
+                        ? "Blender로 작업한 파일입니다. GLB로 바꾸면 모양을 볼 수 있습니다."
+                        : "이 형식은 아직 그림으로 볼 수 없어 원본만 보관합니다."}
               </p>
             )}
           </div>
@@ -499,6 +502,15 @@ function Detail(
             edit={setDialog}
           >
             {measured && <p className="py-4">{measured}</p>}
+            {(right.model || right.format === "blend") && (
+              <BasePanel
+                key={`base${detail.base}`}
+                detail={detail}
+                skeleton={readable?.model?.skeleton}
+                go={go}
+                notify={props.notify}
+              />
+            )}
             {(image || right.model || found.length > 0) && (
               <Findings
                 findings={found}
@@ -601,6 +613,14 @@ function Detail(
           original={original}
           onSaved={pick}
           back={back}
+        />
+      ) : right.format === "blend" ? (
+        <BlendPanel
+          key={right.id}
+          project={project}
+          revision={right}
+          onSaved={pick}
+          onSettings={() => go({ at: "settings" })}
         />
       ) : isVideo(right.format) ? (
         <TurnPanel

@@ -340,13 +340,6 @@ CREATE TABLE rig_profile (
   id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, kind TEXT NOT NULL,   -- humanoid, quadruped, custom
   bone_map_json TEXT NOT NULL CHECK (json_valid(bone_map_json))         -- 공통 본 이름 → 원본 본 이름
 ) STRICT;
-CREATE TABLE base_mesh (
-  asset_id TEXT PRIMARY KEY REFERENCES asset(id),
-  category TEXT NOT NULL CHECK (category IN ('body','head','hand','animal','object','garment','hair','equipment')),
-  generator TEXT, generator_version TEXT,    -- mpfb2, anny, mhr, gnm, user
-  topology_id TEXT NOT NULL,                 -- 정점 수·면 연결의 해시. 같은 값끼리만 모프와 가중치를 공유
-  rig_profile_id TEXT REFERENCES rig_profile(id)
-) STRICT;
 CREATE TABLE base_mesh_params (
   revision_id TEXT PRIMARY KEY REFERENCES revision(id),
   params_json TEXT NOT NULL CHECK (json_valid(params_json)), seed INTEGER
@@ -428,6 +421,22 @@ PRAGMA user_version = 6;
 ```
 
 받은 모델의 원본 리비전에는 올린 그림이 `revision_input`으로도 이어진다(포트는 `view_90`처럼 방위각). 그래서 권리 판정이 그림까지 따라간다. 올린 그림을 만들 때 쓴 모델은 받지 않는다.
+
+### 5.7 기본 모델 (`0007_base_mesh.sql`)
+
+```sql
+-- 다른 모델의 출발점으로 쓰려고 등록한 모델. 버전은 리비전이고, 권리는 에셋의 것을 쓴다. 뼈대의 종류와 위상 ID는
+-- 파일 내용에서 정해지므로 media_meta에 있다.
+CREATE TABLE base_mesh (
+  asset_id TEXT PRIMARY KEY REFERENCES asset(id),
+  kind TEXT NOT NULL CHECK (kind IN ('body','head','hand','animal','object','garment','hair','equipment')),
+  created_at INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
+
+PRAGMA user_version = 7;
+```
+
+처음 설계에서는 `topology_id`와 골격 프로필을 이 표에 두려 했다. 위상은 에셋이 아니라 리비전마다 다르고 파일 내용만으로 정해지므로, 뼈대의 종류와 함께 `media_meta`의 `model.topology`, `model.skeleton`에 둔다. `rig_profile`은 뼈 이름을 옮겨 쓰는 T3C-07에서, 만든 프로그램과 매개변수는 T3C-02에서 더한다.
 
 ## 6. 장애 복구와 정리
 

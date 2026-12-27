@@ -50,7 +50,7 @@ const TURN: Record<Fitting["turn"], string> = {
 };
 
 /** Blender를 쓸 수 있는지. 아직 모르면 undefined다. */
-const useBlender = () =>
+export const useBlender = () =>
   useQuery({
     queryKey: ["settings"],
     queryFn: ipc.settingsGet,

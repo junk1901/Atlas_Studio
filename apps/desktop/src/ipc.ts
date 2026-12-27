@@ -10,6 +10,8 @@ import type { AppError } from "./bindings/AppError";
 import type { AssetDetail } from "./bindings/AssetDetail";
 import type { AssetFilter } from "./bindings/AssetFilter";
 import type { AssetPage } from "./bindings/AssetPage";
+import type { BaseKind } from "./bindings/BaseKind";
+import type { BaseMesh } from "./bindings/BaseMesh";
 import type { Category } from "./bindings/Category";
 import type { Comparison } from "./bindings/Comparison";
 import type { DecisionRequest } from "./bindings/DecisionRequest";
@@ -114,6 +116,10 @@ export const ipc = {
     call<null>("revision_delete", { id, deleted }),
   referenceList: (projectId: string) =>
     call<ReferenceSet[]>("reference_list", { projectId }),
+  baseList: (projectId: string) => call<BaseMesh[]>("base_list", { projectId }),
+  /** `kind`가 없으면 등록을 푼다. */
+  baseSet: (assetId: string, kind: BaseKind | null) =>
+    call<null>("base_set", { assetId, kind }),
   /** `id`가 없으면 새로 만들고, 있으면 이름과 그림을 통째로 바꾼다. */
   referenceSave: (
     id: string | null,

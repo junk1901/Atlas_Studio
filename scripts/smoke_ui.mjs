@@ -673,6 +673,23 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   // 작업 목록에는 모든 프로젝트의 작업이 있다.
   const chosen = await run(`await fill("프로젝트", "대량 목록"); await press("작업"); (await wait("맨 위 작업", () => document.querySelector("tbody button"))).click(); await press("에셋 열기"); await heading("예제 0"); return document.querySelector('[aria-label="프로젝트"]').selectedOptions[0].text`);
   check("작업에서 연 에셋은 그 프로젝트에서 보인다", chosen === "시험", chosen);
+  // 기본 모델 (REQ-M07-06, TC-M07-06). 화면을 보는 시험이라 BLEND의 내용은 시험용 실행 파일이 읽지 않는다.
+  const body = join(temp, "몸.blend");
+  writeFileSync(body, "BLENDER-v502");
+  pick(body);
+  await run(`await press("모든 에셋"); await press("만들기"); await press("기본 모델"); await heading("기본 모델"); await see("아직 기본 모델이 없습니다")`);
+  await shot("bases-empty");
+  await run(`await press("가져오기"); await press("파일 고르기"); await press("1개 가져오기"); await heading("몸"); await see("GLB로 바꿀까요?"); await openSide("정보와 출처"); await fill("무엇인가요?", "몸 전체"); await press("기본 모델로 등록"); await see("기본 모델 모두 보기")`);
+  await shot("blend");
+  const bases = (version) => run(`await press("기본 모델 모두 보기"); await heading("기본 모델"); return (await wait("몸", () => all("main .card").find((c) => c.innerText.includes("몸 전체, ${version}")))).innerText`);
+  const asBlend = await bases("원본");
+  check("TC-M07-06 등록한 BLEND의 종류, 버전, 권리와 다음 할 일이 보인다", ["몸 전체, 원본", "아직 모름", "권리 확인 안 됨", "GLB로 바꿔 주세요"].every((t) => asBlend.includes(t)), asBlend);
+  await run(`all("main .card")[0].click(); await heading("몸"); await press("GLB로 바꾸기"); await see("이 모델을 쓸까요?"); await tick('"삼각형이 24개로'); await fill("사유", "시험용 모델"); await press("이 모델 쓰기"); await see("이 모델을 쓰기로 했습니다"); await openSide("정보와 출처")`);
+  const made3d = await bases("2번 결과");
+  check("TC-M07-06 쓰기로 한 GLB의 뼈와 버전이 보이고 출처를 채우라고 한다", ["몸 전체, 2번 결과", "뼈 2개", "출처와 권리를 채워 주세요"].every((t) => made3d.includes(t)), made3d);
+  await shot("bases");
+  await run(`all("main .card")[0].click(); await heading("몸"); await openSide("정보와 출처"); await press("등록 풀기"); await see("기본 모델로 등록"); await press("되돌리기"); await see("기본 모델 모두 보기")`);
+  check("등록을 풀었다가 되돌릴 수 있다", (await bases("2번 결과")).includes("뼈 2개"));
   const unknown = problems.filter((p) => p !== known);
   check("화면 오류와 막힌 요청이 없다", unknown.length === 0, unknown);
 }, { testServer: `http://127.0.0.1:${fake.address().port}` });

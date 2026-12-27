@@ -5,10 +5,12 @@
 use studio_adapters::provider::Secret;
 use studio_core::*;
 use studio_processing::encode_png;
-use studio_storage::{asset, license as licenses, preset, project, reference, revision, tag};
+use studio_storage::{
+    asset, base as bases, license as licenses, preset, project, reference, revision, tag,
+};
 use studio_workflow::{
-    export, handoff, jobs::JobSpec, license, matte::ModelFiles, model, pipeline, review, serve,
-    sheet, template, turntable,
+    base, export, handoff, jobs::JobSpec, license, matte::ModelFiles, model, pipeline, review,
+    serve, sheet, template, turntable,
 };
 use tauri::{
     AppHandle, Manager, State,
@@ -298,6 +300,18 @@ pub fn reference_save(
 pub fn reference_delete(s: S, id: String, deleted: bool) -> Result<()> {
     s.library()?
         .write(|tx| reference::set_deleted(tx, &id, deleted))
+}
+
+/// 이 프로젝트에 등록한 기본 모델.
+#[tauri::command(async)]
+pub fn base_list(s: S, project_id: String) -> Result<Vec<BaseMesh>> {
+    s.library()?.read(|c| bases::list(c, &project_id))
+}
+
+/// 기본 모델로 등록하거나 종류를 바꾼다. `kind`가 없으면 등록을 푼다.
+#[tauri::command(async)]
+pub fn base_set(s: S, asset_id: String, kind: Option<BaseKind>) -> Result<()> {
+    base::set(&*s.library()?, &asset_id, kind)
 }
 
 /// 배경 제거에 쓸 파일. 받지 않았으면 없이 하고, 꼭 필요한 그림에서 알린다.

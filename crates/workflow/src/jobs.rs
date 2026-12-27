@@ -310,7 +310,7 @@ impl JobSpec {
         script: &Path,
     ) -> Result<Self> {
         let file = lib.read(|c| revision::get(c, revision_id))?;
-        if file.model.is_none() {
+        if file.model.is_none() && file.format != "blend" {
             return Err(AppError::new(ErrorCode::InvalidInput).with_detail(format!(
                 "{}: 읽을 수 있는 3D 모델이 아닙니다",
                 file.file_name
@@ -325,6 +325,7 @@ impl JobSpec {
             input: named(lib, &[revision_id.to_owned()])?.remove(0),
             options: ModelNormalize {
                 blender: None,
+                lost: vec![],
                 ..options
             },
             blender,
@@ -391,6 +392,7 @@ impl JobSpec {
             blender: blender(tool, script)?,
             fit: fit.map(|to| ModelNormalize {
                 blender: None,
+                lost: vec![],
                 ..to
             }),
         })

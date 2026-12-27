@@ -1,6 +1,7 @@
 //! 라이브러리 폴더: SQLite 카탈로그와 내용 해시 파일 저장소.
 
 pub mod asset;
+pub mod base;
 mod blob;
 pub mod export;
 pub mod handoff;

@@ -68,6 +68,17 @@ str_enum!(
         Good = "good", Duplicate = "duplicate", Blurred = "blurred", Distorted = "distorted",
     }
 );
+str_enum!(
+    /// 기본 모델의 종류. `Body`만 사람의 키와 선 자세인지 검사한다.
+    BaseKind {
+        Body = "body", Head = "head", Hand = "hand", Animal = "animal", Object = "object",
+        Garment = "garment", Hair = "hair", Equipment = "equipment",
+    }
+);
+str_enum!(
+    /// 뼈 이름으로 알아본 뼈대. `Other`는 뼈는 있지만 모르는 이름이다.
+    Skeleton { Vrm = "vrm", Mixamo = "mixamo", Other = "other" }
+);
 str_enum!(RightsState {
     Unknown = "unknown", ReviewRequired = "review_required",
     Cleared = "cleared", Restricted = "restricted",

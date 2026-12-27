@@ -2,7 +2,8 @@
 
 use base64::Engine;
 use gltf::{Semantic, buffer::Source, mesh::Mode};
-use studio_core::{AppError, Clip, ErrorCode, ModelInfo, Result};
+use sha2::{Digest, Sha256};
+use studio_core::{AppError, Clip, ErrorCode, ModelInfo, Result, Skeleton};
 
 use crate::{guard, links};
 
@@ -134,6 +135,64 @@ fn mark(used: &mut [bool], ids: impl Iterator<Item = u32>) {
     }
 }
 
+/// 뼈가 없으면 없다. Mixamo의 뼈는 `mixamorig:Hips`처럼 적히고, 여럿을 합치면 번호가 붙거나 `:`이 빠지기도 한다.
+fn skeleton<'a>(vrm: bool, bones: impl Iterator<Item = &'a str>) -> Option<Skeleton> {
+    let mut bones = bones.peekable();
+    bones.peek()?;
+    let hips = |name: &str| {
+        let rest = name.strip_prefix("mixamorig");
+        let rest = rest.map(|r| r.trim_start_matches(|c: char| c.is_ascii_digit()));
+        rest.is_some_and(|r| r.trim_start_matches([':', '_']) == "Hips")
+    };
+    Some(if vrm {
+        Skeleton::Vrm
+    } else if bones.any(hips) {
+        Skeleton::Mixamo
+    } else {
+        Skeleton::Other
+    })
+}
+
+fn hex(hash: Sha256) -> String {
+    hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// `ModelInfo::topology`. 수마다 네 바이트로 이어 적어 해시를 낸다.
+fn ufbx_topology(scene: &ufbx::Scene) -> Option<String> {
+    scene.meshes.iter().next()?;
+    let mut hash = Sha256::new();
+    for mesh in &scene.meshes {
+        let head = [mesh.num_vertices, mesh.num_faces, mesh.num_indices].map(count);
+        let faces = mesh.faces.iter().map(|f| f.num_indices);
+        let ids = mesh.vertex_indices.iter().copied();
+        let all = head.into_iter().chain(faces).chain(ids);
+        hash.update(all.flat_map(u32::to_le_bytes).collect::<Vec<_>>());
+    }
+    Some(hex(hash))
+}
+
+fn gltf_topology(doc: &gltf::Document, buffers: &[Vec<u8>]) -> Option<String> {
+    doc.meshes().next()?;
+    let data = |b: gltf::Buffer<'_>| buffers.get(b.index()).map(Vec::as_slice);
+    let (mut hash, mut budget) = (Sha256::new(), MAX_MOVED);
+    for mesh in doc.meshes() {
+        hash.update(count(mesh.primitives().len()).to_le_bytes());
+        for p in mesh.primitives() {
+            let points = p.get(&Semantic::Positions).map_or(0, |a| a.count());
+            let ids = p.indices().map_or(0, |a| a.count());
+            budget = budget.checked_sub(ids)?;
+            let head = [p.mode().as_gl_enum(), count(points), count(ids)];
+            let mut all: Vec<_> = head.into_iter().flat_map(u32::to_le_bytes).collect();
+            if ids > 0 {
+                let ids = p.reader(data).read_indices()?.into_u32();
+                all.extend(ids.flat_map(u32::to_le_bytes));
+            }
+            hash.update(all);
+        }
+    }
+    Some(hex(hash))
+}
+
 fn limited<'a>() -> ufbx::LoadOpts<'a> {
     let limit = || ufbx::AllocatorOpts {
         memory_limit: MAX_MEMORY,
@@ -197,6 +256,8 @@ fn open_ufbx(format: &str, bytes: &[u8], read: Read<'_>, shapes: bool) -> Result
         clips: scene.anim_stacks.iter().map(|a| clip(a)).collect(),
         size: None,
         in_meters: !obj,
+        skeleton: skeleton(false, scene.bones.iter().map(|b| &*b.element.name)),
+        topology: ufbx_topology(&scene),
     };
     let mut shapes = if shapes {
         check::ufbx_shapes(&scene)
@@ -301,6 +362,12 @@ fn open_gltf(bytes: &[u8], read: Read<'_>, shapes: bool) -> Result<Model> {
     bones.sort_unstable();
     bones.dedup();
     info.bones = count(bones.len());
+    let vrm = doc
+        .extensions_used()
+        .any(|e| matches!(e, "VRM" | "VRMC_vrm"));
+    let joints = doc.skins().flat_map(|s| s.joints());
+    let names: Vec<_> = joints.map(|j| j.name().unwrap_or_default()).collect();
+    info.skeleton = skeleton(vrm, names.into_iter());
     for a in doc.animations() {
         let ends = a
             .samplers()
@@ -344,6 +411,7 @@ fn open_gltf(bytes: &[u8], read: Read<'_>, shapes: bool) -> Result<Model> {
                 .with_detail("모양이 든 파일(.bin)이 없습니다"));
         }
     };
+    info.topology = buffers.as_ref().and_then(|b| gltf_topology(&doc, b));
     let span = buffers.and_then(|b| gltf_span(&doc, &b, &mut shapes));
     Ok(Model {
         info,
@@ -463,7 +531,7 @@ fn bent(pose: &[Matrix], p: [f32; 3], joints: [u16; 4], weights: [f32; 4]) -> [f
 #[cfg(test)]
 mod tests {
     use super::*;
-    use studio_core::{Category, Clip, ErrorCode};
+    use studio_core::{Category, Clip, ErrorCode, Skeleton};
 
     fn file(name: &str) -> Vec<u8> {
         std::fs::read(format!("../../tests/fixtures/model/{name}")).unwrap()
@@ -490,11 +558,14 @@ mod tests {
             clips: vec![clip("idle", 500), clip("walk", 1200)],
             size: Some([1.0, 1.7, 1.0]),
             in_meters: true,
+            skeleton: Some(Skeleton::Other),
+            topology: None,
         }
     }
 
-    /// 크기는 0.1mm까지만 본다.
+    /// 크기는 0.1mm까지만 본다. 위상은 형식마다 달라 따로 본다.
     fn same(mut got: ModelInfo, want: ModelInfo, name: &str) {
+        got.topology = None;
         for side in got.size.iter_mut().flatten() {
             *side = (*side * 1e4).round() / 1e4;
         }
@@ -519,6 +590,7 @@ mod tests {
             );
         }
         let still = ModelInfo {
+            skeleton: None,
             bones: 0,
             clips: vec![],
             in_meters: false,
@@ -542,6 +614,57 @@ mod tests {
         }
         let read = probe("gltf", json.to_string().as_bytes(), &beside).unwrap();
         same(read, robot(48, 24), "_OUTLINE");
+    }
+
+    /// 표정과 뼈 가중치는 정점의 차례로 적히므로, 차례와 면이 같은 모델끼리만 나누어 쓸 수 있다.
+    #[test]
+    fn tc_m07_06_only_models_with_the_same_points_and_faces_share_a_topology() {
+        let of = |format: &str, bytes: &[u8]| probe(format, bytes, &beside).unwrap().topology;
+        let robot = of("glb", &file("robot.glb")).unwrap();
+        assert_eq!(robot.len(), 64);
+        assert_eq!(of("gltf", &file("robot.gltf")), Some(robot.clone()));
+        let fbx = of("fbx", &file("robot.fbx")).unwrap();
+        assert_eq!(of("fbx", &file("robot-text.fbx")), Some(fbx));
+        // 모양과 이름이 달라져도 정점의 차례가 같으면 같다.
+        let moved = edited("[0,80,0]", "[0,130,0]");
+        assert_eq!(of("gltf", &moved), Some(robot.clone()));
+        let fewer = json(|v| {
+            let i = v["meshes"][0]["primitives"][0]["indices"].as_u64().unwrap() as usize;
+            v["accessors"][i]["count"] = 33.into();
+        });
+        assert_ne!(of("gltf", &fewer), Some(robot));
+        assert_eq!(
+            probe("gltf", &file("robot.gltf"), &|_| None)
+                .unwrap()
+                .topology,
+            None,
+            "면이 든 파일이 없으면 모른다"
+        );
+    }
+
+    #[test]
+    fn tc_m07_06_well_known_skeletons_are_recognised() {
+        let of = |bytes: &[u8]| probe("gltf", bytes, &beside).unwrap().skeleton;
+        assert_eq!(of(&file("robot.gltf")), Some(Skeleton::Other));
+        for hips in ["mixamorig:Hips", "mixamorig9:Hips", "mixamorigHips"] {
+            let bytes = json(|v| {
+                let joint = v["skins"][0]["joints"][0].as_u64().unwrap() as usize;
+                v["nodes"][joint]["name"] = hips.into();
+            });
+            assert_eq!(of(&bytes), Some(Skeleton::Mixamo), "{hips}");
+        }
+        for name in ["VRM", "VRMC_vrm"] {
+            let vrm = json(|v| v["extensionsUsed"] = vec![name].into());
+            assert_eq!(of(&vrm), Some(Skeleton::Vrm), "{name}");
+        }
+        let still = json(|v| {
+            v.as_object_mut().unwrap().remove("skins");
+            for node in v["nodes"].as_array_mut().unwrap() {
+                node.as_object_mut().unwrap().remove("skin");
+            }
+            v["extensionsUsed"] = vec!["VRM"].into();
+        });
+        assert_eq!(of(&still), None, "뼈가 없다");
     }
 
     #[test]
@@ -630,6 +753,7 @@ mod tests {
         });
         let info = probe("gltf", &bytes, &beside).unwrap();
         assert_eq!((info.meshes, info.clips.len(), info.size), (0, 2, None));
+        assert_eq!(info.topology, None);
         assert!(probe("gltf", br#"{"asset":{"version":"2.0"}}"#, &beside).is_err());
     }
 
@@ -732,6 +856,16 @@ mod tests {
                 "indices": {"bufferView": 5, "componentType": 5123}, "values": {"bufferView": 1}});
         });
         assert_eq!(probe("gltf", &zeros, &beside).unwrap().size, None);
+        // 자료 없이 0으로 채우라고 적은 면 수십억 개
+        let faces = json(|v| {
+            let i = v["meshes"][0]["primitives"][0]["indices"].as_u64().unwrap() as usize;
+            let a = &mut v["accessors"][i];
+            a.as_object_mut().unwrap().remove("bufferView");
+            a["count"] = 4_000_000_000_u32.into();
+            a["sparse"] = serde_json::json!({"count": 1,
+                "indices": {"bufferView": 5, "componentType": 5123}, "values": {"bufferView": 5}});
+        });
+        assert_eq!(probe("gltf", &faces, &beside).unwrap().topology, None);
         // 없는 뼈를 가리키는 스킨
         let lost = edited("\"joints\":[1,2]", "\"joints\":[1]");
         assert!(probe("gltf", &lost, &beside).is_ok());

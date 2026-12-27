@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { AppError } from "./bindings/AppError";
 import type { AssetRow } from "./bindings/AssetRow";
+import type { BaseMesh } from "./bindings/BaseMesh";
 import type { Finding } from "./bindings/Finding";
 import type { ImportReport } from "./bindings/ImportReport";
 import type { Job } from "./bindings/Job";
@@ -16,6 +17,7 @@ import {
   approvalProblem,
   audioText,
   azimuthOf,
+  baseNext,
   baseOf,
   cellGuess,
   directions,
@@ -29,6 +31,7 @@ import {
   fitZoom,
   frontChoices,
   gridSize,
+  guessKind,
   guessSide,
   heightOf,
   hints,
@@ -144,7 +147,9 @@ describe("에셋 상태 문구", () => {
     const file = { ...row, width: null, height: null };
     for (const format of ["glb", "gltf", "fbx", "obj"])
       expect(rowStatus({ ...file, format })).toBe("3D 모델");
-    expect(rowStatus({ ...file, format: "blend" })).toBe("보관만");
+    // 정보는 읽지 못하지만 GLB로 바꿀 수 있다.
+    expect(rowStatus({ ...file, format: "blend" })).toBe("3D 모델");
+    expect(kindOf({ ...file, format: "blend" })).toBe("3D");
     const glb = { ...file, format: "glb", rights: "unknown" } as const;
     expect(rowStatus({ ...glb, state: "rejected" })).toBe("쓰지 않기로 함");
     expect(rowStatus({ ...glb, state: "approved" })).toBe(
@@ -272,6 +277,15 @@ describe("순서 안내", () => {
     expect(firstAsk(made("background_remove"), true)).toBe("decide");
     expect(firstAsk(made(null, { state: "approved" }), false)).toBe("decide");
     expect(firstAsk(made(null, { format: "ogg" }), false)).toBe("decide");
+    // 기본 모델은 그림을 만들려는 것이 아니다. BLEND는 GLB로 바꾸는 것이 먼저다.
+    const glb = made("model_normalize", { format: "glb" });
+    expect(firstAsk(glb, false, "body")).toBe("decide");
+    expect(firstAsk(made(null, { format: "glb" }), false, "body")).toBe(
+      "decide",
+    );
+    expect(firstAsk(made(null, { format: "blend" }), false, "body")).toBe(
+      "make",
+    );
   });
   test("묶음의 같은 말은 방향을 모아 한 번만 한다", () => {
     const finding = (message: string, ...azimuths: number[]) => ({
@@ -643,6 +657,44 @@ test("받은 모델이 어떤 그림으로 언제 만들어졌는지 한 줄로 
   );
 });
 
+describe("기본 모델", () => {
+  const glb = { id: "2", seq: 2, format: "glb" } as Revision;
+  const base = {
+    latest: glb,
+    ready: glb,
+    rights: "cleared",
+  } as BaseMesh;
+  const blend = { ...glb, id: "1", seq: 1, format: "blend" };
+  test("쓰기까지 남은 일을 하나씩 알려 준다", () => {
+    const of = (more: Partial<BaseMesh>) => baseNext({ ...base, ...more });
+    expect(of({})).toEqual({ ready: true, text: "바로 쓸 수 있습니다" });
+    expect(of({ ready: null, latest: blend }).text).toBe("GLB로 바꿔 주세요");
+    expect(of({ ready: null, latest: { ...glb, format: "fbx" } }).text).toBe(
+      "GLB로 바꿔 주세요",
+    );
+    expect(of({ ready: null }).text).toBe("확인하고 쓰기로 정해 주세요");
+    // 권리는 모델을 정한 다음에 묻는다.
+    expect(of({ ready: null, rights: "unknown" }).ready).toBe(false);
+    for (const rights of ["unknown", "review_required"] as const)
+      expect(of({ rights })).toEqual({
+        ready: false,
+        text: "출처와 권리를 채워 주세요",
+      });
+    expect(of({ rights: "restricted" })).toEqual({
+      ready: true,
+      text: "쓸 수 있지만 상업용으로는 안 됩니다",
+    });
+  });
+  test("종류는 사람 뼈대나 캐릭터면 몸으로 짐작한다", () => {
+    expect(guessKind("character", null)).toBe("body");
+    expect(guessKind("base_mesh", null)).toBe("body");
+    expect(guessKind("other", "vrm")).toBe("body");
+    expect(guessKind("prop", "mixamo")).toBe("body");
+    expect(guessKind("prop", "other")).toBe("object");
+    expect(guessKind("other", undefined)).toBe("object");
+  });
+});
+
 describe("3D 모델의 정보", () => {
   const robot: ModelInfo = {
     meshes: 2,
@@ -655,6 +707,8 @@ describe("3D 모델의 정보", () => {
     clips: [{ name: "walk", duration_ms: 1200 }],
     size: [0.255, 1.7, 1],
     in_meters: true,
+    skeleton: "mixamo",
+    topology: "a",
   };
   const facts = (more: Partial<ModelInfo>) =>
     Object.fromEntries(modelFacts({ ...robot, ...more }));
@@ -664,12 +718,19 @@ describe("3D 모델의 정보", () => {
       모양: "메시 2개, 정점 1,600개, 면 12개 (삼각형 24개)",
       재질: "2개: 몸, 이름 없음",
       그림: "1장",
-      뼈: "2개",
+      뼈: "2개 (Mixamo)",
       애니메이션: "1개: walk 1.2초",
     });
   });
   test("없는 것과 모르는 것을 구분한다", () => {
-    const none = { materials: [], textures: 0, bones: 0, clips: [] };
+    const none = {
+      materials: [],
+      textures: 0,
+      bones: 0,
+      skeleton: null,
+      clips: [],
+    };
+    expect(facts({ skeleton: "other" }).뼈).toBe("2개");
     expect(facts({ ...none, faces: 24, size: null })).toEqual({
       크기: "알 수 없음",
       모양: "메시 2개, 정점 1,600개, 면 24개",

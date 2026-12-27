@@ -1,5 +1,6 @@
 //! 여러 단계를 묶은 서비스: 가져오기, 변환, 승인, 내보내기, 작업 실행.
 
+pub mod base;
 pub mod bundle;
 pub mod depth;
 pub mod export;

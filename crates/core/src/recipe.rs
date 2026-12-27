@@ -133,8 +133,11 @@ params! {
     VideoFrame { fps: f64, frame: u32, version: String }
     /// 모델을 표준 좌표(m, +Y가 위, +Z가 앞, 바닥이 0)로 맞춘 GLB로 만든다. 파일의 1이 `scale`m이고,
     /// 세운 다음 위에서 보아 시계 반대 방향으로 `turn`도 돌린다. `center`면 바닥의 가운데를 원점으로 옮긴다.
-    /// `blender`는 GLB로 바꿀 때 쓴 버전이고, 처음부터 GLB였으면 없다.
-    ModelNormalize { scale: f64, up: UpAxis, turn: u16, center: bool, #[serde(default)] blender: Option<String> }
+    /// `blender`는 GLB로 바꿀 때 쓴 버전이고, 처음부터 GLB였으면 없다. `lost`는 BLEND 밖에 있어 빠진 그림의 이름이다.
+    ModelNormalize {
+        scale: f64, up: UpAxis, turn: u16, center: bool, #[serde(default)] blender: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")] #[ts(as = "Option<Vec<String>>", optional)] lost: Vec<String>,
+    }
     /// 표준 좌표의 모델을 방향마다 직교 카메라로 그린다. 한 장은 `width`×`height`의 `supersample`배이고,
     /// 1m가 `pixels_per_meter`픽셀이며, 모델의 원점이 `anchor`에 온다(셋 다 배율을 곱하기 전의 값).
     /// 조명은 카메라를 따라 돌므로 어느 방향에서나 같은 쪽에서 비친다. `blender`는 그때 쓴 버전이다.

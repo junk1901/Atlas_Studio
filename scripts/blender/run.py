@@ -7,6 +7,8 @@ blender -b --factory-startup --disable-autoexec --offline-mode --python-exit-cod
 
 import json
 import math
+import os
+import re
 import sys
 from pathlib import Path
 
@@ -16,10 +18,19 @@ from mathutils import Matrix
 
 SCHEMA = "asset-studio/blender-job@1"
 FPS = (24, 25, 30, 50, 60, 120)
+MAX_BLEND = 2 << 30
+# BLEND에서 앱의 창 배치와 저장한 곳을 적은 부분. 다른 컴퓨터의 경로가 있어도 열지 않는다.
+NOT_CONTENT = {b"GLOB", b"REND", b"TEST", b"WM", b"WS", b"SR", b"SN"}
+# `//`로 시작하는 것은 BLEND와 같은 폴더라는 뜻이라 뺀다. 이름이 짧으면 모양을 적은 숫자와 우연히 같아진다.
+NETWORK = re.compile(rb"(?:\\\\|\\/|/\\)(?:\?\\UNC\\)?[\w.-]{3,}[\\/][\w$.-]{2,}")
+PICTURE = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"RIFF", b"\x76\x2f\x31\x01")
 
 
 def load(path):
+    """모델을 읽고, 함께 오지 않아 뺀 그림의 이름을 준다."""
     name, kind = str(path), path.suffix.lower()
+    if kind == ".blend":
+        return open_blend(path)
     if kind in (".gltf", ".glb"):
         done = bpy.ops.import_scene.gltf(filepath=name, disable_bone_shape=True)
     elif kind == ".fbx":
@@ -32,15 +43,104 @@ def load(path):
         raise ValueError("Blender가 파일을 읽지 못했습니다")
     if kind in (".fbx", ".obj"):
         drop_outside(path.parent)
+    return []
 
 
 def drop_outside(folder):
-    """모델과 함께 둔 그림만 남긴다. 만든 PC의 경로가 적혀 있으면 같은 자리에 있는 이 PC의 그림이 딸려 온다."""
+    """모델과 함께 둔 그림만 남긴다. 만든 PC의 경로가 적혀 있으면 같은 자리에 있는 이 PC의 그림이 딸려 온다.
+
+    뺀 그림 가운데 모델이 쓰던 것의 이름을 준다."""
+    lost = []
     for image in list(bpy.data.images):
-        if image.source != "FILE" or image.packed_file:
+        if image.source in ("GENERATED", "VIEWER") or image.packed_files:
             continue
-        if not Path(bpy.path.abspath(image.filepath)).resolve().is_relative_to(folder):
+        # `resolve`는 다른 컴퓨터의 경로면 접속하므로 글자만 정리한다.
+        file = Path(os.path.normpath(bpy.path.abspath(image.filepath)))
+        if not (file.is_relative_to(folder) and file.exists()):
+            if image.users:
+                lost.append(re.split(r"[\\/]", image.filepath)[-1] or image.name)
             bpy.data.images.remove(image)
+    return sorted(set(lost))
+
+
+def check_blend(path):
+    """열기만 해도 다른 파일을 읽는 BLEND를 막는다. 열기 전에 알아야 해서 내용을 직접 훑는다."""
+    from _blendfile_header import BlendFileHeader, BlockHeader
+    from blend_render_info import RawBlendFileReader
+
+    with RawBlendFileReader(str(path)) as file:
+        kind = BlendFileHeader(file).create_block_header_struct()
+        total, owner = 0, b""
+        while True:
+            block = BlockHeader(file, kind)
+            code = block.code.rstrip(b"\0")
+            if code == b"ENDB":
+                return
+            if code != b"DATA":
+                owner = code
+            total += block.size
+            if block.size < 0 or total > MAX_BLEND:
+                raise ValueError(f"풀면 {MAX_BLEND >> 30}GB가 넘는 BLEND는 열지 않습니다")
+            data = file.read(block.size)
+            if len(data) < block.size:
+                raise ValueError("BLEND가 중간에 끊겼습니다")
+            if code == b"LI":
+                raise ValueError(
+                    "다른 BLEND의 모델을 끌어 쓰는 파일입니다. "
+                    "Blender에서 오브젝트 > 관계 > 로컬을 만들기(Make Local)로 이 파일에 옮겨 담아 저장한 뒤 다시 가져와 주세요"
+                )
+            # 담아 둔 그림은 압축된 숫자라 경로처럼 보이는 곳이 우연히 생긴다. 번호가 0이면 구조체가 아닌 덩어리다.
+            if code == b"DATA" and block.sdna_index == 0 and data.startswith(PICTURE):
+                continue
+            # 장면 자체에는 그림을 저장할 곳만 적혀 있다.
+            if owner not in NOT_CONTENT and code != b"SC" and NETWORK.search(data):
+                raise ValueError("다른 컴퓨터의 파일을 가리켜 열지 않았습니다")
+
+
+def open_blend(path):
+    """BLEND에서 화면에 보이는 것만 남긴다. 적힌 스크립트는 실행하지 않는다."""
+    check_blend(path)
+    done = bpy.ops.wm.open_mainfile(filepath=str(path), load_ui=False, use_scripts=False)
+    if "FINISHED" not in done:
+        raise ValueError("Blender가 파일을 읽지 못했습니다")
+    lost = drop_outside(path.parent)
+    for cache in list(bpy.data.cache_files):
+        bpy.data.cache_files.remove(cache)
+    # 뼈대는 숨겨 두고 쓰는 일이 많다. 자식이 있는 것을 지우면 자식이 움직인다.
+    for shape in list(bpy.context.scene.objects):
+        if not (shape.visible_get() or shape.type == "ARMATURE" or shape.children):
+            bpy.data.objects.remove(shape)
+    shapes = [o for o in bpy.context.scene.objects if o.type == "MESH"]
+    if not shapes:
+        raise ValueError("화면에 보이는 메시가 없습니다")
+    for shape in shapes:
+        bake_modifiers(shape)
+    return lost
+
+
+def bake_modifiers(shape):
+    """대칭처럼 모양을 만드는 모디파이어를 적용한다. 뼈의 움직임은 남긴다."""
+    mine = [m for m in shape.modifiers if m.type != "ARMATURE"]
+    if not any(m.show_viewport for m in mine):
+        return
+    if shape.data.shape_keys:
+        raise ValueError(
+            f"'{shape.name}'에 표정(셰이프 키)과 적용하지 않은 모디파이어가 함께 있습니다. "
+            "Blender에서 모디파이어를 적용한 뒤 다시 가져와 주세요"
+        )
+    bones = [(m, m.show_viewport) for m in shape.modifiers if m.type == "ARMATURE"]
+    for m, _ in bones:
+        m.show_viewport = False
+    graph = bpy.context.evaluated_depsgraph_get()
+    made = bpy.data.meshes.new_from_object(
+        shape.evaluated_get(graph), preserve_all_data_layers=True, depsgraph=graph
+    )
+    for m in mine:
+        shape.modifiers.remove(m)
+    made.name = shape.data.name
+    shape.data = made
+    for m, seen in bones:
+        m.show_viewport = seen
 
 
 def curves():
@@ -86,7 +186,7 @@ def fit_frames():
 def convert(folder, input, output):
     """모델을 GLB로 바꾸고, Blender가 읽은 것을 센다."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    load(folder / input)
+    lost = load(folder / input)
     fit_frames()
     meshes = {o.data for o in bpy.context.scene.objects if o.type == "MESH"}
     for mesh in meshes:
@@ -99,10 +199,12 @@ def convert(folder, input, output):
         "materials": sorted(m.name for m in bpy.data.materials),
         "bones": sum(len(a.bones) for a in bpy.data.armatures),
         "clips": sorted(a.name for a in bpy.data.actions),
+        "lost": lost,
     }
     bpy.ops.export_scene.gltf(
         filepath=str(folder / output),
         export_format="GLB",
+        use_active_scene=True,
         export_animation_mode="ACTIONS",
         export_anim_slide_to_zero=True,
     )

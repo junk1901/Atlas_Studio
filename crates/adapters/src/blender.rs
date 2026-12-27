@@ -31,6 +31,9 @@ pub struct Seen {
     pub materials: Vec<String>,
     pub bones: u32,
     pub clips: Vec<String>,
+    /// BLEND 밖에 있어 뺀 그림의 이름.
+    #[serde(default)]
+    pub lost: Vec<String>,
 }
 
 #[derive(Debug)]

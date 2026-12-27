@@ -12,16 +12,16 @@ use studio_adapters::{
     tool,
 };
 use studio_core::{
-    AppError, Cancel, Category, Clip, ErrorCode, Finding, MediaKind, ModelInfo, ModelNormalize,
-    ModelRender, Recipe, RenderLook, Result, Revision, Severity, SheetTag, TagDirection, ToolKind,
-    new_id, recipe::Op,
+    AppError, BaseKind, Cancel, Category, Clip, ErrorCode, Finding, MediaKind, ModelInfo,
+    ModelNormalize, ModelRender, Recipe, RenderLook, Result, Revision, Severity, SheetTag,
+    TagDirection, ToolKind, new_id, recipe::Op,
 };
 use studio_processing::{
     Limits,
     atlas::{self, Frame},
     decode, links, mesh, run_recipe,
 };
-use studio_storage::{Library, Source, asset, preset, project, revision};
+use studio_storage::{Library, Source, asset, base, preset, project, revision};
 
 use crate::{
     Item,
@@ -83,19 +83,15 @@ pub fn normalize(
         }
         Some(blender) => {
             options.blender = Some(tool::probe(ToolKind::Blender, &blender.exe)?);
-            let made = through(lib, &from, &bytes, blender, item)?.glb;
+            let Made { glb: made, seen } = through(lib, &from, &bytes, blender, item)?;
+            options.lost = seen.lost;
             let glb = mesh::normalize(&made, &options)?.unwrap_or(made);
             (glb, format!("{}.glb", stem(&from.file_name)))
         }
     };
     item.cancel.check()?;
     let model = mesh::probe("glb", &glb, &|_| None)?;
-    let media = asset::MediaMeta {
-        kind: MediaKind::Model,
-        width: None,
-        height: None,
-        meta: serde_json::json!({ "schema_version": 1, "model": model }),
-    };
+    let media = media(&model);
     let recipe = Recipe::single("normalize", Op::ModelNormalize(options), None);
     // 모델은 화면을 열 때와 승인할 때 검사한다.
     let sources = [Source::Bytes(&glb)];
@@ -141,9 +137,9 @@ pub fn fit_and_render(
     let from = lib.read(|c| revision::get(c, revision_id))?;
     let same = |r: &Revision| {
         let op = r.recipe.as_ref().and_then(|r| Some(&r.nodes.first()?.op));
-        // 어느 버전의 Blender로 바꿨는지는 따지지 않는다.
+        // 어느 버전의 Blender로 바꿨고 무엇이 빠졌는지는 따지지 않는다.
         let made = matches!(op, Some(Op::ModelNormalize(o))
-            if ModelNormalize { blender: None, ..o.clone() } == *fit);
+            if ModelNormalize { blender: None, lost: vec![], ..o.clone() } == *fit);
         made && r.parent_id.as_ref() == Some(&from.id)
     };
     let made = lib.read(|c| revision::list(c, &from.asset_id))?;
@@ -465,7 +461,7 @@ pub fn check(lib: &Library, revision_id: &str, project_id: &str) -> Result<Vec<F
     static ONE: Mutex<()> = Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
 
-    let (model, from, category, with, limit) = lib.read(|c| {
+    let (model, from, category, limit) = lib.read(|c| {
         let model = revision::get(c, revision_id)?;
         let from = model.parent_id.as_ref().map(|id| revision::get(c, id));
         let from = from.transpose()?.and_then(|r| r.model);
@@ -473,25 +469,79 @@ pub fn check(lib: &Library, revision_id: &str, project_id: &str) -> Result<Vec<F
             Some(id) => preset::get(c, &id)?.spec.max_triangles,
             None => None,
         };
-        let (_, category) = asset::label(c, &model.asset_id)?;
-        let with = revision::sidecars(c, revision_id)?;
-        Ok((model, from, category, with, limit))
+        // 손이나 옷까지 사람의 키로 보면 멀쩡한 것도 쓸 수 없다.
+        let category = match base::kind(c, &model.asset_id)? {
+            Some(BaseKind::Body) => Category::BaseMesh,
+            Some(_) => Category::Prop,
+            None => asset::label(c, &model.asset_id)?.1,
+        };
+        Ok((model, from, category, limit))
     })?;
-    let beside = |link: &str| {
-        let names = with.iter().map(|(name, _)| name.as_str());
-        let at = linked(&model.file_name, link, names)?;
-        lib.read_blob(&with[at].1).ok()
-    };
-    let bytes = lib.read_blob(&model.hash)?;
-    let mut found = mesh::validate(&model.format, &bytes, &beside, category, limit)
-        .unwrap_or_else(|e| vec![check_failed(&e)]);
+    let mut found = with_beside(lib, &model, |bytes, beside| {
+        mesh::validate(&model.format, bytes, beside, category, limit)
+    })?
+    .unwrap_or_else(|e| vec![check_failed(&e)]);
+    if let Some(Op::ModelNormalize(made)) = model.recipe.as_ref().map(|r| &r.nodes[0].op) {
+        found.extend(lost(&made.lost));
+    }
     let both = from.zip(model.model);
     found.extend(both.and_then(|(from, to)| changed(&from, &to)));
     Ok(found)
 }
 
+/// 모델의 내용과, 함께 보관한 파일을 이름으로 찾아 주는 함수를 `work`에 준다.
+fn with_beside<T>(
+    lib: &Library,
+    model: &Revision,
+    work: impl FnOnce(&[u8], &dyn Fn(&str) -> Option<Vec<u8>>) -> T,
+) -> Result<T> {
+    let with = lib.read(|c| revision::sidecars(c, &model.id))?;
+    let beside = |link: &str| {
+        let names = with.iter().map(|(name, _)| name.as_str());
+        let at = linked(&model.file_name, link, names)?;
+        lib.read_blob(&with[at].1).ok()
+    };
+    Ok(work(&lib.read_blob(&model.hash)?, &beside))
+}
+
+/// 가져온 뒤에 앱이 더 알게 된 정보를 새로 적는다.
+pub fn read_again(lib: &Library, r: &Revision) -> Result<()> {
+    let info = with_beside(lib, r, |bytes, beside| {
+        mesh::probe(&r.format, bytes, beside)
+    })??;
+    lib.write(|tx| asset::insert_media(tx, &r.hash, &media(&info)))
+}
+
+fn media(info: &ModelInfo) -> asset::MediaMeta {
+    asset::MediaMeta {
+        kind: MediaKind::Model,
+        width: None,
+        height: None,
+        meta: serde_json::json!({ "schema_version": 1, "model": info }),
+    }
+}
+
+/// BLEND 밖에 있어 뺀 그림.
+fn lost(names: &[String]) -> Option<Finding> {
+    let more = names.len().saturating_sub(5);
+    let said = names[..names.len() - more].join(", ");
+    let more = match more {
+        0 => String::new(),
+        n => format!(" 외 {n}개"),
+    };
+    (!names.is_empty()).then(|| Finding {
+        rule_id: "model.pictures_lost".into(),
+        rule_version: 1,
+        severity: Severity::Warn,
+        message: format!(
+            "BLEND 파일 밖에 있어 빠진 그림: {said}{more}. Blender에서 파일 > 외부 데이터 > 팩 리소스(Pack Resources)를 누르고 저장한 뒤 다시 가져오면 함께 들어옵니다"
+        ),
+        evidence: serde_json::json!({ "names": names }),
+    })
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{
         bundle,
@@ -515,6 +565,7 @@ mod tests {
         turn: 0,
         center: true,
         blender: None,
+        lost: vec![],
     };
 
     fn robot(name: &str) -> Vec<u8> {
@@ -1528,7 +1579,7 @@ mod tests {
         assert!(frames.iter().all(|f| f.image.pixels().any(|p| p.0[3] > 0)));
     }
 
-    fn real() -> Blender {
+    pub(crate) fn real() -> Blender {
         let exe = std::env::var_os("STUDIO_BLENDER").expect("STUDIO_BLENDER가 필요합니다");
         Blender {
             exe: exe.into(),
