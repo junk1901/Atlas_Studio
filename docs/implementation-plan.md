@@ -1,7 +1,7 @@
 # 구현 계획
 
 - 기준일: 2026-12-25 · 상태: **1단계 완료(2026-12-25). 2단계는 코드를 마쳤고, 유료 생성 서비스는 사용자가 키를 넣으면 실물로 확인한다. 3A단계는 T3A-01~13을 마쳤다. 3B단계는 T3B-01~05를 구현했다.**
-- 요구사항 140개, 작업 78개(보류한 API 연동 포함). 요구사항 문구는 [feature-specification.md](feature-specification.md), 합격 조건은 [acceptance.md](acceptance.md)에 있다.
+- 요구사항 146개, 작업 78개(보류한 API 연동 포함). 요구사항 문구는 [feature-specification.md](feature-specification.md), 합격 조건은 [acceptance.md](acceptance.md)에 있다.
 
 ## 1. 순서를 정한 기준
 
@@ -162,7 +162,7 @@ T3B-10은 비워 둔 번호다. Rodin 어댑터가 필요하다고 벤치마크�
 
 | 작업 | 내용 | 선행 | 산출물 | 규모 | 요구사항 |
 |---|---|---|---|---|---|
-| T3C-01 | 베이스 메시 라이브러리 | T3A-02 | base_mesh 테이블과 화면 | M | REQ-M07-06 |
+| T3C-01 | 베이스 메시 라이브러리, 필요 없는 물체 빼기 | T3A-02 | base_mesh 테이블과 화면 | M | REQ-M07-06, REQ-M07-13 |
 | T3C-02 | 신체 생성기 연결(MPFB2 우선) | T3C-01, 라이선스 승인 | scripts/blender/body_*.py | L | REQ-M07-07 |
 | T3C-03 | 네이티브 감소·LOD·고저 비교 | T3A-02 | processing::mesh::lod | M | REQ-M07-04, REQ-M07-10 |
 | T3C-04 | 리토폴로지·정리(Blender) | T3A-03 | scripts/blender/retopo.py | M | REQ-M07-05 |

@@ -121,6 +121,8 @@ fn main() {
             commands::asset_rename,
             commands::asset_delete,
             commands::revision_delete,
+            commands::base_list,
+            commands::base_set,
             commands::reference_list,
             commands::reference_save,
             commands::reference_delete,

@@ -4,7 +4,7 @@ use studio_core::{
     Result, RevisionState, RightsState, SourceInfo, SourceOrigin, new_id, now_ms,
 };
 
-use crate::{handoff, job::text, license, paid, revision, tag};
+use crate::{base, handoff, job::text, license, paid, revision, tag};
 
 /// 파일 내용에서 다시 계산할 수 있는 정보.
 #[derive(Debug, Clone)]
@@ -16,7 +16,7 @@ pub struct MediaMeta {
 }
 
 /// 판정 규칙을 바꾸면 올린다. 값이 낮은 행은 다시 계산할 대상이다.
-const PROBE_VERSION: u32 = 6;
+const PROBE_VERSION: u32 = 7;
 
 /// 이미 있으면 그대로 두되, 판정 규칙이 새로워졌거나 이제 더 알게 되었으면 바꾼다. 소리와 영상은 FFmpeg가,
 /// 3D 모델은 함께 쓰는 파일이 있어야 다 알 수 있다.
@@ -348,6 +348,7 @@ pub fn detail(db: &Connection, id: &str) -> Result<AssetDetail> {
         revisions: revision::list(db, id)?,
         generated: paid::for_asset(db, id)?,
         received: handoff::for_asset(db, id)?,
+        base: base::kind(db, id)?,
     })
 }
 

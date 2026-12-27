@@ -76,6 +76,14 @@ fn find(bytes: &[u8], name: &str) -> Option<(&'static str, MediaKind)> {
         None if named("gltf") && bytes.trim_ascii_start().starts_with(b"{") => {
             Some(("gltf", MediaKind::Model))
         }
+        // 압축한 BLEND의 앞부분은 다른 압축 파일과 같다.
+        None if named("blend")
+            && [&b"\x28\xB5\x2F\xFD"[..], b"\x1F\x8B"]
+                .iter()
+                .any(|magic| bytes.starts_with(magic)) =>
+        {
+            Some(("blend", MediaKind::Model))
+        }
         // 컴파일러가 만드는 .obj는 0이 섞인 이진 파일이다.
         None if named("obj") && !bytes.is_empty() && !bytes.contains(&0) => {
             Some(("obj", MediaKind::Model))
@@ -191,6 +199,11 @@ pub fn probe(bytes: &[u8], name: &str, limits: &Limits) -> Probe {
             }
             Err(e) => p.error = Some(e),
         }
+        return p;
+    }
+    // 정보는 읽지 못하지만 Blender로 GLB를 만들 수 있다.
+    if p.format == "blend" && found.is_some() {
+        p.grade = SupportGrade::Transform;
         return p;
     }
     if !found.is_some_and(|(format, _)| DECODABLE.contains(&format)) {
@@ -355,6 +368,26 @@ mod tests {
         let p = probe(b"not a palette", "야구.hex", &Limits::default());
         assert_eq!(p.error.unwrap().code, ErrorCode::PaletteInvalid);
         assert!(needs_full_read(b"ff0000", "야구.hex") && !needs_full_read(b"glTF", "a.hex"));
+    }
+
+    #[test]
+    fn tc_m07_06_blend_files_are_kept_for_blender_to_convert() {
+        // Blender는 3.0부터 압축할 때 Zstandard를, 그 전에는 gzip을 쓴다.
+        for head in [
+            &b"BLENDER-v405"[..],
+            b"BLENDER17-01v0502",
+            b"\x28\xB5\x2F\xFD\0",
+            b"\x1F\x8B\x08\0",
+        ] {
+            let p = probe(head, "몸.blend", &Limits::default());
+            assert_eq!(
+                (p.format.as_str(), p.kind, p.grade),
+                ("blend", MediaKind::Model, SupportGrade::Transform)
+            );
+            assert!(p.error.is_none() && p.warnings.is_empty());
+        }
+        let other = probe(b"\x1F\x8B\x08\0", "묶음.gz", &Limits::default());
+        assert_ne!(other.format, "blend");
     }
 
     #[test]

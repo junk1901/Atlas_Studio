@@ -44,6 +44,7 @@ blender -b --factory-startup --disable-autoexec --offline-mode --python-exit-cod
 - 원본은 저장소의 `scripts/blender/run.py`이고, 설치하면 앱 옆의 `blender/run.py`에 놓인다.
 - `run.py`는 `job.json`의 `kind`에 따라 정해진 함수만 부른다. 지금은 `convert`(FBX·OBJ·glTF를 GLB로)와 `render_views`(방향마다 그리기) 둘이다. `retopo`, `bake`, `retarget`, `body_generate`는 각 작업에서 더한다.
 - 모르는 `schema`, `kind`, 키가 있거나 경로가 작업 폴더 밖을 가리키면 아무것도 하지 않고 거부한다.
+- GLB로 바꾸는 동안 지금 하는 일을 `progress.json`에 `{"step": "하는 일", "done": 12, "total": 26}`으로 적는다. 앱은 0.2초마다 읽고, 쓰다 만 것은 다음에 다시 읽는다.
 - 결과는 `result.json`에 남긴다. 실패하면 `{"error": "이유"}`이고 앱이 그 글을 보여 준다. 종료 코드가 0이어도 `result.json`이 없으면 실패다.
 - 한 번에 하나만 실행하고 10분이 지나면 끝낸다. 그릴 때는 한 장마다 2초를 더 기다린다.
 - 진행률은 받지 않는다. 실제 캐릭터의 192장이 42초에 끝났고 도중에 취소할 수 있다. 더 오래 걸리는 일이 생기면 표준 출력의 `@@AS {"frame":12,"total":96}` 줄로 받는다.

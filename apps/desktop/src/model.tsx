@@ -1,6 +1,6 @@
 // 3D 모델을 표준 좌표의 GLB로 맞추고, 방향마다 그림으로 그린다.
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import type { ModelInfo } from "./bindings/ModelInfo";
 import type { Project } from "./bindings/Project";
 import type { RenderLook } from "./bindings/RenderLook";
@@ -8,14 +8,18 @@ import type { Revision } from "./bindings/Revision";
 import { useProgress, useRevisionJob } from "./data";
 import { ipc } from "./ipc";
 import {
+  AS_IS,
   clipText,
+  elapsedText,
   type Fitting,
   fitted,
   heightOf,
   LOOK_USE,
   LOOKS,
+  type ModelPart,
   quickFit,
   sizeText,
+  stepText,
 } from "./logic";
 import { cameraText, PresetDialog, useProjectPreset } from "./preset";
 import {
@@ -50,7 +54,7 @@ const TURN: Record<Fitting["turn"], string> = {
 };
 
 /** Blender를 쓸 수 있는지. 아직 모르면 undefined다. */
-const useBlender = () =>
+export const useBlender = () =>
   useQuery({
     queryKey: ["settings"],
     queryFn: ipc.settingsGet,
@@ -60,9 +64,11 @@ export function NormalizePanel(props: {
   project: Project;
   original: Revision;
   model: ModelInfo;
+  /** 화면에서 꺼 둔 물체. */
+  hidden: number[];
   onSaved: (revisionId: string) => void;
 }) {
-  const { project, original, model } = props;
+  const { project, original, model, hidden } = props;
   const [to, setTo] = useState<Fitting>({
     unit: "1",
     height: "1.7",
@@ -71,7 +77,7 @@ export function NormalizePanel(props: {
   });
   // 뼈가 있는 캐릭터는 만든 사람이 두 발 사이를 원점으로 잡아 둔 경우가 많다.
   const [center, setCenter] = useState(model.bones === 0);
-  const { working, error, start } = useRevisionJob(props.onSaved);
+  const { jobId, working, error, start } = useRevisionJob(props.onSaved);
   const through = original.format !== "glb";
   const blender = useBlender();
   const ready = !through || blender;
@@ -117,8 +123,15 @@ export function NormalizePanel(props: {
           ? `맞춘 뒤: ${sizeText(made.size, true)}`
           : model.size
             ? "키는 0보다 커야 합니다."
-            : "크기를 잴 수 없어 맞출 수 없습니다."}
+            : hidden.length
+              ? KEEP_ONE
+              : "크기를 잴 수 없어 맞출 수 없습니다."}
       </p>
+      {through && (
+        <p>
+          GLB로 바꾸고 나면 배경판처럼 필요 없는 물체를 골라 뺄 수 있습니다.
+        </p>
+      )}
       {ready === false && (
         <p className="text-bad">
           {original.format.toUpperCase()}를 바꾸려면 설정에서 Blender를 먼저
@@ -126,6 +139,7 @@ export function NormalizePanel(props: {
         </p>
       )}
       <ErrorBox error={error} />
+      {working && through && <Converting jobId={jobId} />}
       <button
         type="button"
         className="btn btn-go"
@@ -139,11 +153,81 @@ export function NormalizePanel(props: {
               turn: Number(to.turn),
               center,
               blender: null,
+              without: hidden,
             }),
           )
         }
       >
         {working ? "맞추는 중" : "맞춘 GLB 만들기"}
+      </button>
+    </section>
+  );
+}
+
+const KEEP_ONE = "물체를 하나는 남겨야 합니다.";
+
+/** 3D 화면을 보며 필요 없는 물체를 끄고, 끈 것을 뺀 GLB를 만든다. */
+export function PartsPanel(props: {
+  project: Project;
+  revision: Revision;
+  parts: ModelPart[];
+  hidden: number[];
+  onHide: (hidden: number[]) => void;
+  onSaved: (revisionId: string) => void;
+}) {
+  const { parts, hidden, onHide } = props;
+  const { working, error, start } = useRevisionJob(props.onSaved);
+  const all = hidden.length === parts.length;
+  const size = ({ box }: ModelPart) =>
+    Math.max(box[3] - box[0], box[4] - box[1], box[5] - box[2]);
+  return (
+    <section className="panel space-y-3">
+      <h2>필요 없는 물체 빼기</h2>
+      <p>
+        체크를 끄면 화면에서 사라지고, 그림을 만들 때도 빠집니다. 배경판 같은 큰
+        물체가 위에 있습니다.
+      </p>
+      <fieldset
+        className="max-h-60 space-y-2 overflow-y-auto wrap-anywhere"
+        disabled={working}
+      >
+        <legend className="sr-only">모델에 든 물체</legend>
+        {parts
+          .toSorted((a, b) => size(b) - size(a))
+          .map(({ node, name }) => (
+            <CheckBox
+              key={node}
+              checked={!hidden.includes(node)}
+              onChange={(on) =>
+                onHide(
+                  on ? hidden.filter((n) => n !== node) : [...hidden, node],
+                )
+              }
+            >
+              {name}
+            </CheckBox>
+          ))}
+      </fieldset>
+      {all && <p className="text-bad">{KEEP_ONE}</p>}
+      <ErrorBox error={error} />
+      <button
+        type="button"
+        className="btn btn-go"
+        disabled={working || all || !hidden.length}
+        onClick={() =>
+          start(() =>
+            ipc.modelNormalize(props.project.id, props.revision.id, {
+              ...AS_IS,
+              without: hidden,
+            }),
+          )
+        }
+      >
+        {working
+          ? "빼는 중"
+          : hidden.length
+            ? `물체 ${hidden.length}개 빼고 만들기`
+            : "뺄 물체를 끄세요"}
       </button>
     </section>
   );
@@ -156,6 +240,8 @@ export function RenderPanel(props: {
   model: ModelInfo;
   /** 그릴 동작의 차례. 없으면 멈춘 자세다. */
   clip: number | null;
+  /** 화면에서 꺼 둔 물체. 그림에서도 뺀다. */
+  hidden: number[];
   onMade: (assetId: string) => void;
   /** Blender를 고르러 설정으로 간다. */
   onSettings: () => void;
@@ -164,7 +250,7 @@ export function RenderPanel(props: {
   /** 자세한 설정에 함께 두는 칸. */
   children: ReactNode;
 }) {
-  const { project, revision, model, onMade } = props;
+  const { project, revision, model, hidden, onMade } = props;
   const [choosing, setChoosing] = useState(false);
   const [looped, setLooped] = useState(true);
   const [look, setLook] = useState<RenderLook>("color");
@@ -178,12 +264,14 @@ export function RenderPanel(props: {
   });
   const glb = revision.format === "glb";
   const { clips } = model;
-  const how = quickFit(model, revision.format, height);
+  const how = quickFit(model, revision.format, height, hidden);
   const motion = props.clip === null || !game ? undefined : clips[props.clip];
   const clip =
     props.clip === null || !motion ? null : { clip: props.clip, looped };
   const problem = !model.size
-    ? "크기를 잴 수 없어 그릴 수 없습니다."
+    ? hidden.length
+      ? KEEP_ONE
+      : "크기를 잴 수 없어 그릴 수 없습니다."
     : how
       ? null
       : "높이는 0보다 커야 합니다.";
@@ -275,6 +363,9 @@ export function RenderPanel(props: {
                       : clips.length
                         ? "멈춘 자세를 그립니다. 다른 동작은 위에서 고릅니다."
                         : "파일에 동작이 없어 멈춘 자세만 그릴 수 있습니다."))}
+            {hidden.length > 0 &&
+              !problem &&
+              ` 꺼 둔 물체 ${hidden.length}개는 뺍니다.`}
           </p>
         )}
         <ErrorBox error={error} />
@@ -369,6 +460,34 @@ const Dots = () => (
     )}
   </svg>
 );
+
+/** Blender로 바꾸는 동안 무엇을 어디까지 했고 얼마나 지났는지. 남은 시간은 알 수 없다. */
+export function Converting({ jobId }: { jobId: string | null }) {
+  const progress = useProgress();
+  const now = progress && progress.job_id === jobId ? progress : null;
+  const [since] = useState(Date.now);
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(
+      () => setSeconds(Math.floor((Date.now() - since) / 1000)),
+      1000,
+    );
+    return () => clearInterval(timer);
+  }, [since]);
+  return (
+    <div className="space-y-1">
+      <p>
+        {stepText(now)}{" "}
+        <span className="text-soft">{elapsedText(seconds)}</span>
+      </p>
+      <Progress
+        done={now?.step ? now.done : 0}
+        total={now?.step ? now.total : 1}
+        label="바꾸는 중"
+      />
+    </div>
+  );
+}
 
 /** 몇 장째 그리는지. 차례를 기다리거나 Blender가 켜지고 모델을 읽는 동안에는 아직 소식이 없다. */
 function Drawing({ jobId }: { jobId: string | null }) {

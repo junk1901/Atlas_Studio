@@ -3,6 +3,8 @@
 import type { AppError } from "./bindings/AppError";
 import type { AssetRow } from "./bindings/AssetRow";
 import type { AudioInfo } from "./bindings/AudioInfo";
+import type { BaseKind } from "./bindings/BaseKind";
+import type { BaseMesh } from "./bindings/BaseMesh";
 import type { Category } from "./bindings/Category";
 import type { Clip } from "./bindings/Clip";
 import type { Direction } from "./bindings/Direction";
@@ -33,6 +35,7 @@ import type { Service } from "./bindings/Service";
 import type { ServicePlan } from "./bindings/ServicePlan";
 import type { SheetRow } from "./bindings/SheetRow";
 import type { SheetTag } from "./bindings/SheetTag";
+import type { Skeleton } from "./bindings/Skeleton";
 import type { SourceOrigin } from "./bindings/SourceOrigin";
 import type { StylePreset } from "./bindings/StylePreset";
 import type { TurnFrame } from "./bindings/TurnFrame";
@@ -54,6 +57,22 @@ export const CATEGORY: Record<Category, string> = {
   reference: "참고 자료",
   base_mesh: "베이스 메시",
   other: "기타",
+};
+/** 기본 모델의 종류. */
+export const KIND: Record<BaseKind, string> = {
+  body: "몸 전체",
+  head: "머리",
+  hand: "손",
+  animal: "동물",
+  object: "물건",
+  garment: "옷",
+  hair: "머리카락",
+  equipment: "장비",
+};
+export const SKELETON: Record<Skeleton, string> = {
+  vrm: "VRM",
+  mixamo: "Mixamo",
+  other: "",
 };
 export const ORIGIN: Record<SourceOrigin, string> = {
   unknown: "모름",
@@ -157,6 +176,8 @@ export const isVideo = (format: string) => ["mp4", "webm"].includes(format);
 /** 정보를 읽는 3D 형식. Rust의 `mesh::readable`과 같아야 한다. */
 export const isModel = (format: string) =>
   ["glb", "gltf", "fbx", "obj"].includes(format);
+/** GLB로 만들 수 있는 3D 파일. BLEND의 정보는 Blender로 바꾼 다음에 안다. */
+export const is3d = (format: string) => isModel(format) || format === "blend";
 
 /** 개수와 이름. 이름은 20개까지만 적는다. */
 function named(names: string[]): string {
@@ -216,6 +237,15 @@ export function fitted([w, h, d]: Size, to: Fitting) {
   return { scale, size: [x, tall, z].map((v) => v * scale) as Size };
 }
 
+/** 자리와 크기를 그대로 두는 맞추기. */
+export const AS_IS: ModelNormalize = {
+  scale: 1,
+  up: "y",
+  turn: 0,
+  center: false,
+  blender: null,
+};
+
 type Measured = Pick<ModelInfo, "size" | "in_meters" | "bones">;
 
 /** 그리는 칸에 처음 보여 줄 높이(m). 단위가 없는 파일은 사람의 키로 본다. */
@@ -224,15 +254,18 @@ export const heightOf = (m: Measured) =>
 
 /**
  * 바로 그릴 때 모델을 맞추는 법. `height`가 null이면 높이를 고치지 않은 것이다. 그대로 그릴 수 있는 GLB면
- * `fit`이 null이고, 맞출 수 없으면 전체가 null이다.
+ * `fit`이 null이고, 맞출 수 없으면 전체가 null이다. `without`은 화면에서 꺼 둔 물체다.
  */
 export function quickFit(
   m: Measured,
   format: string,
   height: string | null,
+  without: number[] = [],
 ): { fit: ModelNormalize | null } | null {
   const same = height === null || Number(height) === Number(heightOf(m));
-  if (same && format === "glb") return { fit: null };
+  const less = without.length > 0 && { without };
+  if (same && format === "glb")
+    return !less ? { fit: null } : m.size && { fit: { ...AS_IS, ...less } };
   const keep = same && m.in_meters;
   const to =
     m.size &&
@@ -245,7 +278,47 @@ export function quickFit(
   if (!to) return null;
   // 뼈가 있는 캐릭터는 만든 사람이 두 발 사이를 원점으로 잡아 둔 경우가 많다.
   const center = m.bones === 0;
-  return { fit: { scale: to.scale, up: "y", turn: 0, center, blender: null } };
+  return { fit: { ...AS_IS, scale: to.scale, center, ...less } };
+}
+
+/** 3D 화면에 보이는 물체 하나. `node`는 GLB에 적힌 차례이고, `box`는 가장 작은 점과 가장 큰 점이다. */
+export type ModelPart = {
+  node: number;
+  name: string;
+  box: [number, number, number, number, number, number];
+};
+
+/** 꺼 둔 물체를 뺀 크기로 고친 모델. 남은 것이 없으면 크기도 없다. */
+export function shownModel(
+  model: ModelInfo,
+  parts: ModelPart[],
+  hidden: number[],
+): ModelInfo {
+  if (!hidden.length) return model;
+  const left = parts.filter((p) => !hidden.includes(p.node));
+  const span = (i: 0 | 1 | 2) =>
+    Math.max(...left.map((p) => p.box[i + 3] ?? 0)) -
+    Math.min(...left.map((p) => p.box[i]));
+  return { ...model, size: left.length ? [span(0), span(1), span(2)] : null };
+}
+
+/**
+ * 표준 좌표로 맞출 때 쓸 파일. 여러 번 맞춰도 쌓이지 않게 맨 처음 파일에서 맞추되, 물체를 뺐으면 뺀 것에서
+ * 맞춘다. BLEND는 정보를 읽지 못해 처음 바꾼 GLB를 쓴다.
+ */
+export function fitSource(
+  revisions: Revision[],
+  right: Revision,
+): Revision | undefined {
+  let at: Revision | undefined = right;
+  while (at) {
+    const node = at.recipe?.nodes[0];
+    if (node?.type === "model_normalize" && node.params.without?.length)
+      return at;
+    const { parent_id }: Revision = at;
+    at = revisions.find((r) => r.id === parent_id);
+  }
+  return revisions.findLast((r) => r.model);
 }
 
 export const LOOKS: Record<RenderLook, string> = {
@@ -282,8 +355,58 @@ export function measuredText(recipe: Recipe | null): string | null {
   return `${what} 실제 모델에서 잰 것이고, AI가 짐작한 것이 아닙니다.`;
 }
 
+/** 보여 줄 동작의 차례. 아직 고르지 않았으면(undefined) 첫 동작, null이면 멈춘 자세다. */
+export const clipOf = (
+  chosen: number | null | undefined,
+  clips: Clip[] | undefined,
+) => (chosen === undefined ? (clips?.length ? 0 : null) : chosen);
+
 export const clipText = (c: Clip) =>
   `${c.name || "이름 없음"} ${Number((c.duration_ms / 1000).toFixed(1))}초`;
+
+export const revisionName = (r: Revision) =>
+  r.origin === "original"
+    ? "원본"
+    : r.recipe?.nodes[0]?.type === "reference_align"
+      ? `${r.seq}번 맞춘 그림`
+      : `${r.seq}번 결과`;
+
+/** 뼈의 수와, 널리 쓰는 뼈대면 그 이름. */
+export function bonesText({ bones, skeleton }: ModelInfo): string {
+  if (!bones) return "없음";
+  const known = skeleton && SKELETON[skeleton];
+  return `${bones.toLocaleString()}개${known ? ` (${known})` : ""}`;
+}
+
+/** 등록할 때 먼저 골라 둘 종류. */
+export const guessKind = (
+  category: Category,
+  skeleton: Skeleton | null | undefined,
+): BaseKind =>
+  category === "character" ||
+  category === "base_mesh" ||
+  skeleton === "vrm" ||
+  skeleton === "mixamo"
+    ? "body"
+    : "object";
+
+/** 기본 모델을 쓰려면 다음에 할 일. */
+export function baseNext(b: Pick<BaseMesh, "latest" | "ready" | "rights">) {
+  const wait = (text: string) => ({ ready: false, text });
+  if (!b.ready)
+    return wait(
+      b.latest.format === "glb"
+        ? "확인하고 쓰기로 정해 주세요"
+        : "GLB로 바꿔 주세요",
+    );
+  if (b.rights === "unknown" || b.rights === "review_required")
+    return wait("출처와 권리를 채워 주세요");
+  const text =
+    b.rights === "restricted"
+      ? "쓸 수 있지만 상업용으로는 안 됩니다"
+      : "바로 쓸 수 있습니다";
+  return { ready: true, text };
+}
 
 /** 3D 모델의 정보를 이름과 값으로. */
 export function modelFacts(m: ModelInfo): [string, string][] {
@@ -304,7 +427,7 @@ export function modelFacts(m: ModelInfo): [string, string][] {
     ],
     ["재질", named(m.materials)],
     ["그림", some(m.textures, "장")],
-    ["뼈", some(m.bones, "개")],
+    ["뼈", bonesText(m)],
     ["애니메이션", named(m.clips.map(clipText))],
   ];
 }
@@ -328,7 +451,7 @@ export type Step = "import" | "make" | "check" | "export";
 /** 화면 `at`이 어느 순서인가. `state`는 보고 있는 에셋이나 거른 목록의 상태다. */
 export function stepAt(at: string, state: RevisionState | null): Step | null {
   if (at === "import" || at === "export") return at;
-  if (at === "generate" || at === "sets") return "make";
+  if (at === "generate" || at === "sets" || at === "bases") return "make";
   if (at !== "asset" && at !== "library") return null;
   if (state === "draft") return "make";
   return state === "in_review" || (state && at === "asset") ? "check" : null;
@@ -337,14 +460,14 @@ export function stepAt(at: string, state: RevisionState | null): Step | null {
 type Kind = Pick<AssetRow, "format" | "width" | "revision_count">;
 export function kindOf(r: Kind): "2D" | "3D" | "영상" | "소리" | "색" | "파일" {
   if (isImage(r)) return "2D";
-  if (isModel(r.format)) return "3D";
+  if (is3d(r.format)) return "3D";
   if (isPalette(r.format)) return "색";
   if (isVideo(r.format)) return "영상";
   return isSound(r.format) || r.format === "ogg" ? "소리" : "파일";
 }
 /** 그림이나 OGG로 만들 수 있는 원본인가. */
 export const makeable = (r: AssetRow) =>
-  isImage(r) || isModel(r.format) || isSoundRow(r);
+  isImage(r) || is3d(r.format) || isSoundRow(r);
 
 export const SIDE: Partial<Record<string, string>> = {
   S: "앞",
@@ -371,7 +494,7 @@ export function tagNames(tags: string[]): string[] {
 export function rowStatus(r: AssetRow): string {
   if (isPalette(r.format)) return "팔레트";
   if (isVideo(r.format)) return "영상";
-  const model = isModel(r.format);
+  const model = is3d(r.format);
   if (model && r.state === "draft") return "3D 모델";
   if (!model && !isImage(r) && !isSoundRow(r)) return "보관만";
   if (r.state !== "approved" || r.rights === "cleared") return STATE[r.state];
@@ -475,6 +598,13 @@ export const jobProgress = (j: Job, event: JobEvent | null | undefined) =>
   isActive(j.state) && event?.job_id === j.id
     ? { done: event.done, total: event.total }
     : { done: j.succeeded + j.failed, total: j.total };
+/** Blender로 바꾸는 동안 지금 하는 일. 처음 소식이 오기 전에는 Blender가 켜지고 파일을 읽는 중이다. */
+export const stepText = (e: JobEvent | null | undefined) =>
+  e?.step
+    ? `${e.step}.${e.total > 1 ? ` (${e.done}/${e.total})` : ""}`
+    : "Blender를 켜고 파일을 읽고 있습니다.";
+export const elapsedText = (seconds: number) =>
+  `${seconds >= 60 ? `${Math.floor(seconds / 60)}분 ` : ""}${seconds % 60}초 지남`;
 /** 파일 하나를 알릴 것 없이 가져왔을 때, 새로 만든 에셋. 연 화면에서도 보이는 알림은 세지 않는다. */
 export function onlyMade(items: JobItem[] | undefined): string | null {
   const [item, ...more] = items ?? [];
@@ -743,11 +873,17 @@ const PREPARED = [
   "sheet_unfold",
   "sheet_aseprite",
 ];
-/** 에셋을 열면 먼저 물을 것. 이어서 만들 원본인지, 쓸지 정할 결과인지 가린다. */
 /** 에셋 화면이 묻는 것. 무엇을 만들지, 쓸지. */
 export type Ask = "make" | "decide";
-export function firstAsk(r: Revision, review: boolean): Ask {
-  if (r.format === "ogg") return "decide";
+/**
+ * 에셋을 열면 먼저 물을 것. 이어서 만들 원본인지, 쓸지 정할 결과인지 가린다. `base`는 기본 모델로 등록한 종류다.
+ */
+export function firstAsk(
+  r: Revision,
+  review: boolean,
+  base: BaseKind | null = null,
+): Ask {
+  if (r.format === "ogg" || (base && r.format === "glb")) return "decide";
   if (r.state !== "draft" && (review || r.state !== "in_review"))
     return "decide";
   const type = r.recipe?.nodes[0]?.type ?? "";

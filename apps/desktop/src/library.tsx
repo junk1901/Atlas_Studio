@@ -203,6 +203,13 @@ export function LibraryScreen(
             <button
               type="button"
               className="btn"
+              onClick={() => go({ at: "bases" })}
+            >
+              기본 모델
+            </button>
+            <button
+              type="button"
+              className="btn"
               onClick={() => go({ at: "generate" })}
             >
               AI로 그림 만들기

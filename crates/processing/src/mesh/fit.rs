@@ -1,19 +1,25 @@
 //! 모델을 표준 좌표로 맞춘다. 모양과 동작은 건드리지 않고, 장면 맨 위에 옮기고 돌리고 키우는 노드를 하나 더한다.
+//! 필요 없는 물체는 그 물체만 쓰던 재질과 그림까지 함께 뺀다.
+
+use std::borrow::Cow;
 
 use serde_json::{Value, json};
 use studio_core::{AppError, ErrorCode, ModelNormalize, Result, recipe::UpAxis};
 
-use super::open;
+use super::{HARMLESS, open};
 
 /// 긴 변의 이만큼까지는 어긋나도 맞은 것으로 본다.
 const SLACK: f64 = 1e-5;
 
-/// GLB를 표준 좌표로 맞춘다. 이미 맞으면 `None`이다.
+/// `without`의 물체를 빼고 GLB를 표준 좌표로 맞춘다. 뺄 것이 없고 이미 맞으면 `None`이다.
 pub fn normalize(glb: &[u8], to: &ModelNormalize) -> Result<Option<Vec<u8>>> {
     let bad = |why: &str| AppError::new(ErrorCode::InvalidInput).with_detail(why);
     if !(1e-6..=1e6).contains(&to.scale) || !to.turn.is_multiple_of(90) || to.turn >= 360 {
         return Err(bad("크기나 각도가 올바르지 않습니다"));
     }
+    let less = (!to.without.is_empty()).then(|| drop_objects(glb, &to.without));
+    let less = less.transpose()?;
+    let glb = less.as_deref().unwrap_or(glb);
     let (lo, hi) = open("glb", glb, &|_| None, false)?
         .span
         .0
@@ -40,7 +46,7 @@ pub fn normalize(glb: &[u8], to: &ModelNormalize) -> Result<Option<Vec<u8>>> {
     let side = (0..3).map(|i| (a[i] - b[i]).abs()).fold(0.0, f64::max);
     let still = to.scale == 1.0 && to.up == UpAxis::Y && to.turn == 0;
     if still && shift.iter().all(|v| v.abs() <= side * SLACK) {
-        return Ok(None);
+        return Ok(less);
     }
 
     let (sin, cos) = (f64::from(to.turn) / 2.0).to_radians().sin_cos();
@@ -58,7 +64,7 @@ pub fn normalize(glb: &[u8], to: &ModelNormalize) -> Result<Option<Vec<u8>>> {
 
 /// `keep`번째 동작만 남긴 GLB. Blender는 가져오면서 첫 동작의 자세를 취하므로, 그릴 것만 넘긴다.
 pub fn only_clip(glb: &[u8], keep: Option<u32>) -> Result<Vec<u8>> {
-    edit(glb, |json| {
+    edit(glb, |json, _| {
         let all = json.as_object_mut().ok_or_else(broken)?;
         let clips = all.remove("animations");
         if let Some(i) = keep {
@@ -74,7 +80,7 @@ pub fn only_clip(glb: &[u8], keep: Option<u32>) -> Result<Vec<u8>> {
 
 /// 장면의 모든 것을 `node` 아래에 넣는다.
 fn on_top(glb: &[u8], mut node: Value) -> Result<Vec<u8>> {
-    edit(glb, |json| {
+    edit(glb, |json, _| {
         // 다른 장면이 같은 노드를 쓰면 부모가 둘이 된다.
         if json["scenes"].as_array().is_none_or(|s| s.len() != 1) {
             return Err(AppError::new(ErrorCode::FormatUnsupported)
@@ -90,12 +96,224 @@ fn on_top(glb: &[u8], mut node: Value) -> Result<Vec<u8>> {
     })
 }
 
+/// 번호로 가리키는 자리마다 부른다.
+type Visit<'a> = &'a mut dyn FnMut(&mut Value);
+
+/// `of[name]`의 하나하나. 없으면 비어 있다.
+fn each<'a>(of: &'a mut Value, name: &str) -> impl Iterator<Item = &'a mut Value> {
+    let list = of.get_mut(name).and_then(Value::as_array_mut);
+    list.into_iter().flatten()
+}
+
+/// `of[name]`의 값마다. 이름은 버린다.
+fn values<'a>(of: &'a mut Value, name: &str) -> impl Iterator<Item = &'a mut Value> {
+    let map = of.get_mut(name).and_then(Value::as_object_mut);
+    map.into_iter().flat_map(|m| m.values_mut())
+}
+
+/// `nodes`의 차례로 적은 물체를 뺀다. 뼈나 다른 물체가 매달려 있을 수 있어 노드는 남기고 모양만 뗀다.
+fn drop_objects(glb: &[u8], without: &[u32]) -> Result<Vec<u8>> {
+    let bad = |why: &str| AppError::new(ErrorCode::InvalidInput).with_detail(why);
+    edit(glb, |json, rest| {
+        for i in without {
+            let node = json.get_mut("nodes").and_then(|n| n.get_mut(*i as usize));
+            let node = node.and_then(Value::as_object_mut);
+            let node = node.filter(|n| n.contains_key("mesh"));
+            let node = node.ok_or_else(|| bad("뺄 물체가 모델에 없습니다"))?;
+            for key in ["mesh", "skin", "weights"] {
+                node.remove(key);
+            }
+        }
+        if !each(json, "nodes").any(|n| n.get("mesh").is_some()) {
+            return Err(bad("남는 물체가 없습니다"));
+        }
+        // 표정을 움직이던 동작은 갈 곳이 없다.
+        for clip in each(json, "animations") {
+            if let Some(Value::Array(channels)) = clip.get_mut("channels") {
+                channels.retain(|c| {
+                    let to = &c["target"];
+                    let gone = to["node"]
+                        .as_u64()
+                        .is_some_and(|n| without.iter().any(|w| u64::from(*w) == n));
+                    !(gone && to["path"] == "weights")
+                });
+            }
+        }
+        if let Some(Value::Array(clips)) = json.get_mut("animations") {
+            clips.retain(|c| c["channels"].as_array().is_none_or(|c| !c.is_empty()));
+            if clips.is_empty() {
+                json.as_object_mut().map(|j| j.remove("animations"));
+            }
+        }
+        // 모르는 확장이 번호로 무언가를 가리킬 수 있다. 번호를 바꾸지 않으면 쓰지 않는 자료가 남을 뿐이다.
+        let known = each(json, "extensionsUsed").all(|e| {
+            let name = e.as_str().unwrap_or_default();
+            HARMLESS.iter().any(|h| name.starts_with(h))
+        });
+        if known {
+            shrink(json, rest)?;
+        }
+        Ok(())
+    })
+}
+
+/// 아무도 쓰지 않는 메시, 재질, 그림과 그 자료를 없앤다.
+fn shrink(json: &mut Value, rest: &mut Cow<'_, [u8]>) -> Result<()> {
+    fn index(of: &mut Value, name: &str, visit: Visit<'_>) {
+        of.get_mut(name).into_iter().for_each(visit);
+    }
+    /// 확장까지 포함해, 재질이 그림을 가리키는 자리의 이름은 모두 `Texture`로 끝난다.
+    fn textures(of: &mut Value, visit: Visit<'_>) {
+        for (key, value) in of.as_object_mut().into_iter().flatten() {
+            if key.ends_with("Texture") {
+                index(value, "index", visit);
+            } else if key != "extras" {
+                textures(value, visit);
+            }
+        }
+    }
+    fn primitives(json: &mut Value) -> impl Iterator<Item = &mut Value> {
+        each(json, "meshes").flat_map(|m| each(m, "primitives"))
+    }
+
+    for clip in each(json, "animations") {
+        keep_used(clip, "samplers", |clip, visit| {
+            each(clip, "channels").for_each(|c| index(c, "sampler", visit));
+        });
+    }
+    for (name, key) in [("meshes", "mesh"), ("skins", "skin")] {
+        keep_used(json, name, |json, visit| {
+            each(json, "nodes").for_each(|n| index(n, key, visit));
+        });
+    }
+    keep_used(json, "materials", |json, visit| {
+        for p in primitives(json) {
+            index(p, "material", visit);
+            if let Some(more) = p.pointer_mut("/extensions/KHR_materials_variants") {
+                each(more, "mappings").for_each(|m| index(m, "material", visit));
+            }
+        }
+    });
+    keep_used(json, "textures", |json, visit| {
+        each(json, "materials").for_each(|m| textures(m, visit));
+    });
+    keep_used(json, "samplers", |json, visit| {
+        each(json, "textures").for_each(|t| index(t, "sampler", visit));
+    });
+    keep_used(json, "images", |json, visit| {
+        for t in each(json, "textures") {
+            index(t, "source", visit);
+            values(t, "extensions").for_each(|e| index(e, "source", visit));
+        }
+    });
+    keep_used(json, "accessors", |json, visit| {
+        for p in primitives(json) {
+            index(p, "indices", visit);
+            values(p, "attributes").for_each(&mut *visit);
+            for target in each(p, "targets") {
+                target
+                    .as_object_mut()
+                    .into_iter()
+                    .for_each(|t| t.values_mut().for_each(&mut *visit));
+            }
+        }
+        each(json, "skins").for_each(|s| index(s, "inverseBindMatrices", visit));
+        for sampler in each(json, "animations").flat_map(|a| each(a, "samplers")) {
+            index(sampler, "input", visit);
+            index(sampler, "output", visit);
+        }
+    });
+    keep_used(json, "bufferViews", |json, visit| {
+        for a in each(json, "accessors") {
+            index(a, "bufferView", visit);
+            values(a, "sparse").for_each(|s| index(s, "bufferView", visit));
+        }
+        each(json, "images").for_each(|i| index(i, "bufferView", visit));
+    });
+
+    // 내용이 파일 안에 하나로 있을 때만 줄인다. 앞의 8바이트는 길이와 이름이다.
+    let inside = json["buffers"]
+        .as_array()
+        .is_some_and(|b| b.len() == 1 && b[0].get("uri").is_none());
+    let Some((_, data)) = rest
+        .split_at_checked(8)
+        .filter(|(head, _)| inside && head.ends_with(b"BIN\0"))
+    else {
+        return Ok(());
+    };
+    let mut parts = vec![];
+    for view in each(json, "bufferViews") {
+        let number = |name: &str| view.get(name).map_or(Some(0), Value::as_u64);
+        let (from, len) = number("byteOffset")
+            .zip(number("byteLength"))
+            .ok_or_else(broken)?;
+        let part = data
+            .get(from as usize..)
+            .and_then(|d| d.get(..len as usize));
+        parts.push(part.ok_or_else(broken)?);
+    }
+    // 여러 곳이 같은 자료를 겹쳐 쓰는 파일은 따로 떼면 오히려 커진다.
+    let size = |part: &&[u8]| part.len().next_multiple_of(4);
+    let total: usize = parts.iter().map(size).sum();
+    if total > data.len() {
+        return Ok(());
+    }
+    let mut kept = Vec::with_capacity(8 + total);
+    kept.extend((total as u32).to_le_bytes());
+    kept.extend(b"BIN\0");
+    for (view, part) in each(json, "bufferViews").zip(parts) {
+        view["byteOffset"] = json!(kept.len() - 8);
+        kept.extend(part);
+        kept.resize(kept.len().next_multiple_of(4), 0);
+    }
+    json["buffers"][0]["byteLength"] = json!(total);
+    *rest = Cow::Owned(kept);
+    Ok(())
+}
+
+/// `refs`가 찾아 주는 번호로 쓰인 것만 `of[name]`에 남기고 번호를 다시 매긴다.
+fn keep_used(of: &mut Value, name: &str, refs: impl Fn(&mut Value, Visit<'_>)) {
+    let Some(Value::Array(mut all)) = of.as_object_mut().and_then(|o| o.remove(name)) else {
+        return;
+    };
+    let mut used = vec![false; all.len()];
+    let place = |v: &Value| v.as_u64().and_then(|i| usize::try_from(i).ok());
+    refs(of, &mut |v| {
+        if let Some(used) = place(v).and_then(|i| used.get_mut(i)) {
+            *used = true;
+        }
+    });
+    let mut next = 0;
+    let to: Vec<u32> = used
+        .iter()
+        .map(|used| {
+            let now = next;
+            next += u32::from(*used);
+            now
+        })
+        .collect();
+    refs(of, &mut |v| {
+        if let Some(to) = place(v).and_then(|i| to.get(i)) {
+            *v = json!(to);
+        }
+    });
+    let mut used = used.into_iter();
+    all.retain(|_| used.next() == Some(true));
+    // 빈 목록은 규격에 어긋난다.
+    if !all.is_empty() {
+        of[name] = Value::Array(all);
+    }
+}
+
 fn broken() -> AppError {
     AppError::new(ErrorCode::FileTruncated)
 }
 
-/// GLB의 정보만 고친다. 모양과 그림이 든 뒷부분은 그대로 둔다.
-fn edit(glb: &[u8], change: impl FnOnce(&mut Value) -> Result<()>) -> Result<Vec<u8>> {
+/// GLB의 정보를 고친다. 모양과 그림이 든 뒷부분은 조각의 머리까지 통째로 준다.
+fn edit(
+    glb: &[u8],
+    change: impl FnOnce(&mut Value, &mut Cow<'_, [u8]>) -> Result<()>,
+) -> Result<Vec<u8>> {
     let len = glb
         .get(12..)
         .and_then(|b| b.first_chunk())
@@ -103,14 +321,14 @@ fn edit(glb: &[u8], change: impl FnOnce(&mut Value) -> Result<()>) -> Result<Vec
     let end = 20 + u32::from_le_bytes(*len) as usize;
     let text = glb.get(20..end).ok_or_else(broken)?;
     let mut json: Value = serde_json::from_slice(text).map_err(|e| broken().with_detail(e))?;
-    change(&mut json)?;
+    let mut rest = Cow::Borrowed(&glb[end..]);
+    change(&mut json, &mut rest)?;
 
     let mut text = json.to_string();
     text.extend(std::iter::repeat_n(
         ' ',
         text.len().next_multiple_of(4) - text.len(),
     ));
-    let rest = &glb[end..];
     let size = |n: usize| {
         u32::try_from(n)
             .map(u32::to_le_bytes)
@@ -123,7 +341,7 @@ fn edit(glb: &[u8], change: impl FnOnce(&mut Value) -> Result<()>) -> Result<Vec
         &size(text.len())?,
         b"JSON",
         text.as_bytes(),
-        rest,
+        &rest,
     ]
     .concat())
 }
@@ -139,6 +357,9 @@ mod tests {
         turn: 0,
         center: true,
         blender: None,
+        lost: vec![],
+        skipped: vec![],
+        without: vec![],
     };
 
     /// 점 네 개로 된 모델. 코가 앞(+Z)으로 나와 있어 어디를 보는지 알 수 있다.
@@ -307,6 +528,124 @@ mod tests {
                 ..was
             }
         );
+    }
+
+    fn fixture(name: &str) -> Vec<u8> {
+        std::fs::read(format!("../../tests/fixtures/model/{name}")).unwrap()
+    }
+
+    fn json_of(glb: &[u8]) -> Value {
+        let mut out = Value::Null;
+        edit(glb, |json, _| {
+            out = json.clone();
+            Ok(())
+        })
+        .unwrap();
+        out
+    }
+
+    fn dropped(glb: &[u8], without: &[u32]) -> Result<Vec<u8>> {
+        let to = ModelNormalize {
+            center: false,
+            without: without.to_vec(),
+            ..KEEP
+        };
+        Ok(normalize(glb, &to)?.expect("뺀 것이 있으면 늘 새로 만든다"))
+    }
+
+    fn on_floor(all: &[[f32; 3]]) -> Vec<[f32; 3]> {
+        let floor = all.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
+        all.iter().map(|[x, y, z]| [*x, y - floor, *z]).collect()
+    }
+
+    #[test]
+    fn a_dropped_object_takes_its_data_along() {
+        let robot = fixture("robot.glb");
+        let was = probe("glb", &robot, &|_| None).unwrap();
+        let shapes = open("glb", &robot, &|_| None, true).unwrap().shapes;
+
+        // 받침은 하나뿐인 그림을 쓴다.
+        let glb = dropped(&robot, &[4]).unwrap();
+        let now = probe("glb", &glb, &|_| None).unwrap();
+        assert_eq!((now.meshes, now.textures), (1, 0));
+        assert_eq!(now.materials, ["몸"]);
+        assert_eq!((now.bones, &now.clips), (was.bones, &was.clips));
+        // 딛고 선 받침이 없어졌으니 바닥으로 내려온다.
+        close(&placed(&glb), &on_floor(&shapes[0].placed));
+        assert!(glb.len() < robot.len() - 500, "{}", glb.len());
+
+        // 몸통을 빼면 남은 것의 번호가 모두 당겨진다. 뼈는 쓰는 것이 없어 빠진다.
+        let glb = dropped(&robot, &[3]).unwrap();
+        let now = probe("glb", &glb, &|_| None).unwrap();
+        assert_eq!((now.meshes, now.textures, now.bones), (1, 1, 0));
+        assert_eq!(now.materials, ["나무"]);
+        close(&placed(&glb), &on_floor(&shapes[1].placed));
+        let (old, new) = (json_of(&robot), json_of(&glb));
+        let picture = |json: &Value, glb: &[u8]| {
+            let view =
+                &json["bufferViews"][json["images"][0]["bufferView"].as_u64().unwrap() as usize];
+            let from = glb.len() - json["buffers"][0]["byteLength"].as_u64().unwrap() as usize;
+            let at = from + view["byteOffset"].as_u64().unwrap() as usize;
+            glb[at..][..view["byteLength"].as_u64().unwrap() as usize].to_vec()
+        };
+        assert_eq!(picture(&new, &glb), picture(&old, &robot));
+        assert!(picture(&new, &glb).starts_with(b"\x89PNG"));
+    }
+
+    #[test]
+    fn what_hangs_on_a_dropped_object_stays() {
+        let walker = fixture("walker.glb");
+        let shapes = open("glb", &walker, &|_| None, true).unwrap().shapes;
+        let glb = dropped(&walker, &[0]).unwrap();
+        close(&placed(&glb), &on_floor(&shapes[1].placed));
+        assert_eq!(probe("glb", &glb, &|_| None).unwrap().clips.len(), 1);
+    }
+
+    #[test]
+    fn a_dropped_face_takes_its_expressions_along() {
+        // 팔의 표정만 움직이는 동작과, 몸도 함께 움직이는 동작.
+        let walker = edit(&fixture("walker.glb"), |json, _| {
+            let face = json!({"sampler": 1, "target": {"node": 1, "path": "weights"}});
+            let mut only = json["animations"][0].clone();
+            only["name"] = json!("표정");
+            only["channels"] = json!([face]);
+            json["animations"][0]["channels"][1] = face;
+            json["animations"].as_array_mut().unwrap().insert(0, only);
+            Ok(())
+        })
+        .unwrap();
+        let json = json_of(&dropped(&walker, &[1]).unwrap());
+        let clips = json["animations"].as_array().unwrap();
+        assert_eq!(clips.len(), 1);
+        assert_eq!(clips[0]["name"], "walk");
+        assert_eq!(clips[0]["channels"].as_array().unwrap().len(), 1);
+        assert_eq!(clips[0]["samplers"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn numbers_an_unknown_extension_may_use_are_left_alone() {
+        let robot = edit(&fixture("robot.glb"), |json, _| {
+            json["extensionsUsed"] = json!(["VRMC_vrm"]);
+            Ok(())
+        })
+        .unwrap();
+        let glb = dropped(&robot, &[3]).unwrap();
+        let (old, new) = (json_of(&robot), json_of(&glb));
+        for name in ["meshes", "materials", "accessors", "bufferViews", "buffers"] {
+            assert_eq!(old[name], new[name]);
+        }
+        assert_eq!(new["nodes"][3]["mesh"], Value::Null);
+        assert_eq!(new["nodes"][4]["mesh"], 1);
+    }
+
+    #[test]
+    fn only_what_is_there_can_be_dropped() {
+        let robot = fixture("robot.glb");
+        for (without, why) in [(vec![2], "물체"), (vec![99], "물체"), (vec![3, 4], "남는")] {
+            let e = dropped(&robot, &without).unwrap_err();
+            assert_eq!(e.code, ErrorCode::InvalidInput);
+            assert!(e.detail.unwrap().contains(why));
+        }
     }
 
     #[test]

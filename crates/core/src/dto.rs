@@ -6,10 +6,10 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    AppError, Category, Decision, ExportUsage, ImportOutcome, JobKind, JobState, License,
+    AppError, BaseKind, Category, Decision, ExportUsage, ImportOutcome, JobKind, JobState, License,
     ModelNormalize, NodeState, PortType, Recipe, RenderLook, RevisionOrigin, RevisionState, Rights,
-    RightsState, Service, ServicePlan, Severity, SourceOrigin, StylePreset, SupportGrade, ToolKind,
-    TurnVerdict,
+    RightsState, Service, ServicePlan, Severity, Skeleton, SourceOrigin, StylePreset, SupportGrade,
+    ToolKind, TurnVerdict,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -272,6 +272,8 @@ pub struct JobEvent {
     /// 끝난 항목 수. 실패한 항목도 센다. 항목이 하나면 그 안에서 끝난 몫일 수 있다(그림 96장 가운데 40장).
     pub done: u32,
     pub total: u32,
+    /// 지금 하는 일. 여러 일을 차례로 하는 작업에만 있고, 일마다 `done`과 `total`을 새로 센다.
+    pub step: Option<String>,
 }
 
 /// 묶음의 그림을 견준 결과. 어느 방향인지는 `findings`의 `evidence.azimuths`에 있다.
@@ -368,6 +370,13 @@ pub struct ModelInfo {
     pub size: Option<[f32; 3]>,
     /// 거짓이면 파일에 단위가 없어 `size`가 몇 m인지 모른다.
     pub in_meters: bool,
+    /// 뼈가 있을 때만 있다.
+    #[serde(default)]
+    pub skeleton: Option<Skeleton>,
+    /// 메시마다 정점 수와 면이 잇는 정점 번호의 해시. 같은 모델끼리만 표정과 뼈 가중치를 그대로 옮겨 쓸 수 있다.
+    /// 형식이 다르면 정점을 세는 법이 달라 같은 모델도 다르다. 예전에 읽은 파일에는 없다.
+    #[serde(default)]
+    pub topology: Option<String>,
 }
 
 /// 3D 파일에 든 애니메이션 하나.
@@ -550,6 +559,22 @@ pub struct AssetDetail {
     pub generated: Option<Generated>,
     /// 서비스에 올린 그림으로 만들어 받았을 때만 있다.
     pub received: Option<Received>,
+    /// 기본 모델로 등록했을 때만 있다.
+    pub base: Option<BaseKind>,
+}
+
+/// 다른 모델의 출발점으로 쓰려고 등록한 모델.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct BaseMesh {
+    pub asset_id: String,
+    pub name: String,
+    pub kind: BaseKind,
+    pub rights: RightsState,
+    /// 가장 새 결과.
+    pub latest: Revision,
+    /// 쓰기로 한 GLB. 이것으로 만든 모델은 나중에 다른 결과를 골라도 이 리비전을 계속 가리킨다.
+    pub ready: Option<Revision>,
 }
 
 /// 사용자가 고른 파일. 경로 대신 토큰을 넘겨 화면이 임의 경로를 만들지 못하게 한다.

@@ -121,6 +121,14 @@ fn main() {
                 let done = serde_json::json!({ "bounds": bounds, "moved_m": [0.0, moved], "depth_m": depth });
                 fs::write("result.json", done.to_string()).expect("결과");
             } else {
+                if has("slow") {
+                    // 쓰다 만 소식은 다음에 다시 읽는다.
+                    fs::write("progress.json", r#"{"step":"모"#).expect("소식");
+                    sleep(Duration::from_millis(500));
+                    let step = r#"{"step":"모양 정리","done":1,"total":3}"#;
+                    fs::write("progress.json", step).expect("소식");
+                    sleep(Duration::from_millis(700));
+                }
                 let glb = include_bytes!("../../../tests/fixtures/model/robot.glb");
                 fs::write(value("output"), glb).expect("GLB");
                 let seen = r#"{"seen":{"meshes":2,"vertices":16,"faces":12,"triangles":24,"materials":["나무","몸"],"bones":2,"clips":["idle","walk"]}}"#;

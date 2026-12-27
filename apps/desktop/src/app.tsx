@@ -1,6 +1,7 @@
 import { Images, ListChecks, Plus, Settings, X } from "lucide-react";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { AssetScreen } from "./asset";
+import { BasesScreen } from "./bases";
 import type { AppError } from "./bindings/AppError";
 import type { AssetFilter } from "./bindings/AssetFilter";
 import type { AssetRow } from "./bindings/AssetRow";
@@ -43,6 +44,8 @@ export type Route =
   | { at: "generate" }
   /** 같은 대상을 여러 방향에서 본 그림의 묶음. `jobId`는 지금 그림을 준비하는 작업이다. */
   | { at: "sets"; jobId?: string }
+  /** 다른 모델의 출발점으로 쓰려고 등록한 모델. */
+  | { at: "bases" }
   /** `only`를 주면 그 조건으로 새로 거른 목록을, 아니면 보던 목록을 연다. */
   | { at: "library"; only?: Partial<AssetFilter> }
   /** `review`면 결정할 때마다 다음 에셋으로 넘어간다. */
@@ -338,6 +341,9 @@ function Shell({ root, projects }: { root: string; projects: Project[] }) {
               )}
               {route.at === "sets" && (
                 <SetsScreen key={project.id} {...screen} jobId={route.jobId} />
+              )}
+              {route.at === "bases" && (
+                <BasesScreen key={project.id} {...screen} />
               )}
               {route.at === "library" && (
                 <LibraryScreen

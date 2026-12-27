@@ -1,12 +1,12 @@
 //! Blender로 모델을 GLB로 바꾸고, 방향마다 그린다. Blender는 앱과 함께 나가는 `scripts/blender/run.py`만 실행하고,
-//! 앱과는 `job.json`과 `result.json`으로만 이야기한다.
+//! 앱과는 `job.json`, `progress.json`, `result.json`으로만 이야기한다.
 
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     ffi::OsStr,
     fs,
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use serde::{Deserialize, Serialize};
@@ -31,6 +31,12 @@ pub struct Seen {
     pub materials: Vec<String>,
     pub bones: u32,
     pub clips: Vec<String>,
+    /// BLEND 밖에 있어 뺀 그림의 이름.
+    #[serde(default)]
+    pub lost: Vec<String>,
+    /// BLEND에서 그대로 옮기지 않고 빼거나 바꾼 것.
+    #[serde(default)]
+    pub skipped: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -69,13 +75,24 @@ struct Answer {
     depth_m: Option<[f64; 2]>,
 }
 
-/// `dir` 안의 `input`을 GLB로 바꾼다. 함께 쓰는 파일도 `dir`에 있어야 한다.
+const PROGRESS: &str = "progress.json";
+
+/// GLB로 바꾸는 동안 `run.py`가 적는 지금 하는 일.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Progress {
+    pub step: String,
+    pub done: u32,
+    pub total: u32,
+}
+
+/// `dir` 안의 `input`을 GLB로 바꾼다. 함께 쓰는 파일도 `dir`에 있어야 한다. 하는 일이 바뀔 때마다 `tell`에 알린다.
 pub fn to_glb(
     blender: &Blender,
     dir: &Path,
     input: &str,
     max: u64,
     cancel: &Cancel,
+    tell: &dyn Fn(Progress),
 ) -> Result<Made> {
     let output = "out.glb";
     let job = serde_json::json!({
@@ -84,9 +101,28 @@ pub fn to_glb(
         "input": input,
         "output": output,
     });
-    let seen = ask(blender, dir, &job.to_string(), LIMIT, cancel, &|| {})?
-        .seen
-        .ok_or_else(nothing)?;
+    let news = dir.join(PROGRESS);
+    let _ = fs::remove_file(&news);
+    let looked = Cell::new(Instant::now());
+    let told = RefCell::new(None);
+    let hear = || {
+        let read = fs::read(&news).ok();
+        let now: Option<Progress> = read.and_then(|b| serde_json::from_slice(&b).ok());
+        if let Some(now) = now.filter(|p| told.borrow().as_ref() != Some(p)) {
+            tell(now.clone());
+            told.replace(Some(now));
+        }
+    };
+    let look = || {
+        // 화면에는 1초에 열 번까지만 알리므로, 그보다 드물게 보아야 빠뜨리지 않는다.
+        if looked.get().elapsed() >= Duration::from_millis(200) {
+            looked.set(Instant::now());
+            hear();
+        }
+    };
+    let answer = ask(blender, dir, &job.to_string(), LIMIT, cancel, &look)?;
+    hear();
+    let seen = answer.seen.ok_or_else(nothing)?;
     Ok(Made {
         glb: take(&dir.join(output), max)?,
         seen,
@@ -239,7 +275,14 @@ mod tests {
         let blender = fake(&tool(), &dir.path().join("bin"));
         let make = |text: &str, max| {
             fs::write(dir.path().join("in.obj"), text).unwrap();
-            to_glb(&blender, dir.path(), "in.obj", max, &Cancel::default())
+            to_glb(
+                &blender,
+                dir.path(),
+                "in.obj",
+                max,
+                &Cancel::default(),
+                &|_| {},
+            )
         };
         let made = make("v 0 0 0", MAX).unwrap();
         assert!(made.glb.starts_with(b"glTF"));
@@ -258,8 +301,33 @@ mod tests {
         assert_eq!(make("", 10).unwrap_err().code, ErrorCode::LimitExceeded);
 
         fs::remove_file(&blender.script).unwrap();
-        let gone = to_glb(&blender, dir.path(), "in.obj", MAX, &Cancel::default());
+        let gone = to_glb(
+            &blender,
+            dir.path(),
+            "in.obj",
+            MAX,
+            &Cancel::default(),
+            &|_| {},
+        );
         assert!(gone.unwrap_err().detail.unwrap().contains("run.py"));
+    }
+
+    #[test]
+    fn converting_tells_what_it_is_doing() {
+        let dir = tempfile::tempdir().unwrap();
+        let blender = fake(&tool(), &dir.path().join("bin"));
+        fs::write(dir.path().join("in.obj"), "slow").unwrap();
+        // 앞의 일이 남긴 소식은 알리지 않는다.
+        fs::write(
+            dir.path().join(PROGRESS),
+            r#"{"step":"옛일","done":1,"total":2}"#,
+        )
+        .unwrap();
+        let told = std::cell::RefCell::new(vec![]);
+        let tell = |p: Progress| told.borrow_mut().push((p.step, p.done, p.total));
+        let cancel = Cancel::default();
+        to_glb(&blender, dir.path(), "in.obj", MAX, &cancel, &tell).unwrap();
+        assert_eq!(told.into_inner(), [("모양 정리".to_owned(), 1, 3)]);
     }
 
     #[test]

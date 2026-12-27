@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { AppError } from "./bindings/AppError";
 import type { AssetRow } from "./bindings/AssetRow";
+import type { BaseMesh } from "./bindings/BaseMesh";
 import type { Finding } from "./bindings/Finding";
 import type { ImportReport } from "./bindings/ImportReport";
 import type { Job } from "./bindings/Job";
@@ -16,19 +17,24 @@ import {
   approvalProblem,
   audioText,
   azimuthOf,
+  baseNext,
   baseOf,
   cellGuess,
+  clipOf,
   directions,
   dotSizes,
   drawable,
+  elapsedText,
   enlarge,
   errorAt,
   findingSummary,
   firstAsk,
+  fitSource,
   fitted,
   fitZoom,
   frontChoices,
   gridSize,
+  guessKind,
   guessSide,
   heightOf,
   hints,
@@ -37,6 +43,7 @@ import {
   jobStatus,
   jobTitle,
   kindOf,
+  type ModelPart,
   makeable,
   measuredText,
   modelFacts,
@@ -62,9 +69,11 @@ import {
   serviceTerms,
   setNotes,
   setStep,
+  shownModel,
   sideAt,
   sideFrame,
   stepAt,
+  stepText,
   suggestDot,
   tagNames,
   timeAgo,
@@ -144,7 +153,9 @@ describe("에셋 상태 문구", () => {
     const file = { ...row, width: null, height: null };
     for (const format of ["glb", "gltf", "fbx", "obj"])
       expect(rowStatus({ ...file, format })).toBe("3D 모델");
-    expect(rowStatus({ ...file, format: "blend" })).toBe("보관만");
+    // 정보는 읽지 못하지만 GLB로 바꿀 수 있다.
+    expect(rowStatus({ ...file, format: "blend" })).toBe("3D 모델");
+    expect(kindOf({ ...file, format: "blend" })).toBe("3D");
     const glb = { ...file, format: "glb", rights: "unknown" } as const;
     expect(rowStatus({ ...glb, state: "rejected" })).toBe("쓰지 않기로 함");
     expect(rowStatus({ ...glb, state: "approved" })).toBe(
@@ -272,6 +283,15 @@ describe("순서 안내", () => {
     expect(firstAsk(made("background_remove"), true)).toBe("decide");
     expect(firstAsk(made(null, { state: "approved" }), false)).toBe("decide");
     expect(firstAsk(made(null, { format: "ogg" }), false)).toBe("decide");
+    // 기본 모델은 그림을 만들려는 것이 아니다. BLEND는 GLB로 바꾸는 것이 먼저다.
+    const glb = made("model_normalize", { format: "glb" });
+    expect(firstAsk(glb, false, "body")).toBe("decide");
+    expect(firstAsk(made(null, { format: "glb" }), false, "body")).toBe(
+      "decide",
+    );
+    expect(firstAsk(made(null, { format: "blend" }), false, "body")).toBe(
+      "make",
+    );
   });
   test("묶음의 같은 말은 방향을 모아 한 번만 한다", () => {
     const finding = (message: string, ...azimuths: number[]) => ({
@@ -643,6 +663,44 @@ test("받은 모델이 어떤 그림으로 언제 만들어졌는지 한 줄로 
   );
 });
 
+describe("기본 모델", () => {
+  const glb = { id: "2", seq: 2, format: "glb" } as Revision;
+  const base = {
+    latest: glb,
+    ready: glb,
+    rights: "cleared",
+  } as BaseMesh;
+  const blend = { ...glb, id: "1", seq: 1, format: "blend" };
+  test("쓰기까지 남은 일을 하나씩 알려 준다", () => {
+    const of = (more: Partial<BaseMesh>) => baseNext({ ...base, ...more });
+    expect(of({})).toEqual({ ready: true, text: "바로 쓸 수 있습니다" });
+    expect(of({ ready: null, latest: blend }).text).toBe("GLB로 바꿔 주세요");
+    expect(of({ ready: null, latest: { ...glb, format: "fbx" } }).text).toBe(
+      "GLB로 바꿔 주세요",
+    );
+    expect(of({ ready: null }).text).toBe("확인하고 쓰기로 정해 주세요");
+    // 권리는 모델을 정한 다음에 묻는다.
+    expect(of({ ready: null, rights: "unknown" }).ready).toBe(false);
+    for (const rights of ["unknown", "review_required"] as const)
+      expect(of({ rights })).toEqual({
+        ready: false,
+        text: "출처와 권리를 채워 주세요",
+      });
+    expect(of({ rights: "restricted" })).toEqual({
+      ready: true,
+      text: "쓸 수 있지만 상업용으로는 안 됩니다",
+    });
+  });
+  test("종류는 사람 뼈대나 캐릭터면 몸으로 짐작한다", () => {
+    expect(guessKind("character", null)).toBe("body");
+    expect(guessKind("base_mesh", null)).toBe("body");
+    expect(guessKind("other", "vrm")).toBe("body");
+    expect(guessKind("prop", "mixamo")).toBe("body");
+    expect(guessKind("prop", "other")).toBe("object");
+    expect(guessKind("other", undefined)).toBe("object");
+  });
+});
+
 describe("3D 모델의 정보", () => {
   const robot: ModelInfo = {
     meshes: 2,
@@ -655,6 +713,8 @@ describe("3D 모델의 정보", () => {
     clips: [{ name: "walk", duration_ms: 1200 }],
     size: [0.255, 1.7, 1],
     in_meters: true,
+    skeleton: "mixamo",
+    topology: "a",
   };
   const facts = (more: Partial<ModelInfo>) =>
     Object.fromEntries(modelFacts({ ...robot, ...more }));
@@ -664,12 +724,19 @@ describe("3D 모델의 정보", () => {
       모양: "메시 2개, 정점 1,600개, 면 12개 (삼각형 24개)",
       재질: "2개: 몸, 이름 없음",
       그림: "1장",
-      뼈: "2개",
+      뼈: "2개 (Mixamo)",
       애니메이션: "1개: walk 1.2초",
     });
   });
   test("없는 것과 모르는 것을 구분한다", () => {
-    const none = { materials: [], textures: 0, bones: 0, clips: [] };
+    const none = {
+      materials: [],
+      textures: 0,
+      bones: 0,
+      skeleton: null,
+      clips: [],
+    };
+    expect(facts({ skeleton: "other" }).뼈).toBe("2개");
     expect(facts({ ...none, faces: 24, size: null })).toEqual({
       크기: "알 수 없음",
       모양: "메시 2개, 정점 1,600개, 면 24개",
@@ -776,6 +843,52 @@ describe("표준 좌표로 맞추기", () => {
     const none = { ...model, size: null };
     expect(quickFit(none, "glb", null)).toEqual({ fit: null });
     expect(quickFit(none, "fbx", null)).toBeNull();
+    // 물체를 껐으면 보이는 대로 그리려고 뺀 GLB를 먼저 만든다.
+    expect(quickFit(model, "glb", null, [4])).toEqual({
+      fit: { ...fit, without: [4] },
+    });
+    expect(quickFit(model, "glb", "1", [4])).toEqual({
+      fit: { ...fit, scale: 0.5, without: [4] },
+    });
+  });
+});
+
+describe("필요 없는 물체 빼기", () => {
+  const parts: ModelPart[] = [
+    { node: 7, name: "배경판", box: [-3, 0, -3, 3, 4, 1] },
+    { node: 2, name: "몸", box: [-0.5, 0.1, -0.2, 0.5, 1.8, 0.2] },
+    { node: 3, name: "모자", box: [-0.2, 1.7, -0.2, 0.2, 2, 0.3] },
+  ];
+  test("남은 물체만으로 크기를 잰다", () => {
+    const model = { size: [6, 4, 4], bones: 3 } as unknown as ModelInfo;
+    expect(shownModel(model, parts, [])).toBe(model);
+    const { size, bones } = shownModel(model, parts, [7]);
+    expect(size?.map((v) => Number(v.toFixed(3)))).toEqual([1, 1.9, 0.5]);
+    expect(bones).toBe(3);
+    // 다 끄면 만들 것이 없다.
+    expect(shownModel(model, parts, [7, 2, 3]).size).toBeNull();
+  });
+  test("한 번 뺀 물체는 다시 맞춰도 돌아오지 않는다", () => {
+    const made = (id: string, parent_id: string | null, without?: number[]) =>
+      ({
+        id,
+        parent_id,
+        model: {},
+        recipe: parent_id && {
+          nodes: [{ type: "model_normalize", params: { without } }],
+        },
+      }) as unknown as Revision;
+    const blend = { ...made("원본", null), model: null };
+    const first = made("1", "원본");
+    const again = made("2", "1");
+    const less = made("3", "2", [7]);
+    const last = made("4", "3");
+    const all = [last, less, again, first, blend];
+    // 여러 번 맞춰도 쌓이지 않게 맨 처음 것에서 맞춘다.
+    expect(fitSource(all, again)).toBe(first);
+    expect(fitSource(all, less)).toBe(less);
+    expect(fitSource(all, last)).toBe(less);
+    expect(fitSource([blend], blend)).toBeUndefined();
   });
 });
 
@@ -861,8 +974,12 @@ describe("쉽게 쓰기", () => {
       state: "running",
       done: 40,
       total: 96,
+      step: null,
     } as const;
-    expect(jobProgress(one, event)).toEqual({ done: 40, total: 96 });
+    expect(jobProgress(one, event)).toEqual({
+      done: 40,
+      total: 96,
+    });
     expect(jobProgress(one, { ...event, job_id: "k" })).toEqual({
       done: 0,
       total: 1,
@@ -1048,4 +1165,26 @@ describe("빙 돌려 찍은 영상", () => {
       }),
     ).toBe("5초, 1280 × 720");
   });
+});
+
+test("동작을 고르지 않았으면 늦게 온 모델이라도 첫 동작을 보여 준다", () => {
+  const clips = [{ name: "걷기", duration_ms: 1000 }];
+  expect(clipOf(undefined, undefined)).toBeNull();
+  expect(clipOf(undefined, [])).toBeNull();
+  expect(clipOf(undefined, clips)).toBe(0);
+  // 사람이 멈춘 자세를 골랐으면 그대로 둔다.
+  expect(clipOf(null, clips)).toBeNull();
+});
+
+test("오래 걸리는 일은 지금 하는 것과 지난 시간을 보여 준다", () => {
+  const event = { job_id: "a", state: "running" as const, done: 0, total: 1 };
+  expect(stepText(null)).toBe("Blender를 켜고 파일을 읽고 있습니다.");
+  expect(stepText({ ...event, step: null })).toBe(stepText(null));
+  const step = "동작을 옮기고 있습니다";
+  expect(stepText({ ...event, step })).toBe("동작을 옮기고 있습니다.");
+  expect(stepText({ ...event, step, done: 12, total: 26 })).toBe(
+    "동작을 옮기고 있습니다. (12/26)",
+  );
+  expect(elapsedText(9)).toBe("9초 지남");
+  expect(elapsedText(80)).toBe("1분 20초 지남");
 });
