@@ -405,6 +405,30 @@ PRAGMA user_version = 5;
 
 묶음은 어느 방향에 어느 리비전을 놓았는지만 안다. 다듬은 그림은 같은 에셋의 새 리비전이고 `parent_id`와 레시피가 원본까지 이어 주므로, 파생 관계를 여기에 다시 적지 않는다. 다시 다듬으면 묶음이 새 리비전을 가리키고 앞의 리비전은 에셋에 남는다. 지운 에셋이나 결과는 묶음에서 빠져 보이고 되살리면 돌아온다.
 
+### 5.6 서비스에 올린 그림과 받은 모델 (`0006_handoff.sql`)
+
+```sql
+-- 웹 서비스에 올리려고 내보낸 그림. 묶음을 나중에 고쳐도 그때 올린 그림이 남는다.
+CREATE TABLE handoff (
+  id TEXT PRIMARY KEY, set_id TEXT NOT NULL REFERENCES reference_set(id),
+  views_json TEXT NOT NULL CHECK (json_valid(views_json)),   -- 올리는 순서대로 방위각과 리비전
+  created_at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX handoff_set_ix ON handoff(set_id, id);
+
+-- 그 그림으로 서비스에서 만들어 받은 에셋. 서비스와 모델 버전은 asset_source에, 약관은 asset_license에 있다.
+CREATE TABLE handoff_result (
+  asset_id TEXT PRIMARY KEY REFERENCES asset(id),
+  handoff_id TEXT NOT NULL REFERENCES handoff(id),
+  plan TEXT NOT NULL CHECK (plan IN ('paid_private','paid_public','free')),
+  made_on TEXT NOT NULL CHECK (made_on IS date(made_on))     -- 서비스에서 만든 날
+) STRICT, WITHOUT ROWID;
+
+PRAGMA user_version = 6;
+```
+
+받은 모델의 원본 리비전에는 올린 그림이 `revision_input`으로도 이어진다(포트는 `view_90`처럼 방위각). 그래서 권리 판정이 그림까지 따라간다. 올린 그림을 만들 때 쓴 모델은 받지 않는다.
+
 ## 6. 장애 복구와 정리
 
 ### 6.1 파일 커밋 순서

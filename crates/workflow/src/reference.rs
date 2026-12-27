@@ -165,14 +165,14 @@ pub fn align(lib: &Library, set_id: &str, views: &[View], item: &Item) -> Result
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{jobs::JobSpec, testing::Env};
     use studio_core::{ReferencePlace, ReferenceSet, RevisionState, SourceOrigin, StylePreset};
     use studio_processing::{Rgba, RgbaImage};
 
     /// 흰 배경에 선 사람 대신 놓은 네모.
-    fn figure(w: u32, h: u32, tall: u32) -> Vec<u8> {
+    pub(crate) fn figure(w: u32, h: u32, tall: u32) -> Vec<u8> {
         encode_png(&RgbaImage::from_fn(w, h, |x, y| {
             let on = x.abs_diff(w / 2) < tall / 6 && (9..9 + tall).contains(&y);
             Rgba(if on {
@@ -184,7 +184,10 @@ mod tests {
         .unwrap()
     }
 
-    fn bundle(env: &Env, pictures: &[(&str, Vec<u8>, f64)]) -> (ReferenceSet, Vec<String>) {
+    pub(crate) fn bundle(
+        env: &Env,
+        pictures: &[(&str, Vec<u8>, f64)],
+    ) -> (ReferenceSet, Vec<String>) {
         let (mut assets, mut places) = (vec![], vec![]);
         for (name, png, azimuth_deg) in pictures {
             let mine = Env::source(SourceOrigin::SelfMade);
@@ -202,7 +205,7 @@ mod tests {
         (set, assets)
     }
 
-    fn run(env: &Env, set: &ReferenceSet) -> Result<Vec<String>> {
+    pub(crate) fn run(env: &Env, set: &ReferenceSet) -> Result<Vec<String>> {
         let JobSpec::Align { set_id, views, .. } = JobSpec::align(&env.lib, &set.id)? else {
             unreachable!()
         };

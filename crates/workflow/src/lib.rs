@@ -5,6 +5,7 @@ pub mod depth;
 pub mod export;
 pub mod generate;
 pub mod graph;
+pub mod handoff;
 pub mod import;
 pub mod jobs;
 pub mod license;

@@ -51,6 +51,7 @@ import {
   openErrors,
   placesOf,
   RIGHTS,
+  receivedText,
   rowStatus,
   SEVERITY,
   STATE,
@@ -679,6 +680,7 @@ function Info(
             </p>
           </>
         )}
+        {detail.received && <p>{receivedText(detail.received)}</p>}
         {detail.source.url && (
           <p className="select-text">{detail.source.url}</p>
         )}

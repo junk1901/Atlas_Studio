@@ -156,6 +156,7 @@ mod tests {
             category: Category::Character,
             source: mine(),
             keep_unreadable: false,
+            handoff: None,
         };
         let unit = env.file(name, bytes).into();
         import_file(&env.lib, &unit, &options, exe, &Item::default()).unwrap()

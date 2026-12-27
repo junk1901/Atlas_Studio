@@ -58,6 +58,7 @@ impl Env {
             category: Category::Character,
             source,
             keep_unreadable: true,
+            handoff: None,
         };
         let r = import_file(
             &self.lib,

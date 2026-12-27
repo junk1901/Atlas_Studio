@@ -52,6 +52,10 @@ str_enum!(
     Service { RetroDiffusion = "retro_diffusion", PixelLab = "pixellab" }
 );
 str_enum!(
+    /// 웹 서비스에서 만들 때의 요금제와 공개 여부. 상업용으로 써도 되는지가 여기에 달려 있다.
+    ServicePlan { PaidPrivate = "paid_private", PaidPublic = "paid_public", Free = "free" }
+);
+str_enum!(
     /// 유료 요청 하나의 상태. `unknown`이면 사람이 확인하기 전에 다시 보내지 않는다.
     PaidState {
         Approved = "approved", Submitting = "submitting", Unknown = "unknown",

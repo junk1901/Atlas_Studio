@@ -176,16 +176,33 @@ export function SourceDialog(props: {
               연결된 라이선스: {l.terms.name}
               {l.proof_hash ? " (증빙 있음)" : " (증빙 없음)"}
             </span>
-            <button
-              type="button"
-              className="btn"
-              disabled={busy}
-              onClick={() =>
-                run(() => ipc.licenseDetach(assetIds[0] ?? "", l.id))
-              }
-            >
-              연결 끊기
-            </button>
+            <span className="flex shrink-0 gap-2">
+              {!l.proof_hash && (
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busy}
+                  onClick={() =>
+                    run(async () => {
+                      const file = await ipc.pickFiles();
+                      if (file) await ipc.licenseProve(l.id, file.token);
+                    })
+                  }
+                >
+                  증빙 넣기
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn"
+                disabled={busy}
+                onClick={() =>
+                  run(() => ipc.licenseDetach(assetIds[0] ?? "", l.id))
+                }
+              >
+                연결 끊기
+              </button>
+            </span>
           </p>
         ))}
         <Choice

@@ -8,6 +8,11 @@ use studio_core::{
 };
 use studio_storage::{Library, Source, asset, license, revision, rusqlite::Connection};
 
+fn format_of(path: &Path) -> String {
+    path.extension()
+        .map_or("bin".into(), |e| e.to_string_lossy().to_lowercase())
+}
+
 /// 라이선스를 기록하고 에셋에 연결한다. 증빙 파일은 라이브러리에 사본을 보관한다.
 pub fn add(
     lib: &Library,
@@ -16,9 +21,7 @@ pub fn add(
     asset_ids: &[String],
 ) -> Result<License> {
     let sources: Vec<_> = proof.map(Source::File).into_iter().collect();
-    let format = proof
-        .and_then(|p| p.extension())
-        .map_or("bin".into(), |e| e.to_string_lossy().to_lowercase());
+    let format = proof.map_or("bin".into(), format_of);
     let formats: Vec<_> = sources.iter().map(|_| format.as_str()).collect();
     lib.stage(None, &sources, &Cancel::default())?
         .commit(&formats, |tx, files| {
@@ -27,6 +30,14 @@ pub fn add(
                 license::attach(tx, asset, &saved.id)?;
             }
             Ok(saved)
+        })
+}
+
+/// 증빙 없이 적어 둔 라이선스에 사본을 넣는다. 이미 넣은 것은 바꾸지 않는다.
+pub fn prove(lib: &Library, license_id: &str, proof: &Path) -> Result<()> {
+    lib.stage(None, &[Source::File(proof)], &Cancel::default())?
+        .commit(&[&format_of(proof)], |tx, files| {
+            license::prove(tx, license_id, &files[0].hash)
         })
 }
 

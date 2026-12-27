@@ -5,7 +5,10 @@ use studio_core::{
     AppError, ErrorCode, ReferencePlace, ReferenceSet, ReferenceView, Result, new_id, now_ms,
 };
 
-use crate::project::{clean_name, expect_one};
+use crate::{
+    handoff,
+    project::{clean_name, expect_one},
+};
 
 fn from_row(r: &Row<'_>) -> rusqlite::Result<ReferenceSet> {
     Ok(ReferenceSet {
@@ -14,6 +17,7 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<ReferenceSet> {
         name: r.get("name")?,
         created_at: r.get("created_at")?,
         views: vec![],
+        handoffs: vec![],
     })
 }
 
@@ -45,6 +49,7 @@ fn fill(db: &Connection, mut set: ReferenceSet) -> Result<ReferenceSet> {
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
+    set.handoffs = handoff::for_set(db, &set.id)?;
     Ok(set)
 }
 

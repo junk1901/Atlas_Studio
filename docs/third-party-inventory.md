@@ -200,7 +200,7 @@ Vite가 쓰는 `lightningcss`는 MPL-2.0, `graceful-fs` 계열은 BlueOak-1.0.0�
 | Meshy v2 API | 입력 1–4장, Pro 이상, 결과 3일 보관 | 요금제별 소유권, 무료 요금제의 공개 조건 |
 | Rodin Gen-2.5 API | 입력 최대 5장, 기본 0.5크레딧 | 위와 같음, 크레딧 단가 |
 
-상업 이용 약관은 아직 읽지 않았다. 첫 유료 호출 전에 약관 사본을 `license_record`로 저장해야 한다(REQ-M22-04).
+위의 3D 서비스 API는 쓰지 않는다(ADR-0013). Tripo의 웹 약관은 L-4에서 확인했다. 받은 모델을 등록할 때 그날의 약관 사본을 `license_record`에 넣는다(REQ-M22-04).
 
 ## 6. 테스트 파일
 
@@ -213,5 +213,5 @@ Vite가 쓰는 `lightningcss`는 MPL-2.0, `graceful-fs` 계열은 BlueOak-1.0.0�
 | L-1 | "자동 판별 안 됨" 저장소의 라이선스 원문 확인 | 각 항목 채택 직전 |
 | L-2 | 전이 의존성 전체 라이선스 검사(`cargo deny`) | T1-01 |
 | L-3 | bpy 스크립트를 GPL 호환 조건으로 배포하는 방침 확정 | GPL-3.0-or-later로 결정(2026-12-26). 남에게 배포하기 전에 전문을 함께 넣는다 |
-| L-4 | Tripo의 상업 이용 약관은 2026-12-27에 확인함([multi-view-pipeline.md](multi-view-pipeline.md) 4.1절). 구독한 날의 약관 사본을 남기는 일은 T3B-13에서 한다 | T3B-13 |
+| L-4 | Tripo의 상업 이용 약관은 2026-12-27에 확인함([multi-view-pipeline.md](multi-view-pipeline.md) 4.1절). 약관 사본은 사용자가 PDF로 저장해 받은 모델에 넣는다 | T3B-13에서 구현 |
 | L-5 | FFmpeg는 사용자가 고른 빌드의 LGPL/GPL 여부를 `ffmpeg -version`의 구성 문자열로 표시(설정 화면, 처리 기록) | T5-08에서 구현 |

@@ -112,6 +112,7 @@ fn main() -> Result<()> {
                     tool_version: None,
                 },
                 keep_unreadable: false,
+                handoff: None,
             },
             ffmpeg: None,
         })
