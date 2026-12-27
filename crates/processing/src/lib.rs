@@ -20,6 +20,7 @@ pub mod reference;
 pub mod snap;
 mod superpixel;
 pub mod svg;
+pub mod tripo;
 pub mod turntable;
 
 pub use check::check_image;
