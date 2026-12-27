@@ -100,7 +100,7 @@ fn on_top(glb: &[u8], mut node: Value) -> Result<Vec<u8>> {
 type Visit<'a> = &'a mut dyn FnMut(&mut Value);
 
 /// `of[name]`의 하나하나. 없으면 비어 있다.
-fn each<'a>(of: &'a mut Value, name: &str) -> impl Iterator<Item = &'a mut Value> {
+pub(super) fn each<'a>(of: &'a mut Value, name: &str) -> impl Iterator<Item = &'a mut Value> {
     let list = of.get_mut(name).and_then(Value::as_array_mut);
     list.into_iter().flatten()
 }
@@ -145,12 +145,8 @@ fn drop_objects(glb: &[u8], without: &[u32]) -> Result<Vec<u8>> {
                 json.as_object_mut().map(|j| j.remove("animations"));
             }
         }
-        // 모르는 확장이 번호로 무언가를 가리킬 수 있다. 번호를 바꾸지 않으면 쓰지 않는 자료가 남을 뿐이다.
-        let known = each(json, "extensionsUsed").all(|e| {
-            let name = e.as_str().unwrap_or_default();
-            HARMLESS.iter().any(|h| name.starts_with(h))
-        });
-        if known {
+        // 번호를 바꾸지 않으면 쓰지 않는 자료가 남을 뿐이다.
+        if only_uses(json, &HARMLESS) {
             shrink(json, rest)?;
         }
         Ok(())
@@ -159,9 +155,6 @@ fn drop_objects(glb: &[u8], without: &[u32]) -> Result<Vec<u8>> {
 
 /// 아무도 쓰지 않는 메시, 재질, 그림과 그 자료를 없앤다.
 fn shrink(json: &mut Value, rest: &mut Cow<'_, [u8]>) -> Result<()> {
-    fn index(of: &mut Value, name: &str, visit: Visit<'_>) {
-        of.get_mut(name).into_iter().for_each(visit);
-    }
     /// 확장까지 포함해, 재질이 그림을 가리키는 자리의 이름은 모두 `Texture`로 끝난다.
     fn textures(of: &mut Value, visit: Visit<'_>) {
         for (key, value) in of.as_object_mut().into_iter().flatten() {
@@ -172,10 +165,6 @@ fn shrink(json: &mut Value, rest: &mut Cow<'_, [u8]>) -> Result<()> {
             }
         }
     }
-    fn primitives(json: &mut Value) -> impl Iterator<Item = &mut Value> {
-        each(json, "meshes").flat_map(|m| each(m, "primitives"))
-    }
-
     for clip in each(json, "animations") {
         keep_used(clip, "samplers", |clip, visit| {
             each(clip, "channels").for_each(|c| index(c, "sampler", visit));
@@ -206,6 +195,35 @@ fn shrink(json: &mut Value, rest: &mut Cow<'_, [u8]>) -> Result<()> {
             values(t, "extensions").for_each(|e| index(e, "source", visit));
         }
     });
+    compact(json, rest)
+}
+
+fn index(of: &mut Value, name: &str, visit: Visit<'_>) {
+    of.get_mut(name).into_iter().for_each(visit);
+}
+
+fn primitives(json: &mut Value) -> impl Iterator<Item = &mut Value> {
+    each(json, "meshes").flat_map(|m| each(m, "primitives"))
+}
+
+/// 모르는 확장이 번호로 무언가를 가리킬 수 있다. `safe`로 시작하는 것만 쓰면 번호를 바꿔도 된다.
+pub(super) fn only_uses(json: &mut Value, safe: &[&str]) -> bool {
+    each(json, "extensionsUsed").all(|e| {
+        let name = e.as_str().unwrap_or_default();
+        safe.iter().any(|s| name.starts_with(s))
+    })
+}
+
+/// 파일 안에 하나로 든 내용. 여럿으로 나뉘었거나 밖에 있으면 없다. 앞의 8바이트는 길이와 이름이다.
+pub(super) fn inside<'a>(json: &Value, rest: &'a [u8]) -> Option<&'a [u8]> {
+    let buffers = json["buffers"].as_array()?;
+    let (head, data) = rest.split_at_checked(8)?;
+    let one = buffers.len() == 1 && buffers[0].get("uri").is_none();
+    (one && head.ends_with(b"BIN\0")).then_some(data)
+}
+
+/// 아무도 쓰지 않는 자료를 없애고 내용을 다시 잇는다.
+pub(super) fn compact(json: &mut Value, rest: &mut Cow<'_, [u8]>) -> Result<()> {
     keep_used(json, "accessors", |json, visit| {
         for p in primitives(json) {
             index(p, "indices", visit);
@@ -231,14 +249,8 @@ fn shrink(json: &mut Value, rest: &mut Cow<'_, [u8]>) -> Result<()> {
         each(json, "images").for_each(|i| index(i, "bufferView", visit));
     });
 
-    // 내용이 파일 안에 하나로 있을 때만 줄인다. 앞의 8바이트는 길이와 이름이다.
-    let inside = json["buffers"]
-        .as_array()
-        .is_some_and(|b| b.len() == 1 && b[0].get("uri").is_none());
-    let Some((_, data)) = rest
-        .split_at_checked(8)
-        .filter(|(head, _)| inside && head.ends_with(b"BIN\0"))
-    else {
+    // 내용이 파일 안에 하나로 있을 때만 줄인다.
+    let Some(data) = inside(json, rest) else {
         return Ok(());
     };
     let mut parts = vec![];
@@ -305,12 +317,12 @@ fn keep_used(of: &mut Value, name: &str, refs: impl Fn(&mut Value, Visit<'_>)) {
     }
 }
 
-fn broken() -> AppError {
+pub(super) fn broken() -> AppError {
     AppError::new(ErrorCode::FileTruncated)
 }
 
 /// GLB의 정보를 고친다. 모양과 그림이 든 뒷부분은 조각의 머리까지 통째로 준다.
-fn edit(
+pub(super) fn edit(
     glb: &[u8],
     change: impl FnOnce(&mut Value, &mut Cow<'_, [u8]>) -> Result<()>,
 ) -> Result<Vec<u8>> {

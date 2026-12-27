@@ -137,13 +137,14 @@ export function useAction() {
   return { busy, error, run };
 }
 
-/** 결과 하나를 만드는 작업을 시작하고, 저장되면 `onSaved`에 새 리비전을 알린다. */
+/** 결과를 만드는 작업을 시작하고, 모두 저장되면 `onSaved`에 첫 결과의 리비전을 알린다. */
 export function useRevisionJob(
   onSaved: (revisionId: string, assetId: string | null) => void,
 ) {
   const [jobId, setJobId] = useState<string | null>(null);
   const { busy, error, run } = useAction();
-  const item = useItems(jobId).data?.[0];
+  const items = useItems(jobId).data;
+  const item = items?.find((i) => i.state !== "succeeded") ?? items?.[0];
   const output =
     item?.state === "succeeded" && item.output?.kind === "revision"
       ? item.output

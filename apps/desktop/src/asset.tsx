@@ -33,6 +33,7 @@ import {
   baseOf,
   CATEGORY,
   clipOf,
+  comparable,
   deletedText,
   drawable,
   fileSize,
@@ -56,6 +57,7 @@ import {
   placesOf,
   RIGHTS,
   receivedText,
+  reduceSource,
   revisionName,
   rowStatus,
   SEVERITY,
@@ -70,7 +72,7 @@ import {
   withStep,
   withWhole,
 } from "./logic";
-import { NormalizePanel, PartsPanel, RenderPanel } from "./model";
+import { NormalizePanel, PartsPanel, ReducePanel, RenderPanel } from "./model";
 import { ALPHA, PresetDialog, SCALE } from "./preset";
 import { StartPanel } from "./sets";
 import {
@@ -215,7 +217,7 @@ function Detail(
   const { detail, project, go } = props;
   const { row, revisions } = detail;
   const original = revisions.at(-1);
-  const [leftId, setLeft] = useState(original?.id);
+  const [chosenLeft, setLeft] = useState<string>();
   const [rightId, setRight] = useState(row.revision_id);
   const [preview, setPreview] = useState<PreviewInfo | null>(null);
   const [spot, setSpot] = useState<Spot | null>(null);
@@ -244,8 +246,15 @@ function Detail(
   }, []);
   const { onAsk } = props;
   useEffect(() => onAsk(ask), [onAsk, ask]);
+  // 모델은 면을 줄인 것만 처음부터 줄이기 전과 나란히 보여 준다.
+  const leftId =
+    chosenLeft ??
+    (right?.model
+      ? right !== reduceSource(revisions, right) && right.parent_id
+      : original?.id);
   const left = revisions.find(
-    (r) => r.id === leftId && r.id !== right?.id && isImage(r),
+    (r) =>
+      r.id === leftId && r.id !== right?.id && right && comparable(right, r),
   );
   // 새 결과를 고를 때 그 결과의 정보가 아직 없을 수 있어, 첫 동작은 그릴 때 정한다.
   const [chosenClip, setClip] = useState<number | null>();
@@ -320,7 +329,8 @@ function Detail(
     spec &&
     rightShown.width === spec.canvas.width &&
     rightShown.height === spec.canvas.height;
-  const measured = measuredText(right.recipe);
+  const measured = measuredText(right.recipe, right.model);
+  const light = reduceSource(revisions, right);
   const whole = !preview && right.recipe ? wholeOf(right.recipe) : null;
   const found = preview?.findings ?? findings.data ?? [];
   const moving = image && !preview && sheet && sheet.frames.length > 1;
@@ -351,6 +361,16 @@ function Detail(
           parts={parts}
           hidden={hidden}
           onHide={setOff}
+          onSaved={pick}
+        />
+      )}
+      {light.format === "glb" && light.model && (
+        <ReducePanel
+          key={`light${right.id}`}
+          project={project}
+          source={light}
+          model={light.model}
+          report={light === right ? null : measured}
           onSaved={pick}
         />
       )}
@@ -470,6 +490,7 @@ function Detail(
             <Viewer
               key={right.id}
               revision={right}
+              beside={left}
               places={placesOf(found.find((f) => f.rule_id === marked))}
               clip={clip}
               onClip={setClip}
@@ -885,6 +906,10 @@ function Strip(props: {
   notify: Screen["notify"];
 }) {
   const oldestFirst = props.revisions.toReversed();
+  const now = oldestFirst.find((r) => r.id === props.right);
+  const others = oldestFirst.filter((r) =>
+    now ? r !== now && comparable(now, r) : isImage(r),
+  );
   const { busy, error, run } = useAction();
   // 첫 리비전은 에셋을 지울 때 함께 지운다.
   const target = oldestFirst.find((r, i) => i > 0 && r.id === props.right);
@@ -918,15 +943,13 @@ function Strip(props: {
           </span>
         </button>
       ))}
-      {oldestFirst.some(isImage) && (
+      {others.length > 0 && (
         <Choice
-          label="왼쪽에 비교할 그림"
+          label={`왼쪽에 비교할 ${others.some(isImage) ? "그림" : "모델"}`}
           value={props.left ?? ""}
           options={Object.fromEntries([
             ["", "없음"],
-            ...oldestFirst
-              .filter((r) => r.id !== props.right && isImage(r))
-              .map((r) => [r.id, revisionName(r)]),
+            ...others.map((r) => [r.id, revisionName(r)]),
           ])}
           onChange={props.setLeft}
         />
@@ -934,7 +957,7 @@ function Strip(props: {
       {target && (
         <button
           type="button"
-          className="btn px-2"
+          className="btn px-2 whitespace-normal"
           disabled={busy || used}
           onClick={() => remove(target)}
         >

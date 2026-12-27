@@ -558,6 +558,19 @@ pub fn model_normalize(
     s.jobs()?.submit(&spec)
 }
 
+/// GLB의 면을 `triangles`에 적은 수마다 하나씩 줄인다.
+#[tauri::command(async)]
+pub fn model_reduce(
+    s: S,
+    project_id: String,
+    revision_id: String,
+    triangles: Vec<u32>,
+) -> Result<String> {
+    let library = s.library()?;
+    let spec = JobSpec::reduce(&library, &project_id, &revision_id, triangles)?;
+    s.jobs()?.submit(&spec)
+}
+
 /// 화면이 그린 모델의 작은 그림을 목록에서 쓰도록 맡긴다. 본문이 PNG이고, 리비전은 머리말에 적는다.
 #[tauri::command(async)]
 pub fn model_drawn(s: S, request: Request<'_>) -> Result<()> {

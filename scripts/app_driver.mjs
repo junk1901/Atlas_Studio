@@ -136,7 +136,9 @@ export async function withApp(port, body, { exe = "target/debug/asset-studio.exe
       };
       window.unfold = async (text) => { const s = await wait("접힌 칸 " + text, () => all("summary", scope()).find((s) => s.textContent === text)); if (!s.parentElement.open) s.click(); };
       window.tick = async (name) => (await control(name)).click();
-      window.tile = (name) => wait("에셋 " + name, () => { const tiles = all('[role="option"]'); return tiles.find((t) => t.innerText.split("\\n").some((line) => line.trim() === name)) ?? tiles.find((t) => t.innerText.includes(name)); });
+      // 목록은 보이는 줄만 그린다. 찾는 것이 없으면 내려 보고, 끝까지 갔으면 처음부터 다시 본다.
+      const further = () => { const list = document.querySelector('[role="listbox"]'); if (!list) return; const at = list.scrollTop; list.scrollTop += list.clientHeight / 2; if (list.scrollTop === at) list.scrollTop = 0; };
+      window.tile = (name) => wait("에셋 " + name, () => { const tiles = all('[role="option"]'); return tiles.find((t) => t.innerText.split("\\n").some((line) => line.trim() === name)) ?? tiles.find((t) => t.innerText.includes(name)) ?? further(); });
       window.openTile = async (name) => (await tile(name)).click();
       // 목록에서 고르기만 한다.
       window.mark = async (name) => (await tile(name)).querySelector("[data-pick]").click();

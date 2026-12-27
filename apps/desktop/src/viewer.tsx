@@ -1,5 +1,5 @@
 // 3D 모델을 돌려 본다. three.js가 커서 모델을 열 때만 불러온다.
-import { useEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import {
   type AnimationClip,
   AnimationMixer,
@@ -39,7 +39,7 @@ import { TGALoader } from "three/examples/jsm/loaders/TGALoader.js";
 import type { Clip } from "./bindings/Clip";
 import type { Revision } from "./bindings/Revision";
 import { ipc, modelUrl } from "./ipc";
-import { clipText, type ModelPart, type Place } from "./logic";
+import { clipText, type ModelPart, type Place, revisionName } from "./logic";
 import { Choice, StageChips } from "./ui";
 
 /** 모델과 함께 쓰는 파일을 읽어 1이 1m이고 Y축이 위인 모양으로 만든다. */
@@ -202,6 +202,8 @@ function open(box: HTMLElement, id: string, format: string) {
   let mixer: AnimationMixer | undefined;
   let grid: LineSegments | undefined;
   let closed = false;
+  /** 옆의 화면을 따라 움직이는 중인가. */
+  let led = false;
   // 읽는 중인 파일이 남아 있으면, 다 읽었을 때 알린다.
   let reading = false;
   let finished = () => {};
@@ -269,6 +271,23 @@ function open(box: HTMLElement, id: string, format: string) {
       for (const p of parts)
         for (const o of p.own) o.layers.mask = nodes.includes(p.node) ? 0 : 1;
       render();
+    },
+    /** 같은 쪽을 같은 거리에서 본다. */
+    look(from: Vector3, to: Vector3) {
+      led = true;
+      camera.position.copy(from);
+      controls.target.copy(to);
+      controls.update();
+      led = false;
+      render();
+    },
+    /** 돌리거나 옮길 때마다 `other`도 같은 곳을 보게 한다. 그만두는 함수를 준다. */
+    lead(other: { look: (from: Vector3, to: Vector3) => void }) {
+      // 따라 움직인 것까지 되돌려 주면 서로 끝없이 부른다.
+      const tell = () => led || other.look(camera.position, controls.target);
+      controls.addEventListener("change", tell);
+      tell();
+      return () => controls.removeEventListener("change", tell);
     },
     /** 1보다 작으면 다가간다. */
     zoom: (by: number) => controls.dollyIn(by),
@@ -346,33 +365,20 @@ export async function drawThumb(id: string, format: string) {
   }
 }
 
-export default function Viewer(props: {
-  revision: Revision;
-  places: Place[];
-  /** 보여 줄 동작의 차례. 없으면 멈춘 자세다. */
-  clip: number | null;
-  onClip: (clip: number | null) => void;
-  /** 꺼 둘 물체. */
-  hidden: number[];
-  /** 다 읽으면 GLB에 든 물체를 알린다. */
-  onParts: (parts: ModelPart[]) => void;
-}) {
-  const { revision, places, clip, hidden, onParts } = props;
-  const clips = revision.model?.clips ?? [];
-  const { id, format } = revision;
-  const box = useRef<HTMLElement>(null);
-  const [stage, setStage] = useState<ReturnType<typeof open> | null>(null);
+type Stage = ReturnType<typeof open>;
+
+/** `box`에 모델을 띄운다. 모델이 없으면 비워 둔다. */
+function useStage(
+  box: RefObject<HTMLElement | null>,
+  id: string | undefined,
+  format: string | undefined,
+) {
+  const [stage, setStage] = useState<Stage | null>(null);
   const [note, setNote] = useState("모양을 읽고 있습니다.");
   const [size, setSize] = useState("");
-  const [playing, setPlaying] = useState(
-    () => !matchMedia("(prefers-reduced-motion: reduce)").matches,
-  );
-  // 검사가 짚어 주는 자리는 멈춘 자세의 것이다.
-  const shown = places.length || clip === null ? null : (clips[clip] ?? null);
-
   useEffect(() => {
-    if (!box.current) return;
-    let made: ReturnType<typeof open> | undefined;
+    if (!box.current || !id || !format) return;
+    let made: Stage | undefined;
     const fail = () =>
       setNote("모양을 그리지 못했습니다. 정보와 검사 결과는 맞습니다.");
     setNote("모양을 읽고 있습니다.");
@@ -399,18 +405,62 @@ export default function Viewer(props: {
       setStage(null);
       setSize("");
     };
-  }, [id, format]);
+  }, [box, id, format]);
+  return { stage, note, size };
+}
+
+/** 나란히 볼 때 어느 모델인지 적는다. */
+const Tag = ({ revision }: { revision: Revision }) => (
+  <p className="float pointer-events-none absolute top-16 left-3">
+    {revisionName(revision)}, 면 {revision.model?.triangles.toLocaleString()}개
+  </p>
+);
+
+export default function Viewer(props: {
+  revision: Revision;
+  /** 왼쪽에 놓고 견줄 모델. */
+  beside: Revision | undefined;
+  places: Place[];
+  /** 보여 줄 동작의 차례. 없으면 멈춘 자세다. */
+  clip: number | null;
+  onClip: (clip: number | null) => void;
+  /** 꺼 둘 물체. */
+  hidden: number[];
+  /** 다 읽으면 GLB에 든 물체를 알린다. */
+  onParts: (parts: ModelPart[]) => void;
+}) {
+  const { revision, beside, places, clip, hidden, onParts } = props;
+  const clips = revision.model?.clips ?? [];
+  const { id, format } = revision;
+  const box = useRef<HTMLElement>(null);
+  const other = useRef<HTMLElement>(null);
+  const { stage, note, size } = useStage(box, id, format);
+  const left = useStage(other, beside?.id, beside?.format);
+  const [playing, setPlaying] = useState(
+    () => !matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
+  // 검사가 짚어 주는 자리는 멈춘 자세의 것이다.
+  const shown = places.length || clip === null ? null : (clips[clip] ?? null);
 
   useEffect(() => stage?.mark(places), [stage, places]);
   useEffect(() => stage?.hide(hidden), [stage, hidden]);
   useEffect(() => {
     if (stage) onParts(stage.parts());
   }, [stage, onParts]);
-  useEffect(() => stage?.pose(shown, clip ?? 0), [stage, shown, clip]);
-  useEffect(
-    () => stage?.run(playing && shown !== null),
-    [stage, playing, shown],
-  );
+  // 나란히 볼 때는 둘을 함께 처음으로 돌려야 같은 자세가 된다.
+  useEffect(() => {
+    for (const s of [stage, left.stage]) s?.pose(shown, clip ?? 0);
+  }, [stage, left.stage, shown, clip]);
+  useEffect(() => {
+    for (const s of [stage, left.stage]) s?.run(playing && shown !== null);
+  }, [stage, left.stage, playing, shown]);
+  useEffect(() => {
+    if (!stage || !left.stage) return;
+    const stops = [stage.lead(left.stage), left.stage.lead(stage)];
+    return () => {
+      for (const stop of stops) stop();
+    };
+  }, [stage, left.stage]);
 
   return (
     <>
@@ -421,12 +471,35 @@ export default function Viewer(props: {
         tabIndex={0}
         aria-label={`${revision.file_name}의 모양. Shift와 화살표 키로 돌리고 화살표 키로 옮깁니다.`}
         data-size={size}
-        className="absolute inset-0 overflow-hidden text-bad -outline-offset-2!"
+        className={`absolute inset-y-0 right-0 overflow-hidden text-bad -outline-offset-2! ${beside ? "left-1/2" : "left-0"}`}
       />
       {note && (
-        <p className="pointer-events-none absolute inset-0 grid place-items-center">
+        <p
+          className={`pointer-events-none absolute inset-y-0 right-0 grid place-items-center ${beside ? "left-1/2" : "left-0"}`}
+        >
           {note}
         </p>
+      )}
+      {beside && (
+        <>
+          <section
+            ref={other}
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: 키보드로도 모델을 돌릴 수 있어야 한다
+            tabIndex={0}
+            aria-label={`견줄 ${revisionName(beside)}의 모양. 옆의 모델과 함께 돌아갑니다.`}
+            data-size={left.size}
+            className="absolute inset-y-0 left-0 right-1/2 overflow-hidden border-r border-edge -outline-offset-2!"
+          />
+          {left.note && (
+            <p className="pointer-events-none absolute inset-y-0 left-0 right-1/2 grid place-items-center">
+              {left.note}
+            </p>
+          )}
+          <Tag revision={beside} />
+          <div className="pointer-events-none absolute inset-y-0 right-0 left-1/2">
+            <Tag revision={revision} />
+          </div>
+        </>
       )}
       <div className="pointer-events-none absolute inset-x-3 top-3 flex flex-wrap items-center gap-2 text-ink *:pointer-events-auto">
         {clips.length > 0 && (

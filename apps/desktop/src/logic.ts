@@ -19,6 +19,7 @@ import type { JobState } from "./bindings/JobState";
 import type { LicenseTerms } from "./bindings/LicenseTerms";
 import type { ModelInfo } from "./bindings/ModelInfo";
 import type { ModelNormalize } from "./bindings/ModelNormalize";
+import type { ModelReduced } from "./bindings/ModelReduced";
 import type { Node } from "./bindings/Node";
 import type { NodeState } from "./bindings/NodeState";
 import type { Permission } from "./bindings/Permission";
@@ -194,6 +195,12 @@ function named(names: string[]): string {
  */
 export const drawable = (r: Pick<Revision, "format" | "size">) =>
   !["obj", "fbx"].includes(r.format) || r.size <= 100 * 1024 * 1024;
+type Seen = Pick<Revision, "format" | "size" | "width" | "model">;
+/** 나란히 놓고 견줄 수 있는가. 그림은 그림과, 모양을 볼 수 있는 모델은 그런 모델과 견준다. */
+export const comparable = (a: Seen, b: Seen) =>
+  isImage(a)
+    ? isImage(b)
+    : [a, b].every((r) => r.model !== null && drawable(r));
 /**
  * 목록에 넣을 작은 그림을 그려도 되는 모델인가. 묻지 않고 읽는 것이라 형식과 상관없이 크기를 막는다.
  */
@@ -288,6 +295,35 @@ export type ModelPart = {
   box: [number, number, number, number, number, number];
 };
 
+/** 면을 얼마나 줄일지. */
+export type Lighter = "limit" | "2" | "4" | "10" | "all" | "own";
+/** 만들 모델마다 면의 수. 줄일 수 없으면 null이다. `own`은 직접 적은 수, `limit`은 규격의 상한이다. */
+export function reduceGoals(
+  how: Lighter,
+  own: string,
+  now: number,
+  limit: number | null,
+): number[] | null {
+  const goals =
+    how === "own"
+      ? [Number(own)]
+      : how === "limit"
+        ? [limit ?? 0]
+        : (how === "all" ? [2, 4, 10] : [Number(how)]).map((part) =>
+            Math.round(now / part),
+          );
+  const fits = (n: number) => Number.isInteger(n) && n > 0 && n < now;
+  return goals.every(fits) ? goals : null;
+}
+
+/** 면을 줄일 때 쓸 파일. 여러 번 줄여도 쌓이지 않게 줄이기 전의 것에서 줄인다. */
+export function reduceSource(revisions: Revision[], right: Revision): Revision {
+  const parent = revisions.find((r) => r.id === right.parent_id);
+  return right.recipe?.nodes[0]?.type === "model_reduce" && parent
+    ? reduceSource(revisions, parent)
+    : right;
+}
+
 /** 꺼 둔 물체를 뺀 크기로 고친 모델. 남은 것이 없으면 크기도 없다. */
 export function shownModel(
   model: ModelInfo,
@@ -303,8 +339,8 @@ export function shownModel(
 }
 
 /**
- * 표준 좌표로 맞출 때 쓸 파일. 여러 번 맞춰도 쌓이지 않게 맨 처음 파일에서 맞추되, 물체를 뺐으면 뺀 것에서
- * 맞춘다. BLEND는 정보를 읽지 못해 처음 바꾼 GLB를 쓴다.
+ * 표준 좌표로 맞출 때 쓸 파일. 여러 번 맞춰도 쌓이지 않게 맨 처음 파일에서 맞추되, 물체를 빼거나 면을 줄였으면
+ * 그것에서 맞춘다. BLEND는 정보를 읽지 못해 처음 바꾼 GLB를 쓴다.
  */
 export function fitSource(
   revisions: Revision[],
@@ -313,6 +349,7 @@ export function fitSource(
   let at: Revision | undefined = right;
   while (at) {
     const node = at.recipe?.nodes[0];
+    if (node?.type === "model_reduce") return at;
     if (node?.type === "model_normalize" && node.params.without?.length)
       return at;
     const { parent_id }: Revision = at;
@@ -337,9 +374,46 @@ export const LOOK_USE: Record<RenderLook, string> = {
 const FACING =
   "색이 그 면이 보는 쪽입니다. 빨강이 셀수록 오른쪽, 초록이 셀수록 위, 파랑이 셀수록 앞을 봅니다.";
 
-/** 모델에서 잰 참고 그림이거나 그림에서 짐작한 것이면 그 뜻. 다른 그림이면 null이다. */
-export function measuredText(recipe: Recipe | null): string | null {
+const count = (n: number) => `${n.toLocaleString()}개`;
+/** 1m보다 짧은 길이를 읽기 쉬운 단위로 적는다. */
+const short = (m: number) =>
+  m < 0.0001
+    ? "0.1mm 미만"
+    : m < 0.01
+      ? `${Number((m * 1000).toFixed(1))}mm`
+      : `${Number((m * 100).toFixed(1))}cm`;
+
+/** 면을 얼마나 줄였고 모양이 얼마나 달라졌는지. */
+function reducedText(
+  { before, after, drift }: ModelReduced,
+  size: Size | null,
+): string {
+  const said = [`면을 ${count(before)}에서 ${count(after)}로 줄였습니다.`];
+  if (drift && size) {
+    const whole = Math.hypot(...size);
+    const same = Math.floor(drift.outline * 100);
+    said.push(
+      `겉모양은 평균 ${short(drift.mean * whole)}, 가장 큰 곳은 ${short(drift.max * whole)} 달라졌고, 가장 많이 달라진 물체의 윤곽은 원래와 ${same}% 겹칩니다.`,
+    );
+    if (drift.outline < 0.95)
+      said.push("눈에 띄게 달라졌을 수 있으니 원래 모델과 견주어 보세요.");
+  }
+  return said.join(" ");
+}
+
+/**
+ * 모델에서 잰 참고 그림이거나 그림에서 짐작한 것이면 그 뜻, 면을 줄인 모델이면 달라진 정도. 다른 것이면
+ * null이다.
+ */
+export function measuredText(
+  recipe: Recipe | null,
+  model: Pick<ModelInfo, "size"> | null = null,
+): string | null {
   const node = recipe?.nodes[0];
+  if (node?.type === "model_reduce")
+    return (
+      node.params.made && reducedText(node.params.made, model?.size ?? null)
+    );
   if (node?.type === "depth_estimate") {
     const what = recipe?.nodes[1] ? FACING : "밝을수록 가깝습니다.";
     return `${what} AI가 그림 한 장을 보고 짐작한 것이고, 실제로 잰 값이 아닙니다.`;
@@ -364,12 +438,18 @@ export const clipOf = (
 export const clipText = (c: Clip) =>
   `${c.name || "이름 없음"} ${Number((c.duration_ms / 1000).toFixed(1))}초`;
 
-export const revisionName = (r: Revision) =>
-  r.origin === "original"
-    ? "원본"
-    : r.recipe?.nodes[0]?.type === "reference_align"
-      ? `${r.seq}번 맞춘 그림`
-      : `${r.seq}번 결과`;
+export function revisionName(r: Revision) {
+  if (r.origin === "original") return "원본";
+  const node = r.recipe?.nodes[0];
+  if (node?.type === "reference_align") return `${r.seq}번 맞춘 그림`;
+  if (node?.type !== "model_reduce" || !node.params.made)
+    return `${r.seq}번 결과`;
+  // 목표에 가까우면 고른 비율로 적는다. 절반을 골랐는데 52%라고 하면 헷갈린다.
+  const { triangles: goal, made } = node.params;
+  const near = Math.abs(made.after - goal) <= goal * 0.05;
+  const part = (near ? goal : made.after) / made.before;
+  return `${r.seq}번 ${Math.max(1, Math.round(part * 100))}% 결과`;
+}
 
 /** 뼈의 수와, 널리 쓰는 뼈대면 그 이름. */
 export function bonesText({ bones, skeleton }: ModelInfo): string {

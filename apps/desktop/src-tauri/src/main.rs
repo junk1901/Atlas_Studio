@@ -153,6 +153,7 @@ fn main() {
             commands::turntable_read,
             commands::turntable_split,
             commands::model_normalize,
+            commands::model_reduce,
             commands::model_drawn,
             commands::model_render,
             commands::svg_raster,
