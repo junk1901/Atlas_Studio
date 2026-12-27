@@ -4,6 +4,7 @@ import type { Screen } from "./app";
 import type { AssetRow } from "./bindings/AssetRow";
 import type { Direction } from "./bindings/Direction";
 import type { Project } from "./bindings/Project";
+import type { ReferenceCheck } from "./bindings/ReferenceCheck";
 import type { ReferenceSet } from "./bindings/ReferenceSet";
 import { useAction, useRevisionJob, useSetCheck, useSets } from "./data";
 import { ipc } from "./ipc";
@@ -15,6 +16,7 @@ import {
   SIDE,
   setNotes,
   sideAt,
+  uploadText,
 } from "./logic";
 import { Choice, Dialog, ErrorBox, TextField, Thumb } from "./ui";
 
@@ -241,8 +243,36 @@ function Checked({ set, go }: { set: ReferenceSet; go: Screen["go"] }) {
           </p>
         )}
       </div>
+      {data && <Upload check={data} />}
       <Views set={set} go={go} scores={data?.scores} />
     </>
+  );
+}
+
+/** 3D로 만들 때 Tripo에 올릴 그림과, 빼는 그림의 이유. */
+function Upload({ check }: { check: ReferenceCheck }) {
+  const { upload, left_out } = check;
+  return (
+    <section aria-label="Tripo에 올릴 그림" className="space-y-1">
+      <h3 className={`font-semibold ${upload.length ? "" : "text-warn"}`}>
+        {uploadText(upload)}
+      </h3>
+      <p className="text-soft">
+        Tripo는 그림으로 3D 모델을 만드는 웹 서비스입니다. 앱은 올릴 그림을
+        고르기만 하고 보내지 않습니다.
+        {upload.length === 1 &&
+          " 옆이나 뒤 그림을 더하면 가려진 곳도 더 맞게 나옵니다."}
+      </p>
+      {left_out.length > 0 && (
+        <ul className="list-disc space-y-1 pl-5">
+          {setNotes(left_out).map((n) => (
+            <li key={n.sides.join() + n.message}>
+              <b>{n.sides.join(", ")}</b>: {n.message}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 

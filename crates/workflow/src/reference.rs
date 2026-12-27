@@ -5,11 +5,13 @@ use std::sync::{Mutex, PoisonError};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use studio_core::{
-    AppError, ErrorCode, JobOutput, Recipe, ReferenceCheck, ReferenceView, Result, recipe::Op,
+    AppError, ErrorCode, JobOutput, Recipe, ReferenceCheck, ReferenceView, Result,
+    recipe::{Op, RenderLook},
 };
 use studio_processing::{
     consistency, encode_png, matte,
     reference::{self as calc, SIDE},
+    tripo,
 };
 use studio_storage::{Library, Source, asset, reference, revision};
 
@@ -62,7 +64,42 @@ pub fn check(lib: &Library, set_id: &str) -> Result<ReferenceCheck> {
     };
     let measured: Vec<_> = views.par_iter().map(one).collect::<Result<_>>()?;
     let (findings, scores) = consistency::check(&measured);
-    Ok(ReferenceCheck { findings, scores })
+    let choices: Vec<_> = views
+        .iter()
+        .zip(&scores)
+        .map(|(v, score)| {
+            Ok(tripo::View {
+                azimuth_deg: v.azimuth_deg,
+                score: *score,
+                map: is_map(lib, &v.revision_id)?,
+            })
+        })
+        .collect::<Result<_>>()?;
+    let (upload, left_out) = tripo::choose(&choices, &findings);
+    Ok(ReferenceCheck {
+        findings,
+        scores,
+        upload,
+        left_out,
+    })
+}
+
+/// 깊이나 표면 방향 그림이거나 그것을 고친 그림.
+fn is_map(lib: &Library, revision_id: &str) -> Result<bool> {
+    lib.read(|c| {
+        for id in revision::lineage(c, revision_id)? {
+            let nodes = revision::get(c, &id)?.recipe.map_or(vec![], |r| r.nodes);
+            let map = nodes.iter().any(|n| match &n.op {
+                Op::DepthEstimate(_) => true,
+                Op::ModelRender(m) => matches!(m.look, RenderLook::Depth | RenderLook::Normal),
+                _ => false,
+            });
+            if map {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    })
 }
 
 /// 모두 맞춘 다음 한꺼번에 저장하고 묶음이 새 그림을 가리키게 한다. 하나라도 안 되면 아무것도 바꾸지 않는다.
@@ -250,6 +287,48 @@ mod tests {
             ["reference.resolution", "reference.height"]
         );
         assert_eq!(found.findings[1].evidence["azimuths"][0], 180.0);
+        assert_eq!(found.upload, [0.0, 90.0, 180.0]);
+        assert_eq!(found.left_out, []);
+    }
+
+    /// 깊이 그림에서 배경을 지우는 것처럼 한 번 더 고쳐도 깊이 그림이다.
+    #[test]
+    fn tc_m18_03_a_depth_picture_is_not_uploaded() {
+        let env = Env::new();
+        let (set, _) = bundle(
+            &env,
+            &[
+                ("앞.png", figure(400, 700, 600), 0.0),
+                ("뒤.png", figure(400, 700, 598), 180.0),
+            ],
+        );
+        let depth = Recipe::estimate(RenderLook::Depth, "모델", "해시").unwrap();
+        let attempt = env.item().attempt.unwrap();
+        env.lib
+            .write(|tx| {
+                let back = revision::get(tx, &set.views[1].revision_id)?;
+                let id = revision::insert_derived(
+                    tx,
+                    &revision::NewDerived {
+                        asset_id: &back.asset_id,
+                        parent_id: Some(&back.id),
+                        inputs: &[&back.id],
+                        recipe: &depth,
+                        node_run_id: &attempt.node_id,
+                        file_name: "뒤 깊이.png",
+                        hash: &back.hash,
+                        sheet: None,
+                        mask: None,
+                    },
+                )?;
+                reference::replace(tx, &set.id, 180.0, &id)
+            })
+            .unwrap();
+        run(&env, &set).unwrap();
+        let found = check(&env.lib, &set.id).unwrap();
+        assert_eq!(found.upload, [0.0]);
+        assert_eq!(found.left_out[0].rule_id, "tripo.map");
+        assert_eq!(found.left_out[0].evidence["azimuths"][0], 180.0);
     }
 
     #[test]

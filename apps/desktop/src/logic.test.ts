@@ -65,6 +65,7 @@ import {
   timeAgo,
   turnSummary,
   turnViews,
+  uploadText,
   videoText,
   wholeOf,
   wholeSize,
@@ -284,6 +285,13 @@ describe("순서 안내", () => {
       { sides: ["앞", "왼쪽"], message: "작습니다" },
       { sides: ["왼쪽", "오른쪽"], message: "서로 다릅니다" },
     ]);
+  });
+  test("Tripo에 올릴 그림을 올리는 순서대로 적는다", () => {
+    expect(uploadText([0, 90, 270])).toBe(
+      "Tripo에 올릴 그림 3장: 앞, 왼쪽, 오른쪽",
+    );
+    expect(uploadText([355])).toBe("Tripo에 올릴 그림 1장: 앞");
+    expect(uploadText([])).toBe("아직 Tripo에 올릴 수 없습니다");
   });
   test("방향은 화면에서 보는 쪽으로 읽는다", () => {
     expect(tagNames(["walk_S", "walk_SE", "walk_N"])).toEqual([

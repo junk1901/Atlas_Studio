@@ -146,7 +146,7 @@ T3A-01~13을 구현했고 결과는 [phase3.md](verification/phase3.md)에 있�
 | T3B-03 | 품질 평가·일관성 검사 | T3B-02 | processing::consistency | L | REQ-M20-03, REQ-M20-04 |
 | T3B-04 | 깊이 추정·노멀 유도 | T2-08, 모델 다운로드 승인 | adapters::onnx::depth, processing::maps | M | REQ-M05-09 |
 | T3B-05 | 턴테이블 처리 | T3B-03, FFmpeg 설치 승인 | adapters::ffmpeg, processing::turntable | L | REQ-M02-09, REQ-M20-05 |
-| T3B-06 | 공급자 규격 선언·뷰 자동 선택 | T3B-03 | adapters::provider::spec | M | REQ-M18-03 |
+| T3B-06 | Tripo의 규격 선언·뷰 자동 선택 | T3B-03 | processing::tripo | M | REQ-M18-03 |
 | T3B-07 | (2단계에서 먼저 진행, ADR-0014) 유료 호출 보호(견적·승인·키·중복 방지) | T2-01 | adapters::provider, storage::paid, workflow::generate | M | REQ-M18-04, REQ-M18-05, REQ-M18-06 |
 | T3B-08 | (보류, ADR-0013) Tripo V3 어댑터 | T3B-07 | adapters::provider::tripo | M | REQ-M18-07 |
 | T3B-09 | (보류, ADR-0013) Meshy v2 어댑터 | T3B-07 | adapters::provider::meshy | M | REQ-M18-08 |
@@ -274,7 +274,7 @@ T5-05는 T5-08 다음에 하고, T5-01~T5-04는 서로 독립적이다. 실제�
 | D-08 | bpy 스크립트를 GPL 호환 조건으로 분리 배포 | T3A-03 전 | 추천대로 진행(2026-12-26). GPL-3.0-or-later로 따로 설치 |
 | D-09 | FFmpeg 설치 | T5-08 전 | 승인됨(2026-12-26). winget의 Gyan.FFmpeg.Essentials 9.1 |
 | D-10 | 깊이 모델 다운로드(27~99MB) | T3B-04 전 | 승인됨(2026-12-27). Depth Anything V2 Small, 줄이지 않은 99MB |
-| D-11 | 구독할 서비스와 요금제 | T3B-06 전 | Tripo. 상업 이용 조건과 받을 수 있는 파일 형식을 먼저 확인 |
+| D-11 | 구독할 서비스와 요금제 | T3B-06 전 | 서비스는 Tripo로 승인됨(2026-12-27). 요금제는 구독할 때 정한다. 여러 방향 그림은 Pro(월 $20)부터 |
 | D-14 | 픽셀 아트 서비스의 시험 예산과 API 키 입력 | T2-13 전 | Retro Diffusion부터. 무료 견적 기능으로 비용을 먼저 확인 |
 | D-12 | 신체 베이스 생성기 | T3C-02 전 | MPFB2 |
 | D-13 | 대상 게임 엔진과 버전 | T5-06 전 | 실제 프로젝트에 맞춤 |

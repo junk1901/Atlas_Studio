@@ -8,4 +8,12 @@ export type ReferenceCheck = { findings: Array<Finding>,
 /**
  * 그림마다의 점수. 묶음의 `views`와 순서가 같고 100이 가장 좋다.
  */
-scores: Array<number>, };
+scores: Array<number>, 
+/**
+ * Tripo에 올릴 그림의 방위각. 올리는 순서이고, 앞 그림이 없으면 비어 있다.
+ */
+upload: Array<number>, 
+/**
+ * 올리지 않는 그림과 이유. 모양은 `findings`와 같다.
+ */
+left_out: Array<Finding>, };

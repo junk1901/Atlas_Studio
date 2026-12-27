@@ -228,6 +228,10 @@ pub struct ReferenceCheck {
     pub findings: Vec<Finding>,
     /// 그림마다의 점수. 묶음의 `views`와 순서가 같고 100이 가장 좋다.
     pub scores: Vec<u32>,
+    /// Tripo에 올릴 그림의 방위각. 올리는 순서이고, 앞 그림이 없으면 비어 있다.
+    pub upload: Vec<f64>,
+    /// 올리지 않는 그림과 이유. 모양은 `findings`와 같다.
+    pub left_out: Vec<Finding>,
 }
 
 /// 검사 결과 하나. 같은 규칙은 한 번만 나오고 `evidence`에 개수와 첫 위치가 있다.

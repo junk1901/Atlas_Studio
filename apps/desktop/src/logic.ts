@@ -807,6 +807,13 @@ export function setNotes(findings: Finding[]) {
   return notes;
 }
 
+/** Tripo에 올릴 그림. `upload`는 올리는 순서대로 놓인 방위각이다. */
+export function uploadText(upload: number[]) {
+  if (!upload.length) return "아직 Tripo에 올릴 수 없습니다";
+  const sides = upload.map((a) => SIDE[sideAt(a)] ?? "").join(", ");
+  return `Tripo에 올릴 그림 ${upload.length}장: ${sides}`;
+}
+
 /** 이보다 어긋난 그림은 그 방향으로 치지 않는다. */
 const NEAR = 15;
 /**

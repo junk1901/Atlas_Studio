@@ -388,7 +388,7 @@ M19(작업)와 M21(리비전)은 결과물을 만드는 모든 모듈이 사용�
 - **데이터**: `settings.json`(도구 경로, 승인한 모델), `paid_call`.
 - **의존**: M19, M22, M24.
 - **OSS**: process-wrap, ureq, keyring, ort. **직접 구현**: 규격 검사, 승인 관문, 중복 과금 방지.
-- **외부 연동**: Blender, FFmpeg, Aseprite, Tripo, Meshy. Rodin은 규격만 선언하고 연결은 벤치마크 결과를 보고 정한다.
+- **외부 연동**: Blender, FFmpeg, Aseprite, Tripo, Meshy. 구독 서비스는 Tripo로 정했다. Meshy와 Rodin은 쓰기로 할 때 규격을 더한다.
 - **오류 처리**: 429는 `Retry-After`를 따른다. 생성 요청이 시간 초과되면 다시 보내지 않고 목록 조회로 대조하며, 확인할 수 없으면 사람에게 묻는다.
 - **테스트 전략**: 기록된 응답을 쓰는 로컬 모의 서버. 실제 유료 호출은 자동 테스트에 넣지 않는다.
 

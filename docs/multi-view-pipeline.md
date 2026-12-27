@@ -78,7 +78,22 @@ AI가 만든 턴테이블은 실제 카메라가 돈 결과가 아니다. 회전
 
 > 서비스는 웹 구독으로 쓴다([ADR-0013](adr/0013-subscription-web-services.md)). 아래 규격과 단가는 **API 문서** 기준이라 웹 화면과 다를 수 있다. 뷰 선택 규칙은 그대로 쓰고, 호출·과금 절차(아래 전송 순서)는 보류한다.
 
-### 4.1 확인한 규격
+### 4.1 웹 화면의 Tripo
+
+쓰기로 한 서비스는 Tripo다(D-11, 2026-12-27). 같은 날 공식 문서에서 확인했다. 가입해서 화면을 직접 본 것은 아니다.
+
+| 항목 | 내용 |
+|---|---|
+| 여러 방향 그림 | 2~4장. 앞, 왼쪽, 뒤, 오른쪽. 앞은 API에서 꼭 있어야 한다. 요금표에는 Pro부터 된다고 적혀 있다 |
+| 그림 한 장 | 무료 요금제에서도 된다 |
+| 파일 | JPG, PNG, WebP. 512×512 이상 권장 |
+| 받는 형식 | FBX, OBJ, GLB, USDZ, STL, 3MF. 사각형 면이나 뼈대는 FBX |
+| Pro | 월 $20, 3,000크레딧. 고품질 모델(H3.5) 하나에 30크레딧, 뼈대 넣기 20크레딧. 요금표의 H3.5 단가는 안내 문서와 표기가 달라 만들기 전에 화면에서 확인한다 |
+| 상업 이용 | 유료로 만든 것은 비공개로 두면 상업적으로 쓸 수 있고 권리가 사용자에게 있다. 무료로 만든 것은 요금표에 "비상업용"과 "공개"로 적혀 있고, 나중에 구독해도 유료 결과로 바뀌지 않는다 |
+
+근거: [Image to 3D](https://www.tripo3d.ai/product-doc/studio/model-generation/image-to-3d), [요금 안내](https://www.tripo3d.ai/product-doc/studio/getting-started/pricing-credits), [요금표](https://www.tripo3d.ai/pricing), [약관](https://www.tripo3d.ai/terms) 5.2절.
+
+### 4.2 API 문서에서 확인한 규격
 
 | 항목 | Tripo V3 (H3.5) | Tripo V3 (P2) | Meshy v2 다중 이미지 | Rodin Gen-2.5 | TripoSR(로컬) |
 |---|---|---|---|---|---|
@@ -97,7 +112,7 @@ AI가 만든 턴테이블은 실제 카메라가 돈 결과가 아니다. 회전
 
 근거: [Tripo 다중 뷰 H](https://developers.tripo3d.ai/en/docs/generation-multiview-to-model/standard), [Tripo 다중 뷰 P](https://developers.tripo3d.ai/en/docs/generation-multiview-to-model/p), [Meshy API](https://docs.meshy.ai/api), [Rodin Gen-2.5](https://docs.hyper3d.ai/en/api-specification/rodin-gen2-5). Meshy v1 API는 2027-03-15에 종료되므로 v2만 대상으로 한다.
 
-### 4.2 비용
+### 4.3 비용
 
 | 서비스 | 작업 | 단가 |
 |---|---|---|
@@ -111,38 +126,25 @@ AI가 만든 턴테이블은 실제 카메라가 돈 결과가 아니다. 회전
 
 Meshy와 Rodin은 크레딧의 달러 단가를 확인하지 못했다. 단가는 바뀔 수 있으므로 앱은 표를 내장하지 않고 설정 파일의 단가와 확인 날짜를 보여 준다. 30일이 지난 단가는 다시 확인하라고 안내한다.
 
-### 4.3 규격 선언
+### 4.4 규격 선언
 
-```rust
-pub struct ProviderSpec {
-    pub id: &'static str,                  // "tripo/v3.5-20261108/multiview"
-    pub views: RangeInclusive<u8>,         // 2..=4
-    pub slots: SlotRule,                   // Named([Front, Left, Back, Right]) | Ordered | Labeled
-    pub required: &'static [ViewDir],      // [Front]
-    pub angle_tolerance_deg: f32,          // 슬롯 각도와의 허용 차이
-    pub accepts: InputKinds,               // color, clay — depth·normal은 어느 공급자에도 없음
-    pub formats: &'static [Format],
-    pub max_bytes: u64,
-    pub min_side: u32,
-    pub outputs: OutputCaps,               // quad, pbr, face_limit, retention_days
-    pub verified_on: &'static str,         // "2026-12-25"
-}
-```
+`processing::tripo`에 상수로 둔다. 받는 네 방향, 허용 각도, 서로 어긋난 그림을 빼는 기준뿐이다. 묶음의 그림은 모두 맞춘 2048×2048 PNG라 형식과 크기는 따로 보지 않는다. 다른 서비스를 쓰기로 하면 그때 나눈다.
 
-규격은 코드에 상수로 둔다. 공급자가 규격을 바꾸면 새 `id`를 추가한다. 규격에 맞지 않는 요청은 네트워크로 나가기 전에 이유와 함께 거부한다.
+### 4.5 자동 뷰 선택
 
-### 4.4 자동 뷰 선택
+크기와 발 위치를 맞춘 묶음을 검사할 때 함께 고른다.
 
-1. 공급자 슬롯마다 허용 각도(출발값 ±10도) 안의 뷰를 모은다.
-2. 충돌 상태를 뺀다.
-3. `품질 점수 − 각도 오차 × 2`가 가장 높은 뷰를 고른다.
-4. 고른 조합으로 세트 검사를 다시 한다. 실패하면 문제가 된 뷰를 빼고 한 번 더 고른다.
-5. 필수 슬롯이 비면 멈추고 필요한 방향을 알려 준다. 가까운 각도로 억지로 채우지 않는다.
-6. 화면에 선택 이유와 제외 이유를 보여 준다.
+1. 깊이나 표면 방향 그림을 뺀다. 그것을 고친 그림도 뺀다.
+2. 네 방향마다 ±10도 안의 그림 가운데 `그림 점수 − 각도 오차 × 2`가 가장 높은 것을 고른다.
+3. 앞 그림이 없으면 아무것도 고르지 않고 필요하다고 알린다. 가까운 각도로 억지로 채우지 않는다.
+4. 마주 보는 두 그림의 모양이 15% 넘게 다르면 앞만 남기고 뺀다. 옆 그림끼리 다르면 어느 쪽이 틀렸는지 알 수 없어 둘 다 뺀다. 그보다 작은 차이는 전처럼 알리기만 한다.
+5. 고른 방향과, 뺀 그림마다 이유를 보여 준다.
+
+15%는 [전에 잰 값](reference-preprocessing.md#5-일관성-검사-세트-단위)에서 정했다. 방향을 잘못 고르거나 아래를 자른 그림은 33~34%, 멀쩡한 그림은 4%까지, 물건 하나가 빠진 그림은 8%쯤이었다.
 
 **더 많은 뷰가 항상 좋다고 가정하지 않는다.** 서로 어긋나는 4장보다 일관된 2장이 나을 수 있다. 벤치마크에서 같은 대상의 1·2·4장 결과를 비교해 기본값을 정한다.
 
-### 4.5 좌우 의미의 확인
+### 4.6 좌우 의미의 확인
 
 "left"가 대상의 왼쪽인지, 그림을 보는 사람 기준 왼쪽인지 문서만으로는 확실하지 않다. 첫 유료 시험에서 좌우가 다른 표식 대상(왼쪽 파랑, 오른쪽 빨강)을 사용해 공급자마다 확인하고 결과를 규격에 기록한다. 확인 전에는 어댑터를 사용 가능으로 표시하지 않는다.
 

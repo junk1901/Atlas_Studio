@@ -566,6 +566,12 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   const checked = await run(`await see("살펴볼 곳"); return [...document.querySelectorAll("main li b")].map((b) => b.parentElement.textContent)`);
   check("작은 그림과 다른 색을 한 번씩 알리고 점수를 낮춘다", checked.length === 2 && checked[0].startsWith("앞, 왼쪽, 뒤: 그림 속 대상이 작습니다") && checked[1].startsWith("앞, 왼쪽, 뒤: 다른 그림에 없는 색") && (await run(`return all(".card").every((c) => c.textContent.includes("그림 점수 50"))`)), checked);
   await shot("sets-checked");
+  // Tripo가 받는 그림 고르기 (REQ-M18-03)
+  await run(`await see("Tripo에 올릴 그림 3장: 앞, 왼쪽, 뒤"); await press("고치기"); await fill("예제 0", "앞 왼쪽"); await press("묶음 저장"); await see("Tripo에 올릴 그림 2장: 앞, 왼쪽")`);
+  const left = await run(`return [...document.querySelectorAll('main [aria-label="Tripo에 올릴 그림"] li')].map((l) => l.textContent)`);
+  check("TC-M18-03 Tripo가 받지 않는 방향은 이유와 함께 뺀다", left.join() === "앞 왼쪽: Tripo는 앞, 왼쪽, 뒤, 오른쪽 그림만 받아서 뺐습니다.", left);
+  await shot("sets-tripo");
+  await run(`await press("고치기"); await fill("예제 0", "뒤"); await press("묶음 저장"); await see("Tripo에 올릴 그림 3장")`);
   check("TC-M05-07 묶은 그림을 맞추고 목록의 그림은 그대로 둔다", aligned.join() === "2048,true,true,2048,true,true,2048,true,true", aligned);
   await run(`await press("지우기"); await see("아직 묶음이 없습니다"); await press("되돌리기"); await see("오른쪽 없음"); await press("고치기"); await fill("예제 0", "넣지 않기"); await press("묶음 저장"); await see("뒤 없음")`);
   check("묶음을 지우고 되살리고, 그림을 뺀다", true);
