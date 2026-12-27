@@ -165,7 +165,9 @@ pub fn validate(
             );
         }
         let message = if height * 3.0 < size[0].max(size[2]) {
-            Some("누워 있습니다. Y축이 위여야 합니다")
+            Some(
+                "누워 있거나 모델 여러 개가 옆으로 늘어서 있습니다. 하나만 똑바로 서 있어야 합니다",
+            )
         } else if lo[1].abs() > height * FLOOR {
             Some("발이 바닥(높이 0)에 있지 않습니다")
         } else {
@@ -799,6 +801,8 @@ mod tests {
         assert_eq!(check(&floating, person, None), one("mesh.axis", Error));
         let found = validate("gltf", &lying, &beside, person, None).unwrap();
         assert!(found[1].message.contains("누워"));
+        // 서 있는 모델이 옆으로 늘어선 파일도 여기에 걸린다.
+        assert!(found[1].message.contains("늘어서"));
         for odd in [&large, &small, &lying, &floating] {
             assert_eq!(
                 check(odd, Category::Prop, None),

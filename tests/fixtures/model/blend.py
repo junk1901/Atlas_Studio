@@ -2,6 +2,7 @@
 
 실제 Blender가 있는 PC에서만 하는 시험이 그때그때 만들어 쓴다.
 """
+import random
 import sys
 from pathlib import Path
 
@@ -29,6 +30,8 @@ def picture(name, file=None):
         image.filepath_raw, image.file_format = str(kept), "PNG"
         image.save()
         data = kept.read_bytes() + b"\\\\server.example\\share\\a.png\0"
+        # 1MB가 넘는 덩어리는 압축을 풀 때 나뉘어 나온다.
+        data += random.Random(0).randbytes(3 << 20)
         image.pack(data=data, data_len=len(data))
         kept.unlink()
     else:
@@ -112,3 +115,8 @@ body = bpy.data.objects["몸"]
 body.shape_key_add(name="기본")
 body.shape_key_add(name="웃음")
 save("face.blend")
+
+# 표정이 있는 모델은 흔히 부드럽게 보이는 모디파이어를 걸어 둔다.
+body.modifiers.remove(body.modifiers["대칭"])
+body.modifiers.new("부드럽게", "SUBSURF")
+save("smooth.blend")

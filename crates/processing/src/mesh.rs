@@ -1,7 +1,12 @@
 //! 3D 파일의 정보 읽기. glTF는 `gltf`로, FBX와 OBJ는 `ufbx`로 읽는다.
 
 use base64::Engine;
-use gltf::{Semantic, buffer::Source, mesh::Mode};
+use gltf::{
+    Semantic,
+    buffer::Source,
+    json::validation::{Error as Invalid, Validate},
+    mesh::Mode,
+};
 use sha2::{Digest, Sha256};
 use studio_core::{AppError, Clip, ErrorCode, ModelInfo, Result, Skeleton};
 
@@ -323,7 +328,19 @@ fn open_gltf(bytes: &[u8], read: Read<'_>, shapes: bool) -> Result<Model> {
         return Err(AppError::new(ErrorCode::FormatUnsupported)
             .with_detail(format!("읽지 못하는 glTF 확장을 씁니다: {names}")));
     }
-    let doc = gltf::Document::from_json(json).map_err(bad)?;
+    // 자료를 생략한 값은 모두 0이라는 뜻인데 gltf 라이브러리는 망가진 것으로 본다.
+    let mut wrong = vec![];
+    json.validate(&json, gltf::json::Path::new, &mut |path, error| {
+        let path = path();
+        let zeros = path.as_str().starts_with("accessors[") && error == Invalid::Missing;
+        if !zeros {
+            wrong.push((path, error));
+        }
+    });
+    if !wrong.is_empty() {
+        return Err(bad(gltf::Error::Validation(wrong)));
+    }
+    let doc = gltf::Document::from_json_without_validation(json);
 
     let mut info = ModelInfo {
         meshes: count(doc.meshes().len()),
@@ -866,6 +883,30 @@ mod tests {
                 "indices": {"bufferView": 5, "componentType": 5123}, "values": {"bufferView": 5}});
         });
         assert_eq!(probe("gltf", &faces, &beside).unwrap().topology, None);
+        // 모두 0이라 자료를 생략한 표정. Blender가 이렇게 내보낸다.
+        let still = json(|v| {
+            let all = v["accessors"].as_array_mut().unwrap();
+            let mut empty = all[0].clone();
+            empty.as_object_mut().unwrap().remove("bufferView");
+            all.push(empty);
+            let last = all.len() - 1;
+            v["meshes"][0]["primitives"][0]["targets"] = serde_json::json!([{"NORMAL": last}]);
+        });
+        let robot = probe("gltf", &file("robot.gltf"), &beside).unwrap();
+        assert_eq!(probe("gltf", &still, &beside).unwrap(), robot);
+        // 정점이나 면의 자료를 생략하면 그릴 것이 없다.
+        for part in [0, 1] {
+            let none = json(|v| {
+                let p = &v["meshes"][0]["primitives"][0];
+                let at = [&p["attributes"]["POSITION"], &p["indices"]][part];
+                let at = at.as_u64().unwrap() as usize;
+                let a = &mut v["accessors"][at];
+                a.as_object_mut().unwrap().remove("bufferView");
+                a["count"] = 4_000_000_000_u32.into();
+            });
+            let made = probe("gltf", &none, &beside).unwrap();
+            assert!([made.size.is_none(), made.topology.is_none()][part]);
+        }
         // 없는 뼈를 가리키는 스킨
         let lost = edited("\"joints\":[1,2]", "\"joints\":[1]");
         assert!(probe("gltf", &lost, &beside).is_ok());

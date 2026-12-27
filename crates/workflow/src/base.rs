@@ -223,7 +223,9 @@ mod tests {
             String::from_utf8_lossy(&made.stderr)
         );
 
-        let names = ["body", "plain", "outside", "network", "linked", "face"];
+        let names = [
+            "body", "plain", "outside", "network", "linked", "face", "smooth",
+        ];
         let files = names.map(|name| {
             let name = format!("{name}.blend");
             let bytes = fs::read(env.dir.path().join(&name)).unwrap();
@@ -271,6 +273,16 @@ mod tests {
             !env.dir.path().join("ran.txt").exists(),
             "스크립트가 돌았다"
         );
+
+        // 표정이 있으면 부드럽게 하는 것만 빼고 바꾼다. 나눈 점마다 표정을 새로 만들 수는 없다.
+        let id = to_glb("smooth").unwrap();
+        let bytes = env
+            .lib
+            .read_blob(&env.lib.read(|c| revision::get(c, &id)).unwrap().hash)
+            .unwrap();
+        assert!(String::from_utf8_lossy(&bytes).contains(r#""targetNames":["\uc6c3\uc74c"]"#));
+        let made = env.lib.read(|c| revision::get(c, &id)).unwrap().model;
+        assert_eq!(made.unwrap().triangles, 10);
 
         // 이 PC에 있는 그림도 끌어오지 않고, 무엇이 빠졌는지 알린다.
         let id = to_glb("outside").unwrap();

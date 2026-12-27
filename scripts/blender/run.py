@@ -63,13 +63,28 @@ def drop_outside(folder):
     return sorted(set(lost))
 
 
+class Whole:
+    """압축을 푸는 쪽은 1MB마다 끊어 주므로 달라는 만큼 모아 준다."""
+
+    def __init__(self, raw):
+        self.raw = raw
+
+    def read(self, size):
+        parts = []
+        while size > 0 and (part := self.raw.read(size)):
+            parts.append(part)
+            size -= len(part)
+        return b"".join(parts)
+
+
 def check_blend(path):
     """열기만 해도 다른 파일을 읽는 BLEND를 막는다. 열기 전에 알아야 해서 내용을 직접 훑는다."""
     from _blendfile_header import BlendFileHeader, BlockHeader
     from blend_render_info import RawBlendFileReader
 
-    with RawBlendFileReader(str(path)) as file:
-        kind = BlendFileHeader(file).create_block_header_struct()
+    with RawBlendFileReader(str(path)) as raw:
+        file = Whole(raw)
+        kind = BlendFileHeader(raw).create_block_header_struct()
         total, owner = 0, b""
         while True:
             block = BlockHeader(file, kind)
@@ -120,6 +135,10 @@ def open_blend(path):
 
 def bake_modifiers(shape):
     """대칭처럼 모양을 만드는 모디파이어를 적용한다. 뼈의 움직임은 남긴다."""
+    if shape.data.shape_keys:
+        # 부드럽게 보이게 할 뿐이라 빼도 모양과 표정이 남는다. MULTIRES는 조각한 모양이 있어 남긴다.
+        for m in [m for m in shape.modifiers if m.type == "SUBSURF"]:
+            shape.modifiers.remove(m)
     mine = [m for m in shape.modifiers if m.type != "ARMATURE"]
     if not any(m.show_viewport for m in mine):
         return
