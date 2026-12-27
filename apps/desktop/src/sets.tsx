@@ -1,36 +1,37 @@
 // 같은 대상을 여러 방향에서 본 그림을 묶는다.
 import { useQuery } from "@tanstack/react-query";
+import { Check } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Screen } from "./app";
 import type { AssetRow } from "./bindings/AssetRow";
 import type { Direction } from "./bindings/Direction";
+import type { JobItem } from "./bindings/JobItem";
 import type { Picked } from "./bindings/Picked";
 import type { Project } from "./bindings/Project";
 import type { ReferenceCheck } from "./bindings/ReferenceCheck";
 import type { ReferenceSet } from "./bindings/ReferenceSet";
 import type { ServicePlan } from "./bindings/ServicePlan";
-import {
-  useAction,
-  useItems,
-  useRevisionJob,
-  useSetCheck,
-  useSets,
-} from "./data";
+import { useAction, useItems, useSetCheck, useSets } from "./data";
 import { ipc } from "./ipc";
 import {
   azimuthOf,
+  ITEM_STATE,
   PLAN,
   type Placed,
   placeAll,
   placeNote,
+  SET_STEPS,
   SIDE,
   sentText,
   setNotes,
+  setReady,
+  setStep,
   sideAt,
   TRIPO_TERMS,
   tripoTerms,
   uploadText,
 } from "./logic";
+import { useSheet } from "./sheet";
 import { Choice, Dialog, ErrorBox, TextField, Thumb } from "./ui";
 
 /** 흔히 쓰는 네 방향이 먼저다. */
@@ -42,7 +43,8 @@ export function SetDialog(props: {
   rows: AssetRow[];
   set?: ReferenceSet;
   onClose: () => void;
-  onSaved: (text: string) => void;
+  /** `jobId`는 묶은 그림을 준비하는 작업이다. 이미 준비된 그림뿐이면 없다. */
+  onSaved: (text: string, jobId?: string) => void;
 }) {
   const { project, rows } = props;
   const sets = useSets(project.id).data ?? [];
@@ -62,8 +64,16 @@ export function SetDialog(props: {
           ? [{ azimuth_deg: azimuthOf(side), revision_id }]
           : [],
       );
-      await ipc.referenceSave(set?.id ?? null, project.id, name, places);
-      props.onSaved(`"${name.trim()}"에 그림 ${places.length}개를 묶었습니다`);
+      const saved = await ipc.referenceSave(
+        set?.id ?? null,
+        project.id,
+        name,
+        places,
+      );
+      props.onSaved(
+        `"${name.trim()}"에 그림 ${places.length}개를 묶었습니다`,
+        setReady(saved) ? undefined : await ipc.referenceAlign(saved.id),
+      );
     });
   return (
     <Dialog
@@ -130,8 +140,70 @@ export function SetDialog(props: {
   );
 }
 
-export function SetsScreen({ project, go, notify }: Screen) {
+/** 그림 한 장으로 시작한다. 앞모습 하나로 묶음을 만들고 바로 준비한다. */
+export function StartPanel(
+  props: Pick<Screen, "project" | "go"> & { name: string; revisionId: string },
+) {
+  const { busy, error, run } = useAction();
+  const sheet = useSheet(props.revisionId);
+  // 시트는 나누기 전의 그림에서 시작한다.
+  if (sheet.data !== null) return null;
+  const start = () =>
+    run(async () => {
+      const set = await ipc.referenceSave(null, props.project.id, props.name, [
+        { azimuth_deg: 0, revision_id: props.revisionId },
+      ]);
+      props.go({ at: "sets", jobId: await ipc.referenceAlign(set.id) });
+    });
+  return (
+    <section className="panel space-y-2">
+      <h2>3D 모델 만들기</h2>
+      <p>
+        앞에서 본 그림이면 이 한 장으로 시작할 수 있습니다. 옆이나 뒤 그림도
+        있으면 모든 에셋에서 함께 골라 "방향별로 묶기"를 누르세요.
+      </p>
+      <ErrorBox error={error} />
+      <button type="button" className="btn" disabled={busy} onClick={start}>
+        이 그림으로 시작하기
+      </button>
+    </section>
+  );
+}
+
+/** 그림을 준비하는 작업이 어디까지 했는지. */
+function Preparing(props: { items: JobItem[]; working: boolean }) {
+  const { items } = props;
+  return (
+    <section className="panel space-y-2" aria-label="그림 준비">
+      <h2>
+        {props.working
+          ? "3D로 만들 그림을 준비하고 있습니다"
+          : "그림을 준비하다 멈췄습니다"}
+      </h2>
+      <ol className="space-y-1">
+        {items.map((i) => (
+          <li key={i.key} className={i.state === "pending" ? "text-soft" : ""}>
+            {i.label}: {ITEM_STATE[i.state]}
+          </li>
+        ))}
+      </ol>
+      <ErrorBox error={items.find((i) => i.state === "failed")?.error} />
+    </section>
+  );
+}
+
+export function SetsScreen({
+  project,
+  go,
+  notify,
+  jobId,
+}: Screen & { jobId?: string }) {
   const sets = useSets(project.id);
+  const items = useItems(jobId ?? null).data ?? [];
+  const left = items.some((i) => i.state !== "succeeded");
+  const working =
+    left && !items.some((i) => i.state === "failed" || i.state === "cancelled");
+  const prepare = (id: string) => go({ at: "sets", jobId: id });
   const [editing, setEditing] = useState<ReferenceSet | null>(null);
   const { busy, error, run } = useAction();
   const remove = (set: ReferenceSet) =>
@@ -161,12 +233,26 @@ export function SetsScreen({ project, go, notify }: Screen) {
         {sets.data?.length ? choose : null}
       </div>
       <ErrorBox error={error ?? sets.error} />
-      {sets.data?.length === 0 && (
+      {left && <Preparing items={items} working={working} />}
+      {sets.data?.length === 0 && !left && (
         <div className="grid place-items-center gap-3 py-20 text-center">
           <p>
-            아직 묶음이 없습니다. 모든 에셋에서 그림을 고르고 "방향별로 묶기"를
-            누르세요.
+            아직 묶음이 없습니다. 가지고 있는 것에 맞게 시작하면 그림 준비는
+            앱이 이어서 합니다.
           </p>
+          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-left">
+            <dt className="font-semibold">앞모습 한 장</dt>
+            <dd>
+              그림을 열고 "자세한 설정"에서 "이 그림으로 시작하기"를 누릅니다.
+            </dd>
+            <dt className="font-semibold">앞, 옆, 뒤 그림</dt>
+            <dd>
+              모든 에셋에서 함께 고르고 "방향별로 묶기"를 누릅니다. 가장 맞게
+              나옵니다.
+            </dd>
+            <dt className="font-semibold">빙 돌려 찍은 영상</dt>
+            <dd>영상을 열고 "방향별 그림 고르기"를 누릅니다.</dd>
+          </dl>
           {choose}
         </div>
       )}
@@ -190,8 +276,9 @@ export function SetsScreen({ project, go, notify }: Screen) {
               지우기
             </button>
           </div>
-          <Align set={set} />
-          {ready(set) ? (
+          <Stages set={set} go={go} />
+          <Align set={set} working={working} onStart={prepare} />
+          {setReady(set) ? (
             <Checked set={set} go={go} notify={notify} />
           ) : (
             <>
@@ -207,9 +294,10 @@ export function SetsScreen({ project, go, notify }: Screen) {
           rows={[]}
           set={editing}
           onClose={() => setEditing(null)}
-          onSaved={(text) => {
+          onSaved={(text, id) => {
             setEditing(null);
             notify(text);
+            if (id) prepare(id);
           }}
         />
       )}
@@ -217,9 +305,41 @@ export function SetsScreen({ project, go, notify }: Screen) {
   );
 }
 
-const nothing = () => {};
-const ready = (set: ReferenceSet) =>
-  set.views.length > 0 && set.views.every((v) => v.aligned);
+/** 그림에서 3D 모델까지 가는 순서와 지금 할 일. */
+function Stages({ set, go }: { set: ReferenceSet; go: Screen["go"] }) {
+  const now = setStep(set);
+  return (
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+      <ol className="contents">
+        {SET_STEPS.map((name, i) => (
+          <li
+            key={name}
+            aria-current={i === now ? "step" : undefined}
+            className={`flex items-center gap-1 ${i === now ? "font-semibold" : "text-soft"}`}
+          >
+            {i < now ? (
+              <Check size={15} aria-label="끝남" className="text-good" />
+            ) : (
+              `${i + 1}.`
+            )}{" "}
+            {name}
+          </li>
+        ))}
+      </ol>
+      {set.made.length > 0 && (
+        <button
+          type="button"
+          className="link"
+          onClick={() =>
+            go({ at: "asset", ids: set.made, index: 0, review: false })
+          }
+        >
+          받은 모델 {set.made.length}개 보기
+        </button>
+      )}
+    </div>
+  );
+}
 
 /** 맞춘 그림에서 살펴볼 곳을 알려 주고, 그림마다 점수를 붙인다. */
 function Checked({
@@ -504,10 +624,17 @@ function ReceiveDialog(props: {
 }
 
 /** 그림을 모두 같은 키와 발 위치로 맞춘다. 끝나면 묶음의 그림이 저절로 바뀐다. */
-function Align({ set }: { set: ReferenceSet }) {
-  const { working, error, start } = useRevisionJob(nothing);
+function Align(props: {
+  set: ReferenceSet;
+  /** 다른 묶음을 준비하는 중에도 기다린다. */
+  working: boolean;
+  onStart: (jobId: string) => void;
+}) {
+  const { set } = props;
+  const { busy, error, run } = useAction();
+  const working = busy || props.working;
   if (!set.views.length) return null;
-  const done = ready(set);
+  const done = setReady(set);
   return (
     <>
       <div className="flex flex-wrap items-center gap-3">
@@ -515,7 +642,9 @@ function Align({ set }: { set: ReferenceSet }) {
           type="button"
           className={`btn ${done ? "" : "btn-go"}`}
           disabled={working}
-          onClick={() => start(() => ipc.referenceAlign(set.id))}
+          onClick={() =>
+            run(async () => props.onStart(await ipc.referenceAlign(set.id)))
+          }
         >
           {working
             ? "맞추는 중"
@@ -526,7 +655,7 @@ function Align({ set }: { set: ReferenceSet }) {
         <p className="flex-1 text-soft">
           {done
             ? "모두 키가 같고 발이 같은 줄에 있습니다. 배경이 덜 지워졌으면 그림을 눌러 배경을 지우고 다시 맞추세요."
-            : "키를 같게 하고 발을 같은 줄에 놓습니다. 흰색 같은 단색 배경도 지웁니다. 원본은 그대로 남습니다."}
+            : "키를 같게 하고 발을 같은 줄에 놓습니다. 배경도 지웁니다. 원본은 그대로 남습니다."}
         </p>
       </div>
       <ErrorBox error={error} />

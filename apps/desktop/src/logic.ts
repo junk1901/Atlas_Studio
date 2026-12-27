@@ -23,6 +23,7 @@ import type { Permission } from "./bindings/Permission";
 import type { PixelResize } from "./bindings/PixelResize";
 import type { Received } from "./bindings/Received";
 import type { Recipe } from "./bindings/Recipe";
+import type { ReferenceSet } from "./bindings/ReferenceSet";
 import type { ReferenceView } from "./bindings/ReferenceView";
 import type { RenderLook } from "./bindings/RenderLook";
 import type { Revision } from "./bindings/Revision";
@@ -847,7 +848,22 @@ export function uploadText(upload: number[]) {
 }
 /** 받은 모델이 어떤 그림으로 언제 만들어졌는지. */
 export const receivedText = (r: Received) =>
-  `"${r.set_name}" 묶음의 ${sideNames(r.handoff.views.map((v) => v.azimuth_deg))} 그림으로 ${r.made_on}에 만듦. ${PLAN[r.plan]}`;
+  `"${r.set_name}" 묶음의 ${sideNames(r.handoff.views.map((v) => v.azimuth_deg))} 그림으로 ${r.made_on}에 만들었습니다. ${PLAN[r.plan]}`;
+/** 그림에서 3D 모델까지 가는 순서. 세 번째는 앱 밖에서 한다. */
+export const SET_STEPS = [
+  "그림 맞추기",
+  "폴더에 담기",
+  "Tripo에서 만들기",
+  "받은 모델 넣기",
+];
+export const setReady = (set: ReferenceSet) =>
+  set.views.length > 0 && set.views.every((v) => v.aligned);
+/** 묶음이 어디까지 왔는지. 다 했으면 순서의 수와 같다. */
+export function setStep(set: ReferenceSet) {
+  if (!setReady(set)) return 0;
+  if (set.made.length) return SET_STEPS.length;
+  return set.handoffs.length ? 2 : 1;
+}
 /** 언제 몇 장을 내보냈는지. */
 export const sentText = (h: Handoff) =>
   `${new Date(h.created_at).toLocaleString("ko", { dateStyle: "medium", timeStyle: "short" })}에 넣은 그림 ${h.views.length}장`;

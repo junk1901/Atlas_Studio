@@ -19,6 +19,7 @@ pub mod serve;
 pub mod settings;
 pub mod sheet;
 pub mod sound;
+pub mod template;
 #[cfg(test)]
 mod testing;
 pub mod turntable;

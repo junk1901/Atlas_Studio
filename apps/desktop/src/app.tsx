@@ -41,8 +41,8 @@ export type Route =
   | { at: "home" }
   | { at: "import" }
   | { at: "generate" }
-  /** 같은 대상을 여러 방향에서 본 그림의 묶음. */
-  | { at: "sets" }
+  /** 같은 대상을 여러 방향에서 본 그림의 묶음. `jobId`는 지금 그림을 준비하는 작업이다. */
+  | { at: "sets"; jobId?: string }
   /** `only`를 주면 그 조건으로 새로 거른 목록을, 아니면 보던 목록을 연다. */
   | { at: "library"; only?: Partial<AssetFilter> }
   /** `review`면 결정할 때마다 다음 에셋으로 넘어간다. */
@@ -334,7 +334,7 @@ function Shell({ root, projects }: { root: string; projects: Project[] }) {
                 <GenerateScreen key={project.id} {...screen} />
               )}
               {route.at === "sets" && (
-                <SetsScreen key={project.id} {...screen} />
+                <SetsScreen key={project.id} {...screen} jobId={route.jobId} />
               )}
               {route.at === "library" && (
                 <LibraryScreen

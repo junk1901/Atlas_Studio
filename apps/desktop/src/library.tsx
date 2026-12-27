@@ -391,9 +391,9 @@ export function LibraryScreen(
           project={project}
           rows={images}
           onClose={() => setDialog(null)}
-          onSaved={(text) => {
+          onSaved={(text, jobId) => {
             clear();
-            go({ at: "sets" });
+            go({ at: "sets", jobId });
             notify(text);
           }}
         />

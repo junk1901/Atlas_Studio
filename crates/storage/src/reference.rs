@@ -18,6 +18,7 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<ReferenceSet> {
         created_at: r.get("created_at")?,
         views: vec![],
         handoffs: vec![],
+        made: vec![],
     })
 }
 
@@ -50,6 +51,7 @@ fn fill(db: &Connection, mut set: ReferenceSet) -> Result<ReferenceSet> {
         })?
         .collect::<rusqlite::Result<_>>()?;
     set.handoffs = handoff::for_set(db, &set.id)?;
+    set.made = handoff::made(db, &set.id)?;
     Ok(set)
 }
 
@@ -70,6 +72,15 @@ pub fn list(db: &Connection, project_id: &str) -> Result<Vec<ReferenceSet>> {
         .query_map([project_id], from_row)?
         .collect::<rusqlite::Result<_>>()?;
     sets.into_iter().map(|set| fill(db, set)).collect()
+}
+
+/// 정해 둔 ID로 빈 묶음을 만든다.
+pub fn add(db: &Connection, id: &str, project_id: &str, name: &str) -> Result<()> {
+    db.execute(
+        "INSERT INTO reference_set(id, project_id, name, created_at) VALUES (?1, ?2, ?3, ?4)",
+        params![id, project_id, clean_name(name)?, now_ms()],
+    )?;
+    Ok(())
 }
 
 /// 묶음을 새로 만들거나(`id`가 없을 때) 이름과 놓은 그림을 모두 바꾼다.
@@ -96,10 +107,7 @@ pub fn save(
         }
         None => {
             let id = new_id();
-            db.execute(
-                "INSERT INTO reference_set(id, project_id, name, created_at) VALUES (?1, ?2, ?3, ?4)",
-                params![id, project_id, name, now_ms()],
-            )?;
+            add(db, &id, project_id, name)?;
             id
         }
     };

@@ -151,7 +151,7 @@ T3A-01~13을 구현했고 결과는 [phase3.md](verification/phase3.md)에 있�
 | T3B-08 | (보류, ADR-0013) Tripo V3 어댑터 | T3B-07 | adapters::provider::tripo | M | REQ-M18-07 |
 | T3B-09 | (보류, ADR-0013) Meshy v2 어댑터 | T3B-07 | adapters::provider::meshy | M | REQ-M18-08 |
 | T3B-11 | 제작 방식 벤치마크 실행 | T3B-13, T3A-04, 비용 승인 | docs/benchmarks/ 결과 | M | REQ-M20-07 |
-| T3B-12 | 파이프라인 A–D 템플릿 | T3B-05, T3B-13 | templates/A–D.json | S | REQ-M17-07 |
+| T3B-12 | 파이프라인 A·B·D 템플릿 | T3B-05, T3B-13 | workflow::template. C는 T3C-09에서 한다 | S | REQ-M17-07 |
 | T3B-13 | 구독 서비스 자료 묶음과 결과 받기 | T3B-06 | workflow::handoff, storage::handoff, 스키마 6 | S | REQ-M18-10, REQ-M22-04 |
 
 T3B-10은 비워 둔 번호다. Rodin 어댑터가 필요하다고 벤치마크에서 확인되면 이 번호로 추가한다.
@@ -170,7 +170,7 @@ T3B-10은 비워 둔 번호다. Rodin 어댑터가 필요하다고 벤치마크�
 | T3C-06 | 베이크·텍스처 세트·재질 export | T3A-03, T3C-05 | scripts/blender/bake.py, texture set | L | REQ-M08-01, REQ-M08-02, REQ-M08-04, REQ-M08-05, REQ-M08-06 |
 | T3C-07 | 골격 검사·대응표·리타깃 | T3A-03 | processing::rig, scripts/blender/retarget.py | L | REQ-M09-01, REQ-M09-02, REQ-M09-03 |
 | T3C-08 | 머리·의상·장비 부착 | T3C-02, T3C-07 | 부착 데이터와 관통 검사 | M | REQ-M07-08 |
-| T3C-09 | 파이프라인 C·E 템플릿 | T3C-06, T3C-07 | templates/C.json, templates/E.json | S | REQ-M07-11 |
+| T3C-09 | 파이프라인 C·E 템플릿 | T3C-06, T3C-07 | workflow::template에 더함(형식은 판단 191) | S | REQ-M07-11 |
 
 **종료 조건**: AC-30~AC-34, AC-37(C·E) 통과.
 

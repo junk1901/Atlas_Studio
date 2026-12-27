@@ -7,6 +7,7 @@ import type { Job } from "./bindings/Job";
 import type { JobItem } from "./bindings/JobItem";
 import type { ModelInfo } from "./bindings/ModelInfo";
 import type { Recipe } from "./bindings/Recipe";
+import type { ReferenceSet } from "./bindings/ReferenceSet";
 import type { Revision } from "./bindings/Revision";
 import type { TurnFrame } from "./bindings/TurnFrame";
 import { modelUrl } from "./ipc";
@@ -58,6 +59,7 @@ import {
   sequenceNotes,
   serviceTerms,
   setNotes,
+  setStep,
   sideAt,
   sideFrame,
   stepAt,
@@ -603,6 +605,23 @@ test("Tripo 약관은 요금제와 공개 여부에 따라 다르다", () => {
   expect(terms.terms_captured_at).toBeNull();
 });
 
+test("묶음마다 다음에 할 일을 짚는다", () => {
+  const view = { aligned: true };
+  const at = (aligned: boolean, handoffs: number, made: number) =>
+    setStep({
+      views: [view, { aligned }],
+      handoffs: Array(handoffs),
+      made: Array(made),
+    } as unknown as ReferenceSet);
+  expect([
+    at(false, 0, 0),
+    at(true, 0, 0),
+    at(true, 1, 0),
+    at(true, 1, 1),
+  ]).toEqual([0, 1, 2, 4]);
+  expect(at(false, 1, 1)).toBe(0);
+});
+
 test("받은 모델이 어떤 그림으로 언제 만들어졌는지 한 줄로 보여 준다", () => {
   const view = (azimuth_deg: number) => ({ azimuth_deg, revision_id: "" });
   expect(
@@ -618,7 +637,7 @@ test("받은 모델이 어떤 그림으로 언제 만들어졌는지 한 줄로 
       made_on: "2026-12-27",
     }),
   ).toBe(
-    '"소녀" 묶음의 앞, 왼쪽 그림으로 2026-12-27에 만듦. 유료 요금제, 비공개',
+    '"소녀" 묶음의 앞, 왼쪽 그림으로 2026-12-27에 만들었습니다. 유료 요금제, 비공개',
   );
 });
 

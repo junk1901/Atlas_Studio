@@ -66,6 +66,7 @@ import {
 } from "./logic";
 import { NormalizePanel, RenderPanel } from "./model";
 import { ALPHA, PresetDialog, SCALE } from "./preset";
+import { StartPanel } from "./sets";
 import {
   AsepritePanel,
   BackgroundPanel,
@@ -345,6 +346,15 @@ function Detail(
         />
       )}
       {image && right.format !== "svg" && (
+        <StartPanel
+          key={`start${base.id}`}
+          project={project}
+          go={go}
+          name={row.name}
+          revisionId={base.id}
+        />
+      )}
+      {image && right.format !== "svg" && (
         <DepthPanel
           key={`depth${right.id}`}
           project={project}
@@ -590,10 +600,7 @@ function Detail(
           key={right.id}
           project={project}
           revision={right}
-          onMade={() => {
-            go({ at: "sets" });
-            props.notify("고른 그림을 방향별로 묶었습니다");
-          }}
+          onStart={(jobId) => go({ at: "sets", jobId })}
         />
       ) : (
         <Dock

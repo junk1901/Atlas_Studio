@@ -8,7 +8,7 @@ use studio_processing::encode_png;
 use studio_storage::{asset, license as licenses, preset, project, reference, revision, tag};
 use studio_workflow::{
     export, handoff, jobs::JobSpec, license, matte::ModelFiles, model, pipeline, review, serve,
-    sheet, turntable,
+    sheet, template, turntable,
 };
 use tauri::{
     AppHandle, Manager, State,
@@ -299,10 +299,15 @@ pub fn reference_delete(s: S, id: String, deleted: bool) -> Result<()> {
         .write(|tx| reference::set_deleted(tx, &id, deleted))
 }
 
-/// 묶음의 그림을 같은 키와 발 위치로 맞춘다.
+/// 배경 제거에 쓸 파일. 받지 않았으면 없이 하고, 꼭 필요한 그림에서 알린다.
+fn cutter(s: &App) -> Option<ModelFiles> {
+    ModelFiles::find(&s.models(), studio_adapters::model::background()).ok()
+}
+
+/// 묶음의 그림에서 배경을 지우고 같은 키와 발 위치로 맞춘다.
 #[tauri::command(async)]
 pub fn reference_align(s: S, id: String) -> Result<String> {
-    let spec = JobSpec::align(&*s.library()?, &id)?;
+    let spec = template::from_set(&*s.library()?, &id, cutter(&s))?;
     s.jobs()?.submit(&spec)
 }
 
@@ -511,7 +516,9 @@ pub fn turntable_split(
     picks: Vec<TurnPick>,
 ) -> Result<String> {
     let tool = s.settings().tool(ToolKind::Ffmpeg);
-    let spec = JobSpec::turntable(&*s.library()?, &project_id, &revision_id, picks, &tool)?;
+    let lib = s.library()?;
+    let files = cutter(&s);
+    let spec = template::from_video(&lib, &project_id, &revision_id, picks, &tool, files)?;
     s.jobs()?.submit(&spec)
 }
 
