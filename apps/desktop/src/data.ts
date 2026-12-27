@@ -25,7 +25,11 @@ export const client = new QueryClient({
     },
   },
 });
-export const refresh = () => client.invalidateQueries();
+export async function refresh() {
+  // 처음 읽는 중이던 것은 멈추고 다시 읽는다. 그대로 두면 바뀌기 전의 답이 새 답인 줄 알고 남는다.
+  await client.cancelQueries();
+  await client.invalidateQueries();
+}
 
 export const NO_FILTER: AssetFilter = {
   project_id: null,
