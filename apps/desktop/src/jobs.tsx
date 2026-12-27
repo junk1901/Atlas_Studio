@@ -16,7 +16,11 @@ import {
 } from "./logic";
 import { ErrorBox, Progress } from "./ui";
 
-export function Jobs(props: { jobId: string | null; go: (r: Route) => void }) {
+export function Jobs(props: {
+  jobId: string | null;
+  go: (r: Route) => void;
+  open: (projectId: string | null, assetId: string) => void;
+}) {
   const jobs = useJobs();
   const [picked, pick] = useState(props.jobId);
   const { busy, error, run } = useAction();
@@ -67,7 +71,13 @@ export function Jobs(props: { jobId: string | null; go: (r: Route) => void }) {
           </table>
         </div>
       )}
-      {shown && <Items key={shown.id} job={shown} go={props.go} />}
+      {shown && (
+        <Items
+          key={shown.id}
+          job={shown}
+          open={(asset) => props.open(shown.project_id, asset)}
+        />
+      )}
     </div>
   );
 }
@@ -130,7 +140,7 @@ function JobLine(props: {
 
 const SHOWN = 200;
 
-function Items({ job, go }: { job: Job; go: (r: Route) => void }) {
+function Items({ job, open }: { job: Job; open: (asset: string) => void }) {
   const items = useItems(job.id);
   const [all, setAll] = useState(false);
   const list = items.data ?? [];
@@ -162,7 +172,7 @@ function Items({ job, go }: { job: Job; go: (r: Route) => void }) {
                 {item.state === "failed" && `, 시도 ${item.attempts}회`}
               </td>
               <td>
-                <ItemNote item={item} go={go} />
+                <ItemNote item={item} open={open} />
               </td>
             </tr>
           ))}
@@ -182,7 +192,8 @@ function Items({ job, go }: { job: Job; go: (r: Route) => void }) {
   );
 }
 
-function ItemNote({ item, go }: { item: JobItem; go: (r: Route) => void }) {
+function ItemNote(props: { item: JobItem; open: (asset: string) => void }) {
+  const { item, open } = props;
   if (item.state !== "succeeded" && item.error)
     return `${item.error.message}. ${hints(item.error)}`;
   const made = item.output;
@@ -190,11 +201,7 @@ function ItemNote({ item, go }: { item: JobItem; go: (r: Route) => void }) {
     made?.kind === "import" || made?.kind === "revision" ? made.asset_id : null;
   if (!id) return item.reused ? "저장된 결과를 다시 썼습니다." : null;
   return (
-    <button
-      type="button"
-      className="link"
-      onClick={() => go({ at: "asset", ids: [id], index: 0, review: false })}
-    >
+    <button type="button" className="link" onClick={() => open(id)}>
       에셋 열기
     </button>
   );

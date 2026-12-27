@@ -230,7 +230,7 @@ pub fn run(lib: &Library, revision_id: &str, recipe: &Recipe, item: &Item) -> Re
 
 /// 두 리비전의 픽셀 차이와, 다른 픽셀만 표시한 그림.
 pub fn compare(lib: &Library, a: &str, b: &str) -> Result<(DiffStats, RgbaImage)> {
-    Ok(pixel::diff(&load_image(lib, a)?, &load_image(lib, b)?))
+    pixel::diff(&load_image(lib, a)?, &load_image(lib, b)?)
 }
 
 #[cfg(test)]

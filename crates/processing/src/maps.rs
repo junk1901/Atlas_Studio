@@ -232,10 +232,11 @@ mod tests {
         assert_eq!(v(100, 120)[3], 65535);
         assert_eq!(v(300, 120)[3], 0, "투명한 곳은 그대로다");
         // 값의 크기와 기준점은 뜻이 없다.
-        assert_eq!(
-            depth(&im, &at, raw(0.02)).unwrap().get_pixel(60, 90).0[3],
-            65535
-        );
+        let other = raw(0.01).iter().map(|v| v * 3.0 - 40.0).collect();
+        let other = depth(&im, &at, other).unwrap();
+        for (a, b) in d.pixels().zip(other.pixels()) {
+            assert!((0..4).all(|i| a.0[i].abs_diff(b.0[i]) <= 8), "{a:?} {b:?}");
+        }
 
         // 오른쪽이 가까우면 면은 왼쪽을 보고, 아래쪽이 가까우면 위를 본다.
         let n = normal(&d, 0.15);

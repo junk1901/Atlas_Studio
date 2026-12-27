@@ -101,17 +101,23 @@ fn cut_flat(im: &RgbaImage) -> Option<(RgbaImage, bool)> {
         })
         .map(|i| i as usize)
         .collect();
+    // 투명한 픽셀에 남아 있는 색은 보이지 않는다.
+    let clear = |i: usize| pixel(i).0[3] == 0;
+    let seen: Vec<usize> = edge.iter().copied().filter(|&i| !clear(i)).collect();
+    if seen.is_empty() {
+        return None;
+    }
     let back = [0, 1, 2].map(|c| {
-        let mut all: Vec<u8> = edge.iter().map(|&i| pixel(i).0[c]).collect();
-        *all.select_nth_unstable(edge.len() / 2).1
+        let mut all: Vec<u8> = seen.iter().map(|&i| pixel(i).0[c]).collect();
+        *all.select_nth_unstable(seen.len() / 2).1
     });
     let within = |far: u8| {
-        let near = edge.iter().filter(|&&i| apart(pixel(i), back) <= far);
-        near.count() as f64 / edge.len() as f64
+        let near = seen.iter().filter(|&&i| apart(pixel(i), back) <= far);
+        near.count() as f64 / seen.len() as f64
     };
     let flat = within(FLAT) >= 0.99;
     let limit = if flat { SAME_FLAT } else { SAME };
-    let same = |i: usize| apart(pixel(i), back) <= limit;
+    let same = |i: usize| clear(i) || apart(pixel(i), back) <= limit;
     if within(SAME) < 0.8 {
         return None;
     }
@@ -129,8 +135,11 @@ fn cut_flat(im: &RgbaImage) -> Option<(RgbaImage, bool)> {
         let (mut full, mut edge) = (apart(*p, back), false);
         for ny in y.saturating_sub(1)..=(y + 1).min(h - 1) {
             for nx in x.saturating_sub(1)..=(x + 1).min(w - 1) {
-                edge |= empty[(ny * w + nx) as usize];
-                full = full.max(apart(*im.get_pixel(nx, ny), back));
+                let at = (ny * w + nx) as usize;
+                edge |= empty[at];
+                if !clear(at) {
+                    full = full.max(apart(pixel(at), back));
+                }
             }
         }
         if edge && full > 0 {
@@ -139,7 +148,7 @@ fn cut_flat(im: &RgbaImage) -> Option<(RgbaImage, bool)> {
                 let back = f32::from(back);
                 p.0[c] = ((f32::from(p.0[c]) - back) / a + back).round() as u8;
             }
-            p.0[3] = (a * 255.0).round() as u8;
+            p.0[3] = p.0[3].min((a * 255.0).round() as u8);
         }
     }
     Some((out, flat))
@@ -317,6 +326,33 @@ mod tests {
             or += f64::from(u8::from(a.0[0] > 0 || b.0[0] > 0));
         }
         and / or
+    }
+
+    #[test]
+    fn colors_hidden_under_transparent_pixels_stay_hidden() {
+        let (mut im, _) = person((300, 400), 320.0, (140.0, 40.0), Some([255; 3]));
+        let clean = find(im.clone()).unwrap();
+        // 지우개로 지운 곳에는 색이 남아 있다. 바탕, 바탕의 가장자리, 옷 옆, 옷 안에 하나씩 둔다.
+        let holes = [(20, 20), (0, 200), (90, 300), (140, 300)];
+        for (x, y) in holes {
+            im.put_pixel(x, y, Rgba([0, 0, 0, 0]));
+        }
+        let s = find(im).unwrap();
+        assert!(s.cut);
+        for (x, y) in holes {
+            assert_eq!(s.image.get_pixel(x, y).0[3], 0, "{x},{y}");
+        }
+        let far = (0..300).flat_map(|x| (0..400).map(move |y| (x, y)));
+        for (x, y) in far.filter(|at| !holes.contains(at)) {
+            let (a, b) = (s.image.get_pixel(x, y), clean.image.get_pixel(x, y));
+            assert!(a.0[3].abs_diff(b.0[3]) <= 1, "{x},{y}: {a:?} {b:?}");
+        }
+        // 테두리가 모두 투명하면 배경색을 알 수 없다.
+        let framed = RgbaImage::from_fn(1000, 1000, |x, y| {
+            let edge = x == 0 || y == 0 || x == 999 || y == 999;
+            Rgba([255, 255, 255, if edge { 0 } else { 255 }])
+        });
+        assert!(find(framed).is_err());
     }
 
     #[test]

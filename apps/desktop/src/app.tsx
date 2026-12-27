@@ -162,13 +162,16 @@ function Shell({ root, projects }: { root: string; projects: Project[] }) {
     },
     [notify],
   );
-  const choose = (id: string) => {
+  const enter = (id: string) => {
     localStorage.setItem(memory, id);
     setProjectId(id);
     setSelected(new Map());
     setBatches([]);
     setFolder(null);
     place.current = { scroll: 0, focus: 0 };
+  };
+  const choose = (id: string) => {
+    enter(id);
     go({ at: "home" });
   };
 
@@ -357,7 +360,18 @@ function Shell({ root, projects }: { root: string; projects: Project[] }) {
                 />
               )}
               {route.at === "settings" && <SettingsScreen {...screen} />}
-              {route.at === "jobs" && <Jobs go={go} jobId={route.jobId} />}
+              {route.at === "jobs" && (
+                <Jobs
+                  go={go}
+                  // 작업 목록에는 모든 프로젝트의 작업이 있다. 에셋은 그 프로젝트의 규격으로 본다.
+                  open={(id, asset) => {
+                    const to = projects.find((p) => p.id === id);
+                    if (to && to !== project) enter(to.id);
+                    go({ at: "asset", ids: [asset], index: 0, review: false });
+                  }}
+                  jobId={route.jobId}
+                />
+              )}
             </div>
           </div>
         )}

@@ -96,6 +96,14 @@ str_enum!(NodeState {
     Pending = "pending", Running = "running", AwaitingReview = "awaiting_review",
     Succeeded = "succeeded", Failed = "failed", Cancelled = "cancelled", Skipped = "skipped",
 });
+str_enum!(
+    /// 구간을 되풀이하는 차례. 이름은 Aseprite가 쓰는 그대로다.
+    #[derive(Default)]
+    TagDirection {
+        #[default] Forward = "forward", Reverse = "reverse",
+        PingPong = "pingpong", PingPongReverse = "pingpong_reverse",
+    }
+);
 str_enum!(Severity { Error = "error", Warn = "warn", Info = "info" });
 str_enum!(Decision { Approved = "approved", Rejected = "rejected", Revoked = "revoked" });
 str_enum!(

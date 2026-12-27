@@ -259,7 +259,11 @@ pub(super) fn gltf_shapes(doc: &gltf::Document, buffers: &[Vec<u8>]) -> Result<V
                     .read_indices()
                     .ok_or_else(broken)?
                     .into_u32()
-                    .map(|i| i.saturating_add(first))
+                    // 이 조각에 없는 번호를 그대로 더하면 다음 조각의 정점이 된다.
+                    .map(|i| match (i as usize) < points.count() {
+                        true => i + first,
+                        false => BAD,
+                    })
                     .collect(),
                 None => (first..shape.points.len() as u32).collect(),
             };
@@ -420,7 +424,8 @@ fn length(a: [f64; 3]) -> f64 {
 /// 규칙마다 찾은 수와, 열린 모서리의 수.
 fn inspect(shape: &Shape) -> (Counts, usize) {
     let mut span = Span::default();
-    shape.points.iter().for_each(|p| span.add(*p));
+    let used = shape.corners.iter().map(|i| shape.points.get(*i as usize));
+    used.flatten().for_each(|p| span.add(*p));
     let Some((lo, hi)) = span
         .0
         .map(|(lo, hi)| (lo.map(f64::from), hi.map(f64::from)))
@@ -967,6 +972,16 @@ mod tests {
         // 0번을 둘러싼 세 면과 바닥 한 면
         let parts: &[(u32, u32, &[u16])] = &[(6, 0, &[0, 1, 2, 3, 1]), (4, 0, &[2, 1, 3])];
         assert_eq!(rules(&tetrahedron(parts)), inverted);
+    }
+
+    #[test]
+    fn a_wrong_number_does_not_borrow_a_point_from_the_next_part() {
+        // 앞 조각에는 점이 셋뿐인데 네 번째를 가리킨다. 뒤 조각의 첫 점을 쓰면 멀쩡해 보인다.
+        let whole: &[u16] = &[0, 2, 1, 2, 0, 3, 0, 1, 3, 1, 2, 3];
+        assert_eq!(tetrahedron(&[(4, 0, whole)]), []);
+        let parts: &[(u32, u32, &[u16])] = &[(4, 1, &[0, 1, 3]), (4, 0, whole)];
+        let found = tetrahedron(parts);
+        assert_eq!(rules(&found), [("mesh.degenerate", Warn)]);
     }
 
     #[test]

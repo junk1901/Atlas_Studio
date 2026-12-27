@@ -13,6 +13,7 @@ import {
   enlarge,
   gridSize,
   parseRows,
+  playOrder,
   sequenceNotes,
   squareColumns,
   tagNames,
@@ -372,11 +373,15 @@ export function Player(props: {
   const [playing, setPlaying] = useState(
     () => !matchMedia("(prefers-reduced-motion: reduce)").matches,
   );
-  const [at, setAt] = useState(0);
+  const [at, setAt] = useState({ part, step: 0 });
   const [image, setImage] = useState<HTMLImageElement | null>(null);
   const tag = meta.tags[Number(part)];
-  const [from, to] = tag ? [tag.from, tag.to] : [0, meta.frames.length - 1];
-  const now = at < from || at > to ? from : at;
+  const order = playOrder(
+    tag ?? { from: 0, to: meta.frames.length - 1, direction: "forward" },
+  );
+  const step = at.part === part && at.step < order.length ? at.step : 0;
+  const now = order[step] ?? 0;
+  const next = (step + 1) % order.length;
   const frame = meta.frames[now];
   useEffect(() => {
     // Esc로 나와도 단추의 글이 맞아야 한다.
@@ -391,10 +396,12 @@ export function Player(props: {
   }, [revisionId]);
   useEffect(() => {
     if (!playing || !frame) return;
-    const next = () => setAt(now === to ? from : now + 1);
-    const timer = setTimeout(next, Math.max(frame.duration_ms, 16));
+    const timer = setTimeout(
+      () => setAt({ part, step: next }),
+      Math.max(frame.duration_ms, 16),
+    );
     return () => clearTimeout(timer);
-  }, [playing, frame, now, from, to]);
+  }, [playing, frame, part, next]);
   useEffect(() => {
     const c = canvas.current?.getContext("2d");
     if (!c || !image || !frame) return;
@@ -433,7 +440,7 @@ export function Player(props: {
           <button
             type="button"
             className="btn"
-            onClick={() => setAt(now === to ? from : now + 1)}
+            onClick={() => setAt({ part, step: next })}
           >
             다음 프레임
           </button>

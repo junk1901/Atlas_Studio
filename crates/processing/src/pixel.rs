@@ -250,14 +250,15 @@ pub fn palette_map(im: &RgbaImage, palette: &[[u8; 3]]) -> Result<RgbaImage> {
 const MARK: Rgba<u8> = Rgba([255, 0, 255, 255]);
 
 /// 두 이미지의 다른 픽셀을 세고, 그 자리만 칠한 그림을 함께 돌려준다. 크기가 다르면 작은 쪽을
-/// 큰 쪽 크기로 늘려 비교한다.
-pub fn diff(a: &RgbaImage, b: &RgbaImage) -> (DiffStats, RgbaImage) {
+/// 큰 쪽 크기로 늘려 비교한다. 하나는 넓고 하나는 높으면 늘린 그림이 둘보다 훨씬 클 수 있다.
+pub fn diff(a: &RgbaImage, b: &RgbaImage) -> Result<(DiffStats, RgbaImage)> {
     let (w, h) = (a.width().max(b.width()), a.height().max(b.height()));
     let fit = |im: &RgbaImage| imageops::resize(im, w, h, imageops::FilterType::Nearest);
     let scaled = a.dimensions() != b.dimensions();
     if scaled {
-        let (stats, mask) = diff(&fit(a), &fit(b));
-        return (DiffStats { scaled, ..stats }, mask);
+        check_size(w, h)?;
+        let (stats, mask) = diff(&fit(a), &fit(b))?;
+        return Ok((DiffStats { scaled, ..stats }, mask));
     }
     let mut mask = RgbaImage::new(w, h);
     let mut max = 0;
@@ -287,7 +288,7 @@ pub fn diff(a: &RgbaImage, b: &RgbaImage) -> (DiffStats, RgbaImage) {
         bounds: area,
         scaled,
     };
-    (stats, mask)
+    Ok((stats, mask))
 }
 
 /// 목록에 보여 줄 작은 그림. 이미 작으면 그대로 둔다. 결과물에는 쓰지 않는다.
@@ -581,11 +582,11 @@ mod tests {
     #[test]
     fn diff_counts_changed_pixels() {
         let a = RgbaImage::new(10, 10);
-        assert_eq!(diff(&a, &a).0.changed, 0);
+        assert_eq!(diff(&a, &a).unwrap().0.changed, 0);
         let mut b = a.clone();
         b.put_pixel(2, 3, Rgba([0, 0, 0, 5]));
         b.put_pixel(7, 4, Rgba([0, 9, 0, 0]));
-        let (d, mask) = diff(&a, &b);
+        let (d, mask) = diff(&a, &b).unwrap();
         let marked: Vec<_> = mask
             .enumerate_pixels()
             .filter(|(_, _, p)| p.0[3] > 0)
@@ -598,8 +599,14 @@ mod tests {
         );
         assert_eq!(d.bounds, Some([2, 3, 6, 2]));
         // 크기가 다르면 작은 쪽을 큰 쪽에 맞춘 뒤 비교한다.
-        let (d, mask) = diff(&RgbaImage::new(5, 5), &b);
+        let (d, mask) = diff(&RgbaImage::new(5, 5), &b).unwrap();
         assert_eq!(mask.dimensions(), (10, 10));
         assert_eq!((d.changed, d.scaled), (2, true));
+        // 넓은 그림과 높은 그림을 맞추면 각각은 작아도 4GB가 된다.
+        let (wide, tall) = (RgbaImage::new(32_768, 1), RgbaImage::new(1, 32_768));
+        assert_eq!(
+            diff(&wide, &tall).unwrap_err().code,
+            ErrorCode::InvalidInput
+        );
     }
 }

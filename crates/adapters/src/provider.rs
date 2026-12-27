@@ -7,7 +7,7 @@ use serde_json::Value;
 use studio_core::{AppError, ErrorCode, GeneratePrice, GenerateRequest, Result, Service};
 use ureq::Agent;
 
-use crate::http;
+use crate::{http, model};
 
 mod pixellab;
 mod retro_diffusion;
@@ -34,6 +34,11 @@ impl Secret {
         } else {
             Err(AppError::new(ErrorCode::InvalidInput).with_detail("API 키의 모양이 아닙니다"))
         }
+    }
+
+    /// 어느 계정의 키인지 견주는 표. 이것으로 키를 알아낼 수 없어 저장해도 된다.
+    pub fn account(&self) -> String {
+        model::sha256(self.0.as_bytes())[..16].to_owned()
     }
 
     /// 서비스가 돌려준 글에 키가 섞여 있으면 가린다.
@@ -130,6 +135,11 @@ impl Services {
             keys: Keys::Memory(Mutex::default()),
             test_server: Some(local.unwrap_or("http://127.0.0.1:9").to_owned()),
         }
+    }
+
+    /// 지금 저장된 키의 계정. 승인할 때 함께 적어 두어, 나중에 키가 바뀌었는지 안다.
+    pub fn account(&self, service: Service) -> Result<String> {
+        Ok(self.keys.get(service)?.account())
     }
 
     pub fn connect(&self, service: Service) -> Result<Box<dyn Provider>> {
@@ -242,6 +252,9 @@ pub trait Provider: Sync {
     /// 무료로 진행을 확인한다.
     fn poll(&self, id: &str) -> Result<Progress>;
 
+    /// 요청에 쓰는 키의 `Secret::account`.
+    fn account(&self) -> String;
+
     /// 같은 `Permit::key`로 다시 보내도 요금이 한 번만 나간다고 서비스가 약속한 경우에만 참이다.
     fn repeatable(&self) -> bool {
         false
@@ -283,6 +296,10 @@ impl Api {
         }
     }
 
+    pub fn account(&self) -> String {
+        self.key.account()
+    }
+
     fn call(
         &self,
         path: &str,
@@ -316,8 +333,9 @@ impl Api {
             .limit(MAX_ANSWER)
             .read_to_string()
             .map_err(|e| lost(true, &e))?;
-        let text = self.key.hide(&text);
-        let body = serde_json::from_str(&text).unwrap_or(Value::Null);
+        // JSON은 같은 글을 여러 모양으로 적을 수 있다. 읽어서 한 가지 모양으로 다시 적은 다음에 찾는다.
+        let body: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        let body = serde_json::from_str(&self.key.hide(&body.to_string())).unwrap_or(Value::Null);
         Ok((status, body, Duration::from_secs(after.unwrap_or(1))))
     }
 
@@ -442,6 +460,29 @@ mod tests {
         for bad in ["", "짧음", "has space inside", "줄\n바꿈12345"] {
             assert!(Secret::new(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_key_written_another_way_in_the_answer_is_hidden_too() {
+        // JSON에서는 `/`를 `\\/`로, 아무 글자나 `\\u0074`로 적어도 같은 글이다.
+        for written in [r"test\/abcd-0123", r"\u0074est/abcd-0123"] {
+            let echo = Server::start(move |_| {
+                let said = format!(r#"{{"error":{{"message":"bad key: {written}"}}}}"#);
+                Some((401, said.into_bytes()))
+            });
+            let key = Secret::new("test/abcd-0123").unwrap();
+            let e = Api::new(&echo.url, "X-Key", "", key).free("/balance", None);
+            let said = e.unwrap_err().detail.unwrap();
+            assert_eq!(said, "401 bad key: (가림)");
+        }
+    }
+
+    #[test]
+    fn an_account_is_told_apart_without_showing_the_key() {
+        let account = |key: &str| Secret::new(key).unwrap().account();
+        assert_eq!(account(KEY), account(KEY));
+        assert_ne!(account(KEY), account("test-key-0123456780"));
+        assert_eq!(account(KEY).len(), 16);
     }
 
     #[test]

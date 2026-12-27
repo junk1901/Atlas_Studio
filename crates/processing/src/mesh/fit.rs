@@ -252,6 +252,21 @@ mod tests {
     }
 
     #[test]
+    fn points_no_face_uses_do_not_move_the_model() {
+        // 마지막 점은 멀리 있고 어느 면에도 쓰이지 않는다. 화면에도 보이지 않는다.
+        let mut far = PERSON;
+        far[3] = [0.0, -50.0, 0.0];
+        let mut model = glb(far, "");
+        let faces = model.len() - 12;
+        model[faces..].copy_from_slice(&[0, 0, 1, 0, 2, 0, 0, 0, 1, 0, 2, 0]);
+        let size = |glb: &[u8]| probe("glb", glb, &|_| None).unwrap().size.unwrap();
+        assert!((size(&model)[1] - 1.7).abs() < 1e-4, "{:?}", size(&model));
+        let obj = b"v 0 0 0\nv 1 0 0\nv 0 1.5 0\nv 0 -50 0\nf 1 2 3\n";
+        let size = probe("obj", obj, &|_| None).unwrap().size;
+        assert_eq!(size, Some([1.0, 1.5, 0.0]));
+    }
+
+    #[test]
     fn the_middle_can_be_left_where_the_author_put_it() {
         let up = PERSON.map(|[x, y, z]| [x, y + 1.0, z]);
         let to = ModelNormalize {

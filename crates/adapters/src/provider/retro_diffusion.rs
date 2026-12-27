@@ -57,6 +57,10 @@ impl Provider for RetroDiffusion {
         task_id(&v["task_id"])
     }
 
+    fn account(&self) -> String {
+        self.0.account()
+    }
+
     fn poll(&self, id: &str) -> Result<Progress> {
         let v = self.0.free(&format!("/inferences/tasks/{id}"), None)?;
         let result = &v["result"];

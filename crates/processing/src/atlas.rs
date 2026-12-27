@@ -7,6 +7,7 @@ use serde::{
 };
 use studio_core::{
     AppError, ErrorCode, Rect, Result, SheetFrame, SheetMeta, SheetPack, SheetSplit, SheetTag,
+    TagDirection,
 };
 
 use crate::{
@@ -31,6 +32,19 @@ pub fn pack(
     tags: &[SheetTag],
     options: &SheetPack,
 ) -> Result<(RgbaImage, SheetMeta)> {
+    // 이 안에서만 아래의 계산이 넘치지 않는다. 넘치면 프레임이 겹쳐 놓인다.
+    let limit = Limits::default().max_side;
+    let numbers = [
+        options.max_side,
+        options.margin,
+        options.spacing,
+        options.extrude,
+    ];
+    if numbers.iter().any(|n| *n > limit) {
+        return Err(invalid(format!(
+            "시트의 최대 크기, 여백, 간격은 {limit}픽셀까지입니다"
+        )));
+    }
     let edge = u64::from(options.margin) + u64::from(options.extrude);
     let space = u64::from(options.max_side).saturating_sub(edge * 2) as u32;
     let full = |detail: String| AppError::new(ErrorCode::LimitExceeded).with_detail(detail);
@@ -219,9 +233,27 @@ pub fn values(png: &[u8]) -> Result<Exact> {
     Ok(reader.decode()?.into_rgba16())
 }
 
+/// 시트 하나에 들어가는 프레임의 상한. 4096×4096을 16×16 칸으로 나눈 수다.
+const MAX_FRAMES: u64 = 1 << 16;
+
+/// 프레임을 모두 원래 크기로 펼쳤을 때의 픽셀 수. 작은 파일에도 큰 수를 적을 수 있어 펼치기 전에 센다.
+pub fn unpacked(meta: &SheetMeta) -> Result<u64> {
+    let max = Limits::default().max_pixels;
+    let sizes = meta.frames.iter();
+    let all = sizes.map(|f| u64::from(f.width) * u64::from(f.height));
+    let all = all.fold(0, u64::saturating_add);
+    if all > max {
+        return Err(AppError::new(ErrorCode::LimitExceeded).with_detail(format!(
+            "프레임을 모두 펼치면 {all}픽셀입니다. {max}픽셀까지 다룹니다"
+        )));
+    }
+    Ok(all)
+}
+
 /// 시트에서 원래 프레임을 되살린다. 잘라 낸 여백도 복원한다.
 pub fn unpack(sheet: &RgbaImage, meta: &SheetMeta) -> Result<Vec<Frame>> {
     meta.validate(sheet.width(), sheet.height())?;
+    unpacked(meta)?;
     let restore = |f: &SheetFrame| {
         check_size(f.width, f.height)?;
         let part = crop(sheet, f.rect)?;
@@ -251,6 +283,12 @@ pub fn split((w, h): (u32, u32), s: &SheetSplit) -> Result<SheetMeta> {
             s.width, s.height
         )));
     };
+    let cells = u64::from(columns) * u64::from(lines);
+    if cells > MAX_FRAMES {
+        return Err(AppError::new(ErrorCode::LimitExceeded).with_detail(format!(
+            "{cells}칸으로 나뉩니다. {MAX_FRAMES}칸까지 나눌 수 있으니 칸을 키워 주세요"
+        )));
+    }
     if !s.rows.is_empty() && s.rows.len() != lines as usize {
         return Err(invalid(format!(
             "시트는 {lines}줄인데 이름은 {}개입니다",
@@ -297,6 +335,7 @@ pub fn split((w, h): (u32, u32), s: &SheetSplit) -> Result<SheetMeta> {
                 name,
                 from,
                 to: from + used - 1,
+                direction: TagDirection::Forward,
             });
         }
     }
@@ -417,6 +456,7 @@ pub fn read_sheet(json: &[u8], (w, h): (u32, u32)) -> Option<Result<SheetMeta>> 
             .map_err(|e| invalid(e.to_string()))?
             .into_meta()?;
         meta.validate(w, h)?;
+        unpacked(&meta)?;
         Ok(meta)
     };
     Some(read())
@@ -440,7 +480,7 @@ impl AseSheet {
             name: t.name.clone(),
             from: t.from,
             to: t.to,
-            direction: forward(),
+            direction: t.direction.as_str().into(),
         });
         Self {
             frames: frames.collect(),
@@ -471,15 +511,24 @@ impl AseSheet {
             height: f.source_size.h,
             duration_ms: f.duration,
         };
-        let tag = |t: AseTag| SheetTag {
-            name: t.name,
-            from: t.from,
-            to: t.to,
+        let tag = |t: AseTag| {
+            let unknown = |_| invalid(format!("{}: 모르는 재생 방향 {}", t.name, t.direction));
+            Ok(SheetTag {
+                direction: t.direction.parse().map_err(unknown)?,
+                name: t.name,
+                from: t.from,
+                to: t.to,
+            })
         };
         let meta = SheetMeta {
             schema_version: 1,
             frames: self.frames.into_iter().map(frame).collect(),
-            tags: self.meta.frame_tags.into_iter().map(tag).collect(),
+            tags: self
+                .meta
+                .frame_tags
+                .into_iter()
+                .map(tag)
+                .collect::<Result<_>>()?,
         };
         meta.validate(self.meta.size.w, self.meta.size.h)?;
         Ok(meta)
@@ -751,6 +800,70 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_sheet_that_would_fill_the_memory_is_refused() {
+        // 픽셀 하나짜리 프레임을 256MB짜리 그림으로 되돌리라고 적은 정보.
+        let frame = r#"{"frame":{"x":0,"y":0,"w":1,"h":1},"spriteSourceSize":{"x":0,"y":0,"w":1,"h":1},
+            "sourceSize":{"w":8192,"h":8192}}"#;
+        let json = |count: usize| {
+            let frames = vec![frame; count].join(",");
+            format!(r#"{{"frames":[{frames}],"meta":{{"size":{{"w":1,"h":1}}}}}}"#)
+        };
+        let read = |count| read_sheet(json(count).as_bytes(), (1, 1)).unwrap();
+        let mut meta = read(4).unwrap();
+        assert_eq!(read(5).unwrap_err().code, ErrorCode::LimitExceeded);
+        meta.frames.push(meta.frames[0].clone());
+        let e = unpack(&RgbaImage::new(1, 1), &meta).unwrap_err();
+        assert_eq!(e.code, ErrorCode::LimitExceeded);
+        // 칸을 1×1로 나누면 프레임이 픽셀 수만큼 생긴다.
+        let one = SheetSplit {
+            width: 1,
+            height: 1,
+            margin: 0,
+            spacing: 0,
+            duration_ms: 100,
+            rows: vec![],
+        };
+        assert_eq!(split((256, 256), &one).unwrap().frames.len(), 1 << 16);
+        let e = split((257, 256), &one).unwrap_err();
+        assert_eq!(e.code, ErrorCode::LimitExceeded);
+    }
+
+    #[test]
+    fn absurd_gaps_are_refused_before_they_wrap_around() {
+        let input = frames(&mut Dice(3), 4, true);
+        for options in [
+            SheetPack {
+                spacing: u32::MAX,
+                max_side: u32::MAX,
+                ..TIGHT
+            },
+            SheetPack {
+                spacing: u32::MAX,
+                max_side: u32::MAX,
+                columns: Some(1),
+                ..TIGHT
+            },
+            SheetPack {
+                margin: 1 << 31,
+                max_side: u32::MAX,
+                ..TIGHT
+            },
+            SheetPack {
+                extrude: 1 << 31,
+                max_side: u32::MAX,
+                ..TIGHT
+            },
+            SheetPack {
+                max_side: u32::MAX,
+                ..TIGHT
+            },
+        ] {
+            let e = pack(&input, &[], &options).unwrap_err();
+            assert_eq!(e.code, ErrorCode::InvalidInput, "{options:?}");
+        }
+    }
+
+    #[test]
     fn neighbour_json_from_common_tools_is_read() {
         let frame = r#"{"frame":{"x":0,"y":0,"w":8,"h":8},"rotated":false,"trimmed":false,
             "spriteSourceSize":{"x":0,"y":0,"w":8,"h":8},"sourceSize":{"w":8,"h":8}}"#;
@@ -775,6 +888,7 @@ pub(crate) mod tests {
             name: name.into(),
             from,
             to,
+            direction: TagDirection::Forward,
         };
         let tags = [tag("walk", 0, 19), tag("run", 20, 39)];
         let (sheet, meta) = pack(
@@ -830,6 +944,13 @@ pub(crate) mod tests {
             "layers": [ { "name": "Layer 1", "opacity": 255, "blendMode": "normal" } ], "slices": [] } }"##;
         let read = |json: &str| serde_json::from_str::<AseSheet>(json).unwrap().into_meta();
         let meta = read(json).unwrap();
+        // 되풀이하는 차례가 다시 내보낸 파일에도 그대로 있다.
+        for name in ["forward", "reverse", "pingpong", "pingpong_reverse"] {
+            let meta = read(&json.replace("pingpong", name)).unwrap();
+            let again = AseSheet::new(&meta, "a.png", (2, 1));
+            assert_eq!(again.meta.frame_tags[0].direction, name);
+        }
+        assert!(read(&json.replace("pingpong", "sideways")).is_err());
         assert_eq!((meta.tags[0].name.as_str(), meta.tags[0].to), ("idle", 0));
         let image = RgbaImage::from_pixel(2, 1, Rgba([9, 9, 9, 255]));
         let frames = unpack(&image, &meta).unwrap();

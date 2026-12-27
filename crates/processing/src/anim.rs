@@ -15,10 +15,10 @@ use crate::{
     layered,
 };
 
-/// 시간이 없거나 10밀리초 이하인 프레임을 브라우저가 보여 주는 시간.
-const TOO_SHORT_MS: u32 = 100;
+/// 시간이 없거나 10밀리초 이하인 GIF와 PNG의 프레임을 브라우저가 보여 주는 시간.
+pub(crate) const TOO_SHORT_MS: u32 = 100;
 
-pub(crate) fn shown_ms(ms: u32) -> u32 {
+fn shown_ms(ms: u32) -> u32 {
     if ms <= 10 { TOO_SHORT_MS } else { ms }
 }
 

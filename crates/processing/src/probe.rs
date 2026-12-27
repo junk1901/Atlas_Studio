@@ -3,11 +3,11 @@ use studio_core::{AppError, ErrorCode, MediaKind, SupportGrade, palette};
 use crate::{
     Limits,
     decode::{Decoded, decode, is_animated},
-    svg,
+    layered, svg,
 };
 
-/// 형식 판정에 필요한 앞부분 길이.
-pub const HEADER_BYTES: usize = 64;
+/// 형식 판정에 필요한 앞부분 길이. ASE는 134바이트까지 봐야 안다.
+pub const HEADER_BYTES: usize = 160;
 
 /// 파일을 살펴본 결과. `error`가 있으면 보관만 할 수 있다.
 #[derive(Debug)]
@@ -27,6 +27,8 @@ fn signature(b: &[u8]) -> Option<(&'static str, MediaKind)> {
     use MediaKind::{Audio, Document, Image, Model, Other, Video};
     let at = |offset: usize, magic: &[u8]| b.get(offset..).is_some_and(|b| b.starts_with(magic));
     Some(match b {
+        // ASE는 파일 크기로 시작해 앞의 네 바이트가 무엇이든 될 수 있다. 다른 형식보다 먼저 본다.
+        _ if layered::is_ase(b) => ("aseprite", Image),
         _ if at(0, b"\x89PNG\r\n\x1a\n") => ("png", Image),
         _ if at(0, b"\xFF\xD8\xFF") => ("jpg", Image),
         _ if at(0, b"RIFF") && at(8, b"WEBP") => ("webp", Image),
@@ -34,7 +36,6 @@ fn signature(b: &[u8]) -> Option<(&'static str, MediaKind)> {
         _ if at(0, b"GIF8") => ("gif", Image),
         _ if at(0, b"II*\0") || at(0, b"MM\0*") => ("tiff", Image),
         _ if at(0, b"8BPS") => ("psd", Image),
-        _ if at(4, b"\xE0\xA5") => ("aseprite", Image),
         _ if at(0, b"DDS ") => ("dds", Image),
         _ if at(0, b"\xABKTX 20\xBB") => ("ktx2", Image),
         _ if at(0, b"\x76\x2F\x31\x01") => ("exr", Image),

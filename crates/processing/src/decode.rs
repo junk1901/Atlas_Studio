@@ -16,7 +16,7 @@ use image::{
 use moxcms::{ColorProfile, DataColorSpace, Layout, TransformOptions};
 use studio_core::{AppError, ErrorCode, Result};
 
-use crate::{layered, svg};
+use crate::{layered, probe::HEADER_BYTES, svg};
 
 /// 파일을 열 때의 상한. 바꿀 수는 있어도 끌 수는 없다.
 #[derive(Debug, Clone, Copy)]
@@ -64,7 +64,9 @@ pub fn dimensions(path: &Path, limits: &Limits) -> Option<(u32, u32)> {
 pub fn dimensions_in(mut from: impl BufRead + Seek, limits: &Limits) -> Option<(u32, u32)> {
     let size = guard(ErrorCode::DecoderPanic, || {
         let mut head = vec![];
-        from.by_ref().take(64).read_to_end(&mut head)?;
+        from.by_ref()
+            .take(HEADER_BYTES as u64)
+            .read_to_end(&mut head)?;
         if let Some(size) = layered::header_size(&head) {
             return Ok(size);
         }
