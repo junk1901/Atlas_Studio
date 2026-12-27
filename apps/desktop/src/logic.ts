@@ -7,6 +7,7 @@ import type { Category } from "./bindings/Category";
 import type { Clip } from "./bindings/Clip";
 import type { Direction } from "./bindings/Direction";
 import type { Finding } from "./bindings/Finding";
+import type { Handoff } from "./bindings/Handoff";
 import type { ImportOutcome } from "./bindings/ImportOutcome";
 import type { Job } from "./bindings/Job";
 import type { JobEvent } from "./bindings/JobEvent";
@@ -20,6 +21,7 @@ import type { Node } from "./bindings/Node";
 import type { NodeState } from "./bindings/NodeState";
 import type { Permission } from "./bindings/Permission";
 import type { PixelResize } from "./bindings/PixelResize";
+import type { Received } from "./bindings/Received";
 import type { Recipe } from "./bindings/Recipe";
 import type { ReferenceView } from "./bindings/ReferenceView";
 import type { RenderLook } from "./bindings/RenderLook";
@@ -27,6 +29,7 @@ import type { Revision } from "./bindings/Revision";
 import type { RevisionState } from "./bindings/RevisionState";
 import type { RightsState } from "./bindings/RightsState";
 import type { Service } from "./bindings/Service";
+import type { ServicePlan } from "./bindings/ServicePlan";
 import type { SheetRow } from "./bindings/SheetRow";
 import type { SourceOrigin } from "./bindings/SourceOrigin";
 import type { StylePreset } from "./bindings/StylePreset";
@@ -398,6 +401,34 @@ export const serviceTerms = (
   creator: null,
   commercial_use: "yes",
   modification: "yes",
+  attribution_text: null,
+  share_alike: false,
+  terms_captured_at: null,
+});
+
+/** Tripo에서 모델을 만들 때의 요금제와 공개 여부. */
+export const PLAN: Record<ServicePlan, string> = {
+  paid_private: "유료 요금제, 비공개",
+  paid_public: "유료 요금제, 공개",
+  free: "무료 요금제",
+};
+export const TRIPO_TERMS = "https://www.tripo3d.ai/terms";
+const TRIPO_USE: Record<ServicePlan, Permission> = {
+  paid_private: "yes",
+  paid_public: "unknown",
+  free: "no",
+};
+/** 2026-12-27에 읽은 약관과 요금표로 채운다. 같은 날 같은 요금제면 이름이 같아 한 기록을 함께 쓴다. */
+export const tripoTerms = (
+  plan: ServicePlan,
+  today = new Date(),
+): LicenseTerms => ({
+  name: `Tripo 약관 (${today.toLocaleDateString("sv")}, ${PLAN[plan]})`,
+  spdx: null,
+  source_url: TRIPO_TERMS,
+  creator: null,
+  commercial_use: TRIPO_USE[plan],
+  modification: plan === "paid_private" ? "yes" : "unknown",
   attribution_text: null,
   share_alike: false,
   terms_captured_at: null,
@@ -807,12 +838,19 @@ export function setNotes(findings: Finding[]) {
   return notes;
 }
 
+const sideNames = (azimuths: number[]) =>
+  azimuths.map((a) => SIDE[sideAt(a)] ?? "").join(", ");
 /** Tripo에 올릴 그림. `upload`는 올리는 순서대로 놓인 방위각이다. */
 export function uploadText(upload: number[]) {
   if (!upload.length) return "아직 Tripo에 올릴 수 없습니다";
-  const sides = upload.map((a) => SIDE[sideAt(a)] ?? "").join(", ");
-  return `Tripo에 올릴 그림 ${upload.length}장: ${sides}`;
+  return `Tripo에 올릴 그림 ${upload.length}장: ${sideNames(upload)}`;
 }
+/** 받은 모델이 어떤 그림으로 언제 만들어졌는지. */
+export const receivedText = (r: Received) =>
+  `"${r.set_name}" 묶음의 ${sideNames(r.handoff.views.map((v) => v.azimuth_deg))} 그림으로 ${r.made_on}에 만듦. ${PLAN[r.plan]}`;
+/** 언제 몇 장을 내보냈는지. */
+export const sentText = (h: Handoff) =>
+  `${new Date(h.created_at).toLocaleString("ko", { dateStyle: "medium", timeStyle: "short" })}에 넣은 그림 ${h.views.length}장`;
 
 /** 이보다 어긋난 그림은 그 방향으로 치지 않는다. */
 const NEAR = 15;

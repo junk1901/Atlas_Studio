@@ -4,7 +4,7 @@ use studio_core::{
     Result, RevisionState, RightsState, SourceInfo, SourceOrigin, new_id, now_ms,
 };
 
-use crate::{job::text, license, paid, revision, tag};
+use crate::{handoff, job::text, license, paid, revision, tag};
 
 /// 파일 내용에서 다시 계산할 수 있는 정보.
 #[derive(Debug, Clone)]
@@ -347,6 +347,7 @@ pub fn detail(db: &Connection, id: &str) -> Result<AssetDetail> {
         missing: license::state(db, id)?.1,
         revisions: revision::list(db, id)?,
         generated: paid::for_asset(db, id)?,
+        received: handoff::for_asset(db, id)?,
     })
 }
 

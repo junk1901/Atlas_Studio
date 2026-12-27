@@ -7,8 +7,8 @@ use studio_core::*;
 use studio_processing::encode_png;
 use studio_storage::{asset, license as licenses, preset, project, reference, revision, tag};
 use studio_workflow::{
-    export, jobs::JobSpec, license, matte::ModelFiles, model, pipeline, review, serve, sheet,
-    turntable,
+    export, handoff, jobs::JobSpec, license, matte::ModelFiles, model, pipeline, review, serve,
+    sheet, turntable,
 };
 use tauri::{
     AppHandle, Manager, State,
@@ -311,6 +311,24 @@ pub fn reference_check(s: S, id: String) -> Result<ReferenceCheck> {
     studio_workflow::reference::check(&*s.library()?, &id)
 }
 
+/// 서비스에 올릴 그림과 안내 글을 사용자가 고른 폴더 안의 새 폴더에 넣는다.
+#[tauri::command(async)]
+pub fn handoff_export(app: AppHandle, s: S, set_id: String) -> Result<Option<HandoffFolder>> {
+    let Some(folder) = choose_folder(&app, "그림을 넣을 폴더 선택")? else {
+        return Ok(None);
+    };
+    let folder = folder.into_os_string().into_string();
+    let folder = folder.map_err(|_| AppError::new(ErrorCode::ExportPathInvalid))?;
+    handoff::export(&*s.library()?, &set_id, &folder).map(Some)
+}
+
+/// `token`은 `pick_import`가 돌려준 것이다.
+#[tauri::command(async)]
+pub fn handoff_receive(s: S, token: String, result: HandoffResult) -> Result<String> {
+    let spec = handoff::receive(&*s.library()?, s.units(&token)?, result)?;
+    s.jobs()?.submit(&spec)
+}
+
 #[tauri::command(async)]
 pub fn tag_list(s: S) -> Result<Vec<String>> {
     s.library()?.read(tag::list)
@@ -348,6 +366,12 @@ pub fn license_add(
 ) -> Result<License> {
     let proof = proof.map(|token| s.path(&token)).transpose()?;
     license::add(&*s.library()?, &terms, proof.as_deref(), &asset_ids)
+}
+
+/// 증빙 없이 적어 둔 라이선스에 사본을 넣는다.
+#[tauri::command(async)]
+pub fn license_prove(s: S, license_id: String, proof: String) -> Result<()> {
+    license::prove(&*s.library()?, &license_id, &s.path(&proof)?)
 }
 
 #[tauri::command(async)]

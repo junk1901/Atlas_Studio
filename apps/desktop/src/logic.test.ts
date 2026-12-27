@@ -51,6 +51,7 @@ import {
   quickFit,
   READY,
   readyPresets,
+  receivedText,
   resized,
   retryLabel,
   rowStatus,
@@ -63,6 +64,7 @@ import {
   suggestDot,
   tagNames,
   timeAgo,
+  tripoTerms,
   turnSummary,
   turnViews,
   uploadText,
@@ -588,6 +590,36 @@ test("서비스 약관을 채워도 증빙은 직접 넣어야 한다", () => {
   expect(terms.source_url).toBe("https://www.pixellab.ai/termsofservice");
   expect([terms.commercial_use, terms.modification]).toEqual(["yes", "yes"]);
   expect(terms.terms_captured_at).toBeNull();
+});
+
+test("Tripo 약관은 요금제와 공개 여부에 따라 다르다", () => {
+  const today = new Date(2026, 11, 27);
+  const use = (["paid_private", "paid_public", "free"] as const).map(
+    (plan) => tripoTerms(plan, today).commercial_use,
+  );
+  expect(use).toEqual(["yes", "unknown", "no"]);
+  const terms = tripoTerms("paid_private", today);
+  expect(terms.name).toBe("Tripo 약관 (2026-12-27, 유료 요금제, 비공개)");
+  expect(terms.terms_captured_at).toBeNull();
+});
+
+test("받은 모델이 어떤 그림으로 언제 만들어졌는지 한 줄로 보여 준다", () => {
+  const view = (azimuth_deg: number) => ({ azimuth_deg, revision_id: "" });
+  expect(
+    receivedText({
+      handoff: {
+        id: "h",
+        set_id: "s",
+        created_at: 0,
+        views: [view(0), view(90)],
+      },
+      set_name: "소녀",
+      plan: "paid_private",
+      made_on: "2026-12-27",
+    }),
+  ).toBe(
+    '"소녀" 묶음의 앞, 왼쪽 그림으로 2026-12-27에 만듦. 유료 요금제, 비공개',
+  );
 });
 
 describe("3D 모델의 정보", () => {

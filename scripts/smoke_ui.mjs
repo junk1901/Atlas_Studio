@@ -634,6 +634,25 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await run(`await press("그림 4개로 묶음 만들기"); await see("고른 그림을 방향별로 묶었습니다"); await heading("방향별 묶음"); for (const s of ["앞", "왼쪽", "뒤", "오른쪽"]) await see("turn " + s)`);
   await shot("turntable-set");
   check("영상에서 고른 네 방향이 묶음이 된다", true);
+  // Tripo에 올릴 자료와 받은 모델 (REQ-M18-10, REQ-M22-04)
+  const handed = join(temp, "Tripo");
+  mkdirSync(handed);
+  pick(handed);
+  await run(`await press("폴더에 담기"); await see("그림 2장과 올리는 방법을 넣었습니다"); await see("받은 모델 넣기")`);
+  const [folder] = readdirSync(handed);
+  check("올릴 그림과 안내 글을 폴더에 담는다", folder === "소녀 Tripo에 올리기" && readdirSync(join(handed, folder)).sort().join() === "1 앞.png,2 왼쪽.png,읽어 주세요.txt", folder);
+  await shot("handoff");
+  pick(join(models, "ball.glb"));
+  await run(`await press("받은 모델 넣기"); await press("모델 파일 고르기"); await see("ball.glb"); await fill("어떤 요금제로 만들었나요?", "유료 요금제, 비공개"); await see("약관 PDF 고르기")`);
+  await shot("handoff-receive");
+  await run(`await press("모델 넣기"); await heading("ball"); await openSide("정보와 출처"); await see('"소녀" 묶음의 앞, 왼쪽 그림으로 '); await see("유료 요금제, 비공개"); await see("상업용으로 내보낼 수 없음"); await see("(증빙 없음)")`);
+  check("TC-M18-10 받은 모델에 올린 그림과 요금제가 남는다", true);
+  const paper = join(temp, "약관.pdf");
+  writeFileSync(paper, "%PDF-1.7");
+  pick(paper);
+  await run(`await press("출처 고치기"); await press("증빙 넣기"); await wait("증빙", () => scope().innerText.includes("(증빙 있음)")); await press("닫기"); await see("(증빙 있음)")`);
+  check("TC-M22-04 약관 사본을 넣으면 그 부족함이 풀린다", !(await run(`return document.querySelector(".side").innerText.includes("증빙 없음")`)));
+  await shot("handoff-asset");
   const unknown = problems.filter((p) => p !== known);
   check("화면 오류와 막힌 요청이 없다", unknown.length === 0, unknown);
 }, { testServer: `http://127.0.0.1:${fake.address().port}` });

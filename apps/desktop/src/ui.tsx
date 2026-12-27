@@ -64,7 +64,7 @@ export function TextField(props: {
   hint?: string;
   value: string;
   onChange: (value: string) => void;
-  type?: "text" | "number" | "url" | "password";
+  type?: "text" | "number" | "url" | "password" | "date";
   placeholder?: string;
 }) {
   return (

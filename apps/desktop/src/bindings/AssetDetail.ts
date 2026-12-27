@@ -2,6 +2,7 @@
 import type { AssetRow } from "./AssetRow";
 import type { Generated } from "./Generated";
 import type { License } from "./License";
+import type { Received } from "./Received";
 import type { Revision } from "./Revision";
 import type { SourceInfo } from "./SourceInfo";
 
@@ -29,4 +30,8 @@ revisions: Array<Revision>,
 /**
  * 이 앱에서 유료 서비스로 만들었을 때만 있다.
  */
-generated: Generated | null, };
+generated: Generated | null, 
+/**
+ * 서비스에 올린 그림으로 만들어 받았을 때만 있다.
+ */
+received: Received | null, };

@@ -8,7 +8,8 @@ use ts_rs::TS;
 use crate::{
     AppError, Category, Decision, ExportUsage, ImportOutcome, JobKind, JobState, License,
     ModelNormalize, NodeState, PortType, Recipe, RenderLook, RevisionOrigin, RevisionState, Rights,
-    RightsState, Service, Severity, SourceOrigin, StylePreset, SupportGrade, ToolKind, TurnVerdict,
+    RightsState, Service, ServicePlan, Severity, SourceOrigin, StylePreset, SupportGrade, ToolKind,
+    TurnVerdict,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -45,6 +46,54 @@ pub struct ImportOptions {
     pub source: SourceInfo,
     /// 읽을 수 없는 파일도 보관한다.
     pub keep_unreadable: bool,
+    /// 서비스에 올린 그림으로 만들어 받은 모델이면 그 기록. 화면은 따로 있는 명령으로 보낸다.
+    #[serde(default)]
+    #[ts(skip)]
+    pub handoff: Option<HandoffResult>,
+}
+
+/// 웹 서비스에 올리려고 내보낸 그림. 묶음을 나중에 고쳐도 바뀌지 않는다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Handoff {
+    pub id: String,
+    pub set_id: String,
+    pub created_at: i64,
+    /// 올리는 순서다.
+    pub views: Vec<ReferencePlace>,
+}
+
+/// 서비스에서 모델을 만든 사람이 적는 것.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct HandoffResult {
+    pub handoff_id: String,
+    pub plan: ServicePlan,
+    /// 서비스에서 고른 모델의 이름과 버전.
+    pub model: Option<String>,
+    /// 만든 날. `2026-12-27`처럼 적는다.
+    pub made_on: String,
+    /// 그날의 약관을 적은 라이선스 기록.
+    pub license_id: Option<String>,
+}
+
+/// 받은 모델이 어떤 그림으로 언제 만들어졌는지.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Received {
+    pub handoff: Handoff,
+    pub set_name: String,
+    pub plan: ServicePlan,
+    pub made_on: String,
+}
+
+/// 그림과 안내 글을 넣은 새 폴더.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HandoffFolder {
+    pub path: String,
+    pub pictures: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -132,6 +181,8 @@ pub struct ReferenceSet {
     pub created_at: i64,
     /// 방위각 순서다. 지운 그림은 빠진다.
     pub views: Vec<ReferenceView>,
+    /// 서비스에 올리려고 내보낸 기록. 최신이 먼저다.
+    pub handoffs: Vec<Handoff>,
 }
 
 /// 저장된 프리셋 리비전. `spec`은 바뀌지 않는다.
@@ -495,6 +546,8 @@ pub struct AssetDetail {
     pub revisions: Vec<Revision>,
     /// 이 앱에서 유료 서비스로 만들었을 때만 있다.
     pub generated: Option<Generated>,
+    /// 서비스에 올린 그림으로 만들어 받았을 때만 있다.
+    pub received: Option<Received>,
 }
 
 /// 사용자가 고른 파일. 경로 대신 토큰을 넘겨 화면이 임의 경로를 만들지 못하게 한다.

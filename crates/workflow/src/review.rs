@@ -247,6 +247,7 @@ mod tests {
             category: Category::Character,
             source: Env::source(SourceOrigin::SelfMade),
             keep_unreadable: true,
+            handoff: None,
         };
         let unit = crate::bundle::scan(vec![zip]).remove(0);
         let done = import_file(&env.lib, &unit, &options, None, &Item::default()).unwrap();

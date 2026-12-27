@@ -213,6 +213,7 @@ mod tests {
             category: studio_core::Category::Prop,
             source: Env::source(SourceOrigin::SelfMade),
             keep_unreadable: true,
+            handoff: None,
         };
         let unit = bundle::scan(vec![zip]).remove(0);
         let done = import_file(&env.lib, &unit, &options, None, &Item::default()).unwrap();

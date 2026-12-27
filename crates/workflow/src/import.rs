@@ -15,7 +15,7 @@ use studio_processing::{
     dimensions, dimensions_in, image_memory, links, mesh,
     probe::{HEADER_BYTES, canonical, needs_full_read, probe},
 };
-use studio_storage::{Library, Source, asset};
+use studio_storage::{Library, Source, asset, handoff};
 
 use crate::{
     Item,
@@ -226,7 +226,12 @@ pub fn import_file(
             .collect();
         // 이미 있는 파일도, 예전에는 읽지 못했지만 지금은 읽을 수 있으면 정보를 새로 적는다.
         asset::insert_media(tx, &main.hash, &media)?;
+        let link = |id: &str| match &options.handoff {
+            Some(result) => handoff::receive(tx, id, &options.source, result),
+            None => Ok(()),
+        };
         if let Some(id) = asset::find_original(tx, &options.project_id, &main.hash, &with)? {
+            link(&id)?;
             report.outcome = ImportOutcome::Duplicate;
             report.asset_id = Some(id);
             return item.succeed(tx, &JobOutput::Import(report.clone()));
@@ -246,6 +251,7 @@ pub fn import_file(
                 detail: serde_json::json!({ "issues": issues, "missing": unit.missing }),
             },
         )?;
+        link(&id)?;
         report.outcome = if report.error.is_none() {
             ImportOutcome::Imported
         } else {
@@ -313,6 +319,7 @@ mod tests {
                     tool_version: None,
                 },
                 keep_unreadable: false,
+                handoff: None,
             }
         }
         fn file(&self, name: &str, bytes: &[u8]) -> PathBuf {

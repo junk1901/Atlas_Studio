@@ -144,7 +144,7 @@ const SIDES: [&str; 8] = [
     "앞 오른쪽",
 ];
 
-fn side(azimuth_deg: f64) -> Result<&'static str> {
+pub(crate) fn side(azimuth_deg: f64) -> Result<&'static str> {
     let at = azimuth_deg / 45.0;
     match at.fract() == 0.0 && (0.0..8.0).contains(&at) {
         true => Ok(SIDES[at as usize]),
@@ -384,6 +384,7 @@ mod tests {
             category: Category::Reference,
             source: Env::source(SourceOrigin::SelfMade),
             keep_unreadable: false,
+            handoff: None,
         };
         let unit = env.file("회전.mp4", VIDEO).into();
         let bring = |exe| import_file(&env.lib, &unit, &options, exe, &Item::default()).unwrap();

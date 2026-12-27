@@ -76,7 +76,7 @@ pub fn plan(lib: &Library, request: &ExportRequest) -> Result<ExportPlan> {
 }
 
 /// 심볼릭 링크를 모두 푼 대상 폴더.
-fn target_root(lib: &Library, dir: &str) -> Result<PathBuf> {
+pub(crate) fn target_root(lib: &Library, dir: &str) -> Result<PathBuf> {
     let path = Path::new(dir);
     if !path.is_absolute() || !path.is_dir() {
         return Err(path_error(format!("폴더가 없습니다: {dir}")));

@@ -1,21 +1,34 @@
 // 같은 대상을 여러 방향에서 본 그림을 묶는다.
-import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import type { Screen } from "./app";
 import type { AssetRow } from "./bindings/AssetRow";
 import type { Direction } from "./bindings/Direction";
+import type { Picked } from "./bindings/Picked";
 import type { Project } from "./bindings/Project";
 import type { ReferenceCheck } from "./bindings/ReferenceCheck";
 import type { ReferenceSet } from "./bindings/ReferenceSet";
-import { useAction, useRevisionJob, useSetCheck, useSets } from "./data";
+import type { ServicePlan } from "./bindings/ServicePlan";
+import {
+  useAction,
+  useItems,
+  useRevisionJob,
+  useSetCheck,
+  useSets,
+} from "./data";
 import { ipc } from "./ipc";
 import {
   azimuthOf,
+  PLAN,
   type Placed,
   placeAll,
   placeNote,
   SIDE,
+  sentText,
   setNotes,
   sideAt,
+  TRIPO_TERMS,
+  tripoTerms,
   uploadText,
 } from "./logic";
 import { Choice, Dialog, ErrorBox, TextField, Thumb } from "./ui";
@@ -179,9 +192,12 @@ export function SetsScreen({ project, go, notify }: Screen) {
           </div>
           <Align set={set} />
           {ready(set) ? (
-            <Checked set={set} go={go} />
+            <Checked set={set} go={go} notify={notify} />
           ) : (
-            <Views set={set} go={go} />
+            <>
+              <Receive set={set} go={go} />
+              <Views set={set} go={go} />
+            </>
           )}
         </section>
       ))}
@@ -206,7 +222,11 @@ const ready = (set: ReferenceSet) =>
   set.views.length > 0 && set.views.every((v) => v.aligned);
 
 /** 맞춘 그림에서 살펴볼 곳을 알려 주고, 그림마다 점수를 붙인다. */
-function Checked({ set, go }: { set: ReferenceSet; go: Screen["go"] }) {
+function Checked({
+  set,
+  go,
+  notify,
+}: { set: ReferenceSet } & Pick<Screen, "go" | "notify">) {
   const { data, error } = useSetCheck(set);
   const notes = setNotes(data?.findings ?? []);
   const sides = set.views.some((v) => v.azimuth_deg % 180 !== 0);
@@ -243,23 +263,35 @@ function Checked({ set, go }: { set: ReferenceSet; go: Screen["go"] }) {
           </p>
         )}
       </div>
-      {data && <Upload check={data} />}
+      {data && <Upload set={set} check={data} notify={notify} />}
+      <Receive set={set} go={go} />
       <Views set={set} go={go} scores={data?.scores} />
     </>
   );
 }
 
 /** 3D로 만들 때 Tripo에 올릴 그림과, 빼는 그림의 이유. */
-function Upload({ check }: { check: ReferenceCheck }) {
-  const { upload, left_out } = check;
+function Upload(
+  props: { set: ReferenceSet; check: ReferenceCheck } & Pick<Screen, "notify">,
+) {
+  const { upload, left_out } = props.check;
+  const { busy, error, run } = useAction();
+  const save = () =>
+    run(async () => {
+      const made = await ipc.handoffExport(props.set.id);
+      if (made)
+        props.notify(
+          `그림 ${made.pictures}장과 올리는 방법을 넣었습니다: ${made.path}`,
+        );
+    });
   return (
     <section aria-label="Tripo에 올릴 그림" className="space-y-1">
       <h3 className={`font-semibold ${upload.length ? "" : "text-warn"}`}>
         {uploadText(upload)}
       </h3>
       <p className="text-soft">
-        Tripo는 그림으로 3D 모델을 만드는 웹 서비스입니다. 앱은 올릴 그림을
-        고르기만 하고 보내지 않습니다.
+        Tripo는 그림으로 3D 모델을 만드는 웹 서비스입니다. 앱이 대신 보내지는
+        않고, 그림과 올리는 방법을 폴더에 담아 드립니다.
         {upload.length === 1 &&
           " 옆이나 뒤 그림을 더하면 가려진 곳도 더 맞게 나옵니다."}
       </p>
@@ -272,7 +304,202 @@ function Upload({ check }: { check: ReferenceCheck }) {
           ))}
         </ul>
       )}
+      {upload.length > 0 && (
+        <button
+          type="button"
+          className={`btn ${props.set.handoffs.length ? "" : "btn-go"}`}
+          disabled={busy}
+          onClick={save}
+        >
+          폴더에 담기
+        </button>
+      )}
+      <ErrorBox error={error} />
     </section>
+  );
+}
+
+/** 폴더에 담은 적이 있으면, 그 그림으로 만든 모델을 넣는 단추를 보여 준다. */
+function Receive({ set, go }: { set: ReferenceSet; go: Screen["go"] }) {
+  const [open, setOpen] = useState(false);
+  const last = set.handoffs[0];
+  if (!last) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <button
+        type="button"
+        className="btn btn-go"
+        onClick={() => setOpen(true)}
+      >
+        받은 모델 넣기
+      </button>
+      <p className="flex-1 text-soft">
+        {sentText(last)}으로 Tripo에서 모델을 만들었으면 내려받은 파일을
+        넣으세요.
+      </p>
+      {open && (
+        <ReceiveDialog set={set} go={go} onClose={() => setOpen(false)} />
+      )}
+    </div>
+  );
+}
+
+const PLANS = { "": "고르기", ...PLAN };
+
+/** 받은 모델을 올린 그림과 그날의 약관에 이어 등록하고, 끝나면 연다. */
+function ReceiveDialog(props: {
+  set: ReferenceSet;
+  go: Screen["go"];
+  onClose: () => void;
+}) {
+  const { set, go } = props;
+  const [sent, setSent] = useState(set.handoffs[0]?.id ?? "");
+  const [file, setFile] = useState<Picked | null>(null);
+  const [plan, setPlan] = useState<ServicePlan | "">("");
+  const [proof, setProof] = useState<Picked | null>(null);
+  const [madeOn, setMadeOn] = useState(new Date().toLocaleDateString("sv"));
+  const [model, setModel] = useState("");
+  const [jobId, setJobId] = useState<string | null>(null);
+  const { busy, error, run } = useAction();
+  const licenses = useQuery({
+    queryKey: ["licenses"],
+    queryFn: ipc.licenseList,
+  });
+  /** 같은 날 같은 요금제로 만든 것은 약관 기록 하나를 함께 쓴다. */
+  const same = plan
+    ? licenses.data?.find((l) => l.terms.name === tripoTerms(plan).name)
+    : undefined;
+  const items = useItems(jobId).data;
+  const working =
+    jobId !== null &&
+    (!items || items.some((i) => ["pending", "running"].includes(i.state)));
+  const failed = items?.find((i) => i.state === "failed");
+  const made = (items ?? []).flatMap((i) =>
+    i.output?.kind === "import" && i.output.asset_id ? i.output.asset_id : [],
+  );
+  const opened = !working && !failed && made[0] ? made.join() : null;
+  useEffect(() => {
+    if (opened)
+      go({ at: "asset", ids: opened.split(","), index: 0, review: false });
+  }, [opened, go]);
+
+  const save = () =>
+    run(async () => {
+      if (!file || !plan) return;
+      let license = same;
+      if (!license)
+        license = await ipc.licenseAdd(
+          { ...tripoTerms(plan), terms_captured_at: proof ? Date.now() : null },
+          proof?.token ?? null,
+          [],
+        );
+      else if (proof && !license.proof_hash)
+        await ipc.licenseProve(license.id, proof.token);
+      setJobId(
+        await ipc.handoffReceive(file.token, {
+          handoff_id: sent,
+          plan,
+          model: model.trim() || null,
+          made_on: madeOn,
+          license_id: license.id,
+        }),
+      );
+    });
+  return (
+    <Dialog title="받은 모델 넣기" onClose={props.onClose}>
+      <div className="space-y-4">
+        {set.handoffs.length > 1 && (
+          <Choice
+            label="어떤 그림을 올렸나요?"
+            value={sent}
+            options={Object.fromEntries(
+              set.handoffs.map((h) => [h.id, sentText(h)]),
+            )}
+            onChange={setSent}
+          />
+        )}
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            className="btn"
+            onClick={() =>
+              run(async () => setFile((await ipc.pickImport(false)) ?? file))
+            }
+          >
+            모델 파일 고르기
+          </button>
+          <span className="min-w-0 truncate text-soft">
+            {file?.names.join(", ") ?? "Tripo에서 내려받은 GLB나 FBX"}
+          </span>
+        </div>
+        <Choice
+          label="어떤 요금제로 만들었나요?"
+          value={plan}
+          options={PLANS}
+          onChange={setPlan}
+        />
+        {plan === "free" && (
+          <p className="text-warn">
+            무료로 만든 모델은 상업용으로 내보낼 수 없습니다. 나중에 구독해도
+            바뀌지 않습니다.
+          </p>
+        )}
+        {plan === "paid_public" && (
+          <p className="text-warn">
+            공개로 만든 모델을 상업용으로 써도 되는지는 확인하지 못했습니다.
+            상업용으로 쓰려면 비공개로 만드세요.
+          </p>
+        )}
+        {plan === "paid_private" &&
+          (same?.proof_hash ? (
+            <p className="text-soft">오늘 넣은 약관 사본을 함께 씁니다.</p>
+          ) : (
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() =>
+                    run(async () => setProof((await ipc.pickFiles()) ?? proof))
+                  }
+                >
+                  약관 PDF 고르기
+                </button>
+                <span className="min-w-0 truncate text-soft">
+                  {proof?.names[0] ?? "나중에 넣어도 됩니다"}
+                </span>
+              </div>
+              <p className="select-text text-soft">
+                {TRIPO_TERMS} 를 브라우저에서 열어 PDF로 저장하세요. 넣기 전에는
+                상업용으로 내보낼 수 없습니다.
+              </p>
+            </div>
+          ))}
+        <TextField
+          label="만든 날"
+          type="date"
+          value={madeOn}
+          onChange={setMadeOn}
+        />
+        <TextField
+          label="Tripo에서 고른 모델 (몰라도 됩니다)"
+          placeholder="P2.0, H3.5 등"
+          value={model}
+          onChange={setModel}
+        />
+        <ErrorBox error={error ?? failed?.error ?? licenses.error} />
+        <button
+          type="button"
+          className="btn btn-go"
+          disabled={
+            busy || working || !file || !plan || !madeOn || !licenses.data
+          }
+          onClick={save}
+        >
+          {working ? "넣는 중" : "모델 넣기"}
+        </button>
+      </div>
+    </Dialog>
   );
 }
 

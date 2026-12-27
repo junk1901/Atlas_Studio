@@ -152,7 +152,7 @@ T3A-01~13을 구현했고 결과는 [phase3.md](verification/phase3.md)에 있�
 | T3B-09 | (보류, ADR-0013) Meshy v2 어댑터 | T3B-07 | adapters::provider::meshy | M | REQ-M18-08 |
 | T3B-11 | 제작 방식 벤치마크 실행 | T3B-13, T3A-04, 비용 승인 | docs/benchmarks/ 결과 | M | REQ-M20-07 |
 | T3B-12 | 파이프라인 A–D 템플릿 | T3B-05, T3B-13 | templates/A–D.json | S | REQ-M17-07 |
-| T3B-13 | 구독 서비스 자료 묶음과 결과 받기 | T3B-06 | workflow::handoff, adapters::service::spec | S | REQ-M18-10, REQ-M22-04 |
+| T3B-13 | 구독 서비스 자료 묶음과 결과 받기 | T3B-06 | workflow::handoff, storage::handoff, 스키마 6 | S | REQ-M18-10, REQ-M22-04 |
 
 T3B-10은 비워 둔 번호다. Rodin 어댑터가 필요하다고 벤치마크에서 확인되면 이 번호로 추가한다.
 

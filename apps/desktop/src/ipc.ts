@@ -19,6 +19,8 @@ import type { ExportUsage } from "./bindings/ExportUsage";
 import type { Finding } from "./bindings/Finding";
 import type { GeneratePrice } from "./bindings/GeneratePrice";
 import type { GenerateRequest } from "./bindings/GenerateRequest";
+import type { HandoffFolder } from "./bindings/HandoffFolder";
+import type { HandoffResult } from "./bindings/HandoffResult";
 import type { ImportOptions } from "./bindings/ImportOptions";
 import type { Job } from "./bindings/Job";
 import type { JobEvent } from "./bindings/JobEvent";
@@ -124,6 +126,14 @@ export const ipc = {
   /** 맞춘 묶음의 그림이 쓸 만한지, 서로 맞는지 본다. */
   referenceCheck: (id: string) =>
     call<ReferenceCheck>("reference_check", { id }),
+  /** 올릴 그림과 안내 글을 폴더에 넣는다. 폴더를 고르지 않으면 null이다. */
+  handoffExport: (setId: string) =>
+    call<HandoffFolder | null>("handoff_export", { setId }),
+  /** 받은 모델을 올린 그림에 이어 등록한다. */
+  handoffReceive: (token: string, result: HandoffResult) =>
+    call<string>("handoff_receive", { token, result }),
+  licenseProve: (licenseId: string, proof: string) =>
+    call<null>("license_prove", { licenseId, proof }),
   referenceDelete: (id: string, deleted: boolean) =>
     call<null>("reference_delete", { id, deleted }),
   settingsGet: () => call<SettingsView>("settings_get"),

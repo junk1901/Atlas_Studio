@@ -3,6 +3,7 @@
 pub mod asset;
 mod blob;
 pub mod export;
+pub mod handoff;
 pub mod job;
 mod library;
 pub mod license;

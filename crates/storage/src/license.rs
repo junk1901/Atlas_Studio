@@ -56,6 +56,23 @@ pub fn create(db: &Connection, t: &LicenseTerms, proof_hash: Option<&str>) -> Re
     Ok(db.query_row(&format!("{SELECT} WHERE l.id = ?1"), [&id], from_row)?)
 }
 
+/// 증빙이 없는 기록에 사본을 넣고, 그 기록을 쓰는 모든 에셋의 권리를 다시 정한다.
+pub fn prove(db: &Connection, id: &str, proof_hash: &str) -> Result<()> {
+    expect_one(
+        db.execute(
+            "UPDATE license_record SET proof_blob = ?2, terms_captured_at = ?3
+             WHERE id = ?1 AND proof_blob IS NULL",
+            params![id, proof_hash, now_ms()],
+        )?,
+        id,
+    )?;
+    let assets: Vec<String> = db
+        .prepare("SELECT asset_id FROM asset_license WHERE license_id = ?1")?
+        .query_map([id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    assets.iter().try_for_each(|asset| refresh(db, asset))
+}
+
 pub fn list(db: &Connection) -> Result<Vec<License>> {
     let mut q = db.prepare(&format!("{SELECT} ORDER BY l.id"))?;
     Ok(q.query_map([], from_row)?
