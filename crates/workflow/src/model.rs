@@ -85,6 +85,7 @@ pub fn normalize(
             options.blender = Some(tool::probe(ToolKind::Blender, &blender.exe)?);
             let Made { glb: made, seen } = through(lib, &from, &bytes, blender, item)?;
             options.lost = seen.lost;
+            options.skipped = seen.skipped;
             let glb = mesh::normalize(&made, &options)?.unwrap_or(made);
             (glb, format!("{}.glb", stem(&from.file_name)))
         }
@@ -139,7 +140,7 @@ pub fn fit_and_render(
         let op = r.recipe.as_ref().and_then(|r| Some(&r.nodes.first()?.op));
         // 어느 버전의 Blender로 바꿨고 무엇이 빠졌는지는 따지지 않는다.
         let made = matches!(op, Some(Op::ModelNormalize(o))
-            if ModelNormalize { blender: None, lost: vec![], ..o.clone() } == *fit);
+            if ModelNormalize { blender: None, lost: vec![], skipped: vec![], ..o.clone() } == *fit);
         made && r.parent_id.as_ref() == Some(&from.id)
     };
     let made = lib.read(|c| revision::list(c, &from.asset_id))?;
@@ -483,6 +484,15 @@ pub fn check(lib: &Library, revision_id: &str, project_id: &str) -> Result<Vec<F
     .unwrap_or_else(|e| vec![check_failed(&e)]);
     if let Some(Op::ModelNormalize(made)) = model.recipe.as_ref().map(|r| &r.nodes[0].op) {
         found.extend(lost(&made.lost));
+        if !made.skipped.is_empty() {
+            found.push(Finding {
+                rule_id: "model.skipped".into(),
+                rule_version: 1,
+                severity: Severity::Warn,
+                message: format!("그대로 옮기지 않은 것: {}", made.skipped.join(", ")),
+                evidence: serde_json::json!({ "skipped": made.skipped }),
+            });
+        }
     }
     let both = from.zip(model.model);
     found.extend(both.and_then(|(from, to)| changed(&from, &to)));
@@ -566,6 +576,7 @@ pub(crate) mod tests {
         center: true,
         blender: None,
         lost: vec![],
+        skipped: vec![],
     };
 
     fn robot(name: &str) -> Vec<u8> {

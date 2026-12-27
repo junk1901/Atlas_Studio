@@ -326,6 +326,7 @@ impl JobSpec {
             options: ModelNormalize {
                 blender: None,
                 lost: vec![],
+                skipped: vec![],
                 ..options
             },
             blender,
@@ -393,6 +394,7 @@ impl JobSpec {
             fit: fit.map(|to| ModelNormalize {
                 blender: None,
                 lost: vec![],
+                skipped: vec![],
                 ..to
             }),
         })

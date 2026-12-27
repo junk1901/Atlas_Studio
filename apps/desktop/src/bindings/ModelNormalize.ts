@@ -4,6 +4,7 @@ import type { UpAxis } from "./UpAxis";
 /**
  * 모델을 표준 좌표(m, +Y가 위, +Z가 앞, 바닥이 0)로 맞춘 GLB로 만든다. 파일의 1이 `scale`m이고,
  * 세운 다음 위에서 보아 시계 반대 방향으로 `turn`도 돌린다. `center`면 바닥의 가운데를 원점으로 옮긴다.
- * `blender`는 GLB로 바꿀 때 쓴 버전이고, 처음부터 GLB였으면 없다. `lost`는 BLEND 밖에 있어 빠진 그림의 이름이다.
+ * `blender`는 GLB로 바꿀 때 쓴 버전이고, 처음부터 GLB였으면 없다. `lost`는 BLEND 밖에 있어 빠진 그림의 이름이고,
+ * `skipped`는 그대로 옮기지 않고 빼거나 바꾼 것이다.
  */
-export type ModelNormalize = { scale: number, up: UpAxis, turn: number, center: boolean, blender: string | null, lost?: Array<string>, };
+export type ModelNormalize = { scale: number, up: UpAxis, turn: number, center: boolean, blender: string | null, lost?: Array<string>, skipped?: Array<string>, };

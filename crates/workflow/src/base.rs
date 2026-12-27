@@ -47,6 +47,7 @@ mod tests {
         center: false,
         blender: None,
         lost: vec![],
+        skipped: vec![],
     };
 
     fn robot(name: &str) -> Vec<u8> {
@@ -224,7 +225,7 @@ mod tests {
         );
 
         let names = [
-            "body", "plain", "outside", "network", "linked", "face", "smooth",
+            "body", "plain", "outside", "network", "linked", "face", "merged", "posed", "controls",
         ];
         let files = names.map(|name| {
             let name = format!("{name}.blend");
@@ -236,14 +237,15 @@ mod tests {
         let (lib, item, blender) = (&env.lib, env.item(), &blender);
         let run = |f: &String| normalize(lib, f, &KEEP, Some(blender), &item);
         let run = &run;
-        let mut made = std::thread::scope(|s| {
-            let all: Vec<_> = files.iter().map(|f| s.spawn(move || run(f))).collect();
-            let all = all.into_iter().map(|t| t.join().unwrap());
-            names
-                .into_iter()
-                .zip(all)
-                .collect::<std::collections::HashMap<_, _>>()
+        // Blender를 한꺼번에 너무 많이 켜면 느려져 제한 시간을 넘긴다.
+        let all = files.chunks(5).flat_map(|some| {
+            std::thread::scope(|s| {
+                let all: Vec<_> = some.iter().map(|f| s.spawn(move || run(f))).collect();
+                let all = all.into_iter().map(|t| t.join().unwrap());
+                all.collect::<Vec<_>>()
+            })
         });
+        let mut made: std::collections::HashMap<_, _> = names.into_iter().zip(all).collect();
         let mut to_glb = |name: &str| made.remove(name).unwrap();
         let lost = |id: &str| {
             let found = check(&env.lib, id, &env.project).unwrap();
@@ -274,15 +276,68 @@ mod tests {
             "스크립트가 돌았다"
         );
 
-        // 표정이 있으면 부드럽게 하는 것만 빼고 바꾼다. 나눈 점마다 표정을 새로 만들 수는 없다.
-        let id = to_glb("smooth").unwrap();
-        let bytes = env
-            .lib
-            .read_blob(&env.lib.read(|c| revision::get(c, &id)).unwrap().hash)
-            .unwrap();
-        assert!(String::from_utf8_lossy(&bytes).contains(r#""targetNames":["\uc6c3\uc74c"]"#));
+        // 모디파이어를 적용해도 표정과 표정을 움직이는 드라이버가 남는다.
+        let gltf = |id: &str| {
+            let hash = env.lib.read(|c| revision::get(c, id)).unwrap().hash;
+            let bytes = env.lib.read_blob(&hash).unwrap();
+            let size = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+            let json: serde_json::Value = serde_json::from_slice(&bytes[20..20 + size]).unwrap();
+            json
+        };
+        let range = |v: &serde_json::Value, at: &serde_json::Value| {
+            let a = &v["accessors"][at.as_u64().unwrap() as usize];
+            ["min", "max"].map(|end| {
+                let end = a[end].as_array().unwrap();
+                let end = end
+                    .iter()
+                    .map(|n| (n.as_f64().unwrap() * 1e3).round() / 1e3);
+                end.collect::<Vec<_>>()
+            })
+        };
+        let v = gltf(&to_glb("face").unwrap());
+        let mesh = &v["meshes"][0];
+        assert_eq!(mesh["extras"]["targetNames"][0], "웃음");
+        let part = &mesh["primitives"][0];
+        let whole = [vec![-0.5, 0.0, -0.2], vec![0.5, 1.7, 0.2]];
+        assert_eq!(range(&v, &part["attributes"]["POSITION"]), whole);
+        let smile = range(&v, &part["targets"][0]["POSITION"]);
+        assert_eq!(smile, [vec![-0.3, 0.0, 0.0], vec![0.3, 0.0, 0.0]]);
+        let moved = v["animations"][0]["channels"].as_array().unwrap();
+        assert!(moved.iter().any(|c| c["target"]["path"] == "weights"));
+
+        // 숨긴 도우미로 다듬은 모양도 남고, 자세를 취한 채 저장했어도 기본 자세에서 뽑는다.
+        let v = gltf(&to_glb("posed").unwrap());
+        let part = &v["meshes"][0]["primitives"][0];
+        let wide = [vec![-1.0, 0.0, -0.2], vec![1.0, 1.7, 0.2]];
+        assert_eq!(range(&v, &part["attributes"]["POSITION"]), wide);
+
+        // 조종용 뼈가 더 많으면 몸을 움직이는 뼈만 남기고, 한 프레임뿐인 포즈는 빼고, 줄어든 것을 알린다.
+        let id = to_glb("controls").unwrap();
         let made = env.lib.read(|c| revision::get(c, &id)).unwrap().model;
-        assert_eq!(made.unwrap().triangles, 10);
+        assert_eq!(made.unwrap().bones, 2);
+        let said = lost(&id);
+        let what = "조종용 뼈 3개, 한 프레임뿐인 포즈 1개, 계산으로 내는 색 1개, 높이 그림 1개";
+        assert!(said.iter().any(|m| m.contains(what)), "{said:?}");
+
+        // 계산으로 내는 색은 대표 색으로 바꾸고, 그림이 있는 재질은 건드리지 않는다.
+        let v = gltf(&id);
+        let nodes = v["nodes"].as_array().unwrap();
+        let teeth = nodes.iter().find(|n| n["name"] == "이").unwrap();
+        assert!(teeth["skin"].is_u64(), "뼈를 따라가지 않는다: {teeth}");
+        let material = |name: &str| {
+            let all = v["materials"].as_array().unwrap();
+            all.iter().find(|m| m["name"] == name).unwrap().clone()
+        };
+        let paint = |name: &str| material(name)["pbrMetallicRoughness"].clone();
+        assert!(material("계산")["normalTexture"].is_null());
+        assert!(material("방향")["normalTexture"].is_object());
+        let color = paint("계산")["baseColorFactor"].as_array().unwrap().clone();
+        let color = color
+            .iter()
+            .map(|c| (c.as_f64().unwrap() * 1e3).round() / 1e3);
+        assert_eq!(color.collect::<Vec<_>>(), [0.1, 0.2, 0.3, 1.0]);
+        let skin = paint("살");
+        assert!(skin["baseColorTexture"].is_object() && skin["baseColorFactor"].is_null());
 
         // 이 PC에 있는 그림도 끌어오지 않고, 무엇이 빠졌는지 알린다.
         let id = to_glb("outside").unwrap();
@@ -299,7 +354,7 @@ mod tests {
         for (name, why) in [
             ("network", "다른 컴퓨터"),
             ("linked", "다른 BLEND"),
-            ("face", "셰이프 키"),
+            ("merged", "웃음"),
         ] {
             let e = to_glb(name).unwrap_err();
             assert!(

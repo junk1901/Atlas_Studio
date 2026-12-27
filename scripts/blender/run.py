@@ -15,6 +15,7 @@ from pathlib import Path
 import bpy
 import numpy
 from mathutils import Matrix
+from mathutils.kdtree import KDTree
 
 SCHEMA = "asset-studio/blender-job@1"
 FPS = (24, 25, 30, 50, 60, 120)
@@ -122,44 +123,111 @@ def open_blend(path):
     for cache in list(bpy.data.cache_files):
         bpy.data.cache_files.remove(cache)
     # 뼈대는 숨겨 두고 쓰는 일이 많다. 자식이 있는 것을 지우면 자식이 움직인다.
-    for shape in list(bpy.context.scene.objects):
-        if not (shape.visible_get() or shape.type == "ARMATURE" or shape.children):
-            bpy.data.objects.remove(shape)
-    shapes = [o for o in bpy.context.scene.objects if o.type == "MESH"]
+    hidden = [
+        o
+        for o in bpy.context.scene.objects
+        if not (o.visible_get() or o.type == "ARMATURE" or o.children)
+    ]
+    shapes = [o for o in bpy.context.scene.objects if o.type == "MESH" and o not in hidden]
     if not shapes:
         raise ValueError("화면에 보이는 메시가 없습니다")
+    # 뼈를 따라다니는 도우미가 있어 기본 자세에서 적용한다.
+    rigs = [(rig, rig.pose_position) for rig in bpy.data.armatures]
+    for rig, _ in rigs:
+        rig.pose_position = "REST"
     for shape in shapes:
         bake_modifiers(shape)
+    for rig, pose in rigs:
+        rig.pose_position = pose
+    # 숨긴 도우미가 모양을 다듬기도 하므로 다 적용한 뒤에 지운다.
+    for shape in hidden:
+        bpy.data.objects.remove(shape)
     return lost
 
 
 def bake_modifiers(shape):
-    """대칭처럼 모양을 만드는 모디파이어를 적용한다. 뼈의 움직임은 남긴다."""
-    if shape.data.shape_keys:
-        # 부드럽게 보이게 할 뿐이라 빼도 모양과 표정이 남는다. MULTIRES는 조각한 모양이 있어 남긴다.
-        for m in [m for m in shape.modifiers if m.type == "SUBSURF"]:
-            shape.modifiers.remove(m)
+    """대칭처럼 모양을 만드는 모디파이어를 적용한다. 뼈의 움직임과 표정은 남긴다."""
     mine = [m for m in shape.modifiers if m.type != "ARMATURE"]
     if not any(m.show_viewport for m in mine):
         return
-    if shape.data.shape_keys:
-        raise ValueError(
-            f"'{shape.name}'에 표정(셰이프 키)과 적용하지 않은 모디파이어가 함께 있습니다. "
-            "Blender에서 모디파이어를 적용한 뒤 다시 가져와 주세요"
-        )
     bones = [(m, m.show_viewport) for m in shape.modifiers if m.type == "ARMATURE"]
     for m, _ in bones:
         m.show_viewport = False
-    graph = bpy.context.evaluated_depsgraph_get()
-    made = bpy.data.meshes.new_from_object(
-        shape.evaluated_get(graph), preserve_all_data_layers=True, depsgraph=graph
-    )
+
+    def bake():
+        graph = bpy.context.evaluated_depsgraph_get()
+        return bpy.data.meshes.new_from_object(
+            shape.evaluated_get(graph), preserve_all_data_layers=True, depsgraph=graph
+        )
+
+    old = shape.data.shape_keys
+    faces = []
+    if old:
+        # 표정을 하나씩만 켜고 모디파이어를 적용한 모양을 뜬다.
+        shape.show_only_shape_key = True
+        for i, key in enumerate(old.key_blocks):
+            shape.active_shape_key_index = i
+            mesh = bake()
+            at = numpy.empty(len(mesh.vertices) * 3, numpy.float32)
+            mesh.vertices.foreach_get("co", at)
+            bpy.data.meshes.remove(mesh)
+            if faces and len(faces[0]) != len(at):
+                raise ValueError(
+                    f"'{shape.name}'의 표정 '{key.name}'에 모디파이어를 적용하면 점의 수가 "
+                    "달라져 옮길 수 없습니다. Blender에서 이 표정을 지운 뒤 다시 가져와 주세요"
+                )
+            faces.append(at)
+        shape.active_shape_key_index = 0
+    made = bake()
+    leads = [m.target for m in mine if m.type == "SURFACE_DEFORM" and m.show_viewport and m.target]
     for m in mine:
         shape.modifiers.remove(m)
     made.name = shape.data.name
     shape.data = made
+    if old:
+        shape.show_only_shape_key = False
+        for key, at in zip(old.key_blocks, faces):
+            new = shape.shape_key_add(name=key.name, from_mix=False)
+            new.data.foreach_set("co", at)
+            new.slider_min, new.slider_max = key.slider_min, key.slider_max
+            new.value, new.mute = key.value, key.mute
+        for key in old.key_blocks:
+            new = made.shape_keys.key_blocks
+            new[key.name].relative_key = new[key.relative_key.name]
+        if had := old.animation_data:
+            now = made.shape_keys.animation_data_create()
+            if had.action:
+                now.action, now.action_slot = had.action, had.action_slot
+            for driver in had.drivers:
+                now.drivers.from_existing(src_driver=driver)
     for m, seen in bones:
         m.show_viewport = seen
+    if leads and not bones:
+        follow(shape, leads[0])
+
+
+def follow(shape, lead):
+    """뼈가 아니라 뼈로 움직이는 다른 메시를 따라가던 것에 가장 가까운 점의 뼈 가중치를 준다."""
+    rig = next((m.object for m in lead.modifiers if m.type == "ARMATURE" and m.object), None)
+    if not rig:
+        return
+    seen = lead.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    mesh = seen.to_mesh()
+    near = KDTree(len(mesh.vertices))
+    for v in mesh.vertices:
+        near.insert(seen.matrix_world @ v.co, v.index)
+    near.balance()
+    names = [g.name for g in lead.vertex_groups]
+    shape.vertex_groups.clear()
+    for v in shape.data.vertices:
+        _, at, _ = near.find(shape.matrix_world @ v.co)
+        for g in mesh.vertices[at].groups if at is not None else ():
+            name = names[g.group]
+            if name in rig.data.bones:
+                group = shape.vertex_groups.get(name) or shape.vertex_groups.new(name=name)
+                group.add([v.index], g.weight, "REPLACE")
+    seen.to_mesh_clear()
+    shape.modifiers.new("Armature", "ARMATURE").object = rig
 
 
 def curves():
@@ -202,6 +270,78 @@ def fit_frames():
     render.fps, render.fps_base = fps, 1
 
 
+def computed_color(material):
+    """색을 그림이나 값 하나가 아니라 계산으로 내는 재질인지."""
+    tree = material.node_tree
+    ends = [n for n in tree.nodes if n.type == "OUTPUT_MATERIAL" and n.is_active_output] if tree else []
+    links = ends[0].inputs["Surface"].links if ends else []
+    if not links or links[0].from_node.type != "BSDF_PRINCIPLED":
+        return bool(links) and links[0].from_node.type == "GROUP"
+    color = links[0].from_node.inputs["Base Color"]
+    plain = ("RGB", "REROUTE", "ATTRIBUTE", "VERTEX_COLOR")
+    return color.is_linked and color.links[0].from_node.type not in plain
+
+
+def is_normal_map(scene, body, texture):
+    """표면 방향 그림은 파란빛이 뚜렷하다. Blender는 범프에 넣은 높이 그림도 표면 방향 그림이라고 내보낸다."""
+    index = scene["textures"][texture["index"]].get("source")
+    view = scene["images"][index].get("bufferView") if index is not None else None
+    if view is None:
+        return True
+    view = scene["bufferViews"][view]
+    data = body[view.get("byteOffset", 0) :][: view["byteLength"]]
+    image = bpy.data.images.new("확인", 1, 1)
+    image.pack(data=data, data_len=len(data))
+    image.source = "FILE"
+    pixels = numpy.empty(len(image.pixels), numpy.float32)
+    image.pixels.foreach_get(pixels)
+    bpy.data.images.remove(image)
+    if not len(pixels):
+        return True
+    red, green, blue = pixels.reshape(-1, 4).mean(0)[:3]
+    return blue > max(red, green) + 0.1
+
+
+def fix_materials(path):
+    """GLB는 계산을 담지 못해 엉뚱한 색이 나간다. 그림 없이 나간 것을 Blender 화면의 대표 색으로 바꾸고,
+    표면 방향 그림이 아닌 것을 뗀다. 바꾼 재질의 수를 (색, 높이 그림)으로 돌려준다."""
+    glb = path.read_bytes()
+    end = 20 + int.from_bytes(glb[12:16], "little")
+    scene, changed, bumps, known = json.loads(glb[20:end]), 0, 0, {}
+    # 정점에 칠한 색은 재질의 색과 곱해진다.
+    parts = [p for m in scene.get("meshes", []) for p in m["primitives"]]
+    painted = {p.get("material") for p in parts if "COLOR_0" in p["attributes"]}
+    for i, made in enumerate(scene.get("materials", [])):
+        coat = made.get("extensions", {}).get("KHR_materials_clearcoat", {})
+        wrong = 0
+        for holder, key in ((made, "normalTexture"), (coat, "clearcoatNormalTexture")):
+            if key not in holder:
+                continue
+            source = scene["textures"][holder[key]["index"]].get("source")
+            if source not in known:
+                known[source] = is_normal_map(scene, glb[end + 8 :], holder[key])
+            if not known[source]:
+                del holder[key]
+                wrong = 1
+        bumps += wrong
+        material = bpy.data.materials.get(made.get("name", ""))
+        look = made.get("pbrMetallicRoughness") or {"metallicFactor": 0}
+        if not material or i in painted or "baseColorTexture" in look or not computed_color(material):
+            continue
+        changed += 1
+        color = list(material.diffuse_color)[:3]
+        # 정하지 않은 대표 색은 0.8이다.
+        if any(abs(c - 0.8) > 0.001 for c in color):
+            alpha = look.get("baseColorFactor", [1])[-1]
+            made["pbrMetallicRoughness"] = {**look, "baseColorFactor": [*color, alpha]}
+    text = json.dumps(scene, ensure_ascii=False, separators=(",", ":")).encode()
+    text += b" " * (-len(text) % 4)
+    size = 20 + len(text) + len(glb) - end
+    head = glb[:8] + size.to_bytes(4, "little") + len(text).to_bytes(4, "little") + glb[16:20]
+    path.write_bytes(head + text + glb[end:])
+    return changed, bumps
+
+
 def convert(folder, input, output):
     """모델을 GLB로 바꾸고, Blender가 읽은 것을 센다."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -220,14 +360,33 @@ def convert(folder, input, output):
         "clips": sorted(a.name for a in bpy.data.actions),
         "lost": lost,
     }
+    game_bones, skipped = False, []
+    if input.endswith(".blend"):
+        # 손으로 잡고 움직이는 조종용 뼈가 더 많으면 몸을 움직이는 뼈만 내보낸다. 뼈가 수천 개면 끝나지 않는다.
+        moving = sum(b.use_deform for a in bpy.data.armatures for b in a.bones)
+        game_bones = 0 < moving < seen["bones"] - moving
+        if game_bones:
+            skipped.append(f"조종용 뼈 {seen['bones'] - moving}개")
+        # 한 프레임뿐인 것은 움직임이 아니라 모아 둔 포즈다.
+        poses = [a for a in bpy.data.actions if a.frame_range[0] == a.frame_range[1]]
+        if poses:
+            skipped.append(f"한 프레임뿐인 포즈 {len(poses)}개")
+        bpy.data.batch_remove(poses)
     bpy.ops.export_scene.gltf(
         filepath=str(folder / output),
+        export_def_bones=game_bones,
+        # 재질이 쓰지 않는 정점 색이 있으면 흰색을 하나 더 만들어 넣는다.
+        export_all_vertex_colors=not input.endswith(".blend"),
         export_format="GLB",
         use_active_scene=True,
         export_animation_mode="ACTIONS",
         export_anim_slide_to_zero=True,
     )
-    return {"seen": seen}
+    if input.endswith(".blend"):
+        colors, bumps = fix_materials(folder / output)
+        skipped += [f"계산으로 내는 색 {colors}개"] * bool(colors)
+        skipped += [f"높이 그림 {bumps}개"] * bool(bumps)
+    return {"seen": {**seen, "skipped": skipped}}
 
 
 def points():

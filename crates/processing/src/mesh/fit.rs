@@ -140,6 +140,7 @@ mod tests {
         center: true,
         blender: None,
         lost: vec![],
+        skipped: vec![],
     };
 
     /// 점 네 개로 된 모델. 코가 앞(+Z)으로 나와 있어 어디를 보는지 알 수 있다.

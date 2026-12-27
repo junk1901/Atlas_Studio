@@ -34,6 +34,9 @@ pub struct Seen {
     /// BLEND 밖에 있어 뺀 그림의 이름.
     #[serde(default)]
     pub lost: Vec<String>,
+    /// BLEND에서 그대로 옮기지 않고 빼거나 바꾼 것.
+    #[serde(default)]
+    pub skipped: Vec<String>,
 }
 
 #[derive(Debug)]
