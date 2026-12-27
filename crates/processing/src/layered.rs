@@ -5,11 +5,11 @@ use aseprite_loader::{
     loader::{AsepriteFile, LayerSelection},
 };
 use image::RgbaImage;
-use studio_core::{AppError, ErrorCode, Result, SheetTag};
+use studio_core::{AppError, ErrorCode, Result, SheetTag, TagDirection};
 
 use crate::{
     Limits,
-    anim::shown_ms,
+    anim::TOO_SHORT_MS,
     atlas::Frame,
     decode::{Decoded, to_srgb},
 };
@@ -87,8 +87,8 @@ impl<'a> Ase<'a> {
             }
         }
         for tag in &file.tags {
-            if !matches!(tag.direction, AnimationDirection::Forward) {
-                ignored.push(format!("{}: 거꾸로 또는 왕복 재생", tag.name));
+            if let AnimationDirection::Unknown(way) = tag.direction {
+                ignored.push(format!("{}: 알 수 없는 재생 방향 {way:?}", tag.name));
             }
         }
         let (pw, ph) = (file.file.header.pixel_width, file.file.header.pixel_height);
@@ -175,7 +175,11 @@ pub(crate) fn ase_frames(bytes: &[u8], limits: &Limits) -> Result<(Vec<Frame>, V
         .map(|i| {
             Ok(Frame {
                 name: String::new(),
-                duration_ms: shown_ms(ase.file.frames[i].duration.into()),
+                // 브라우저의 규칙을 따르는 GIF와 달리 짧은 시간도 적힌 그대로다.
+                duration_ms: match ase.file.frames[i].duration {
+                    0 => TOO_SHORT_MS,
+                    ms => ms.into(),
+                },
                 image: ase.frame(i)?,
             })
         })
@@ -189,6 +193,14 @@ pub(crate) fn ase_frames(bytes: &[u8], limits: &Limits) -> Result<(Vec<Frame>, V
             name: t.name.clone(),
             from: u32::from(*t.range.start()).min(last),
             to: u32::from(*t.range.end()).min(last),
+            direction: match t.direction {
+                AnimationDirection::Reverse => TagDirection::Reverse,
+                AnimationDirection::PingPong => TagDirection::PingPong,
+                AnimationDirection::PingPongReverse => TagDirection::PingPongReverse,
+                AnimationDirection::Forward | AnimationDirection::Unknown(_) => {
+                    TagDirection::Forward
+                }
+            },
         })
         .filter(|t| t.from <= t.to)
         .collect();
@@ -202,7 +214,7 @@ pub(crate) fn is_ase(bytes: &[u8]) -> bool {
 
 /// ASE와 PSD 머리말에 적힌 크기.
 pub(crate) fn header_size(head: &[u8]) -> Option<(u32, u32)> {
-    if head.get(4..6) == Some(b"\xE0\xA5") {
+    if is_ase(head) {
         let side = |at: usize| Some(u32::from(u16::from_le_bytes(*head[at..].first_chunk()?)));
         return Some((side(8)?, side(10)?));
     }
@@ -552,21 +564,22 @@ pub(crate) mod tests {
         assert_eq!(counts, [Some(2), Some(3), Some(2)]);
         assert_eq!(p.meta["animated"], true);
         let codes: Vec<_> = p.warnings.iter().map(|w| w.code).collect();
-        assert_eq!(
-            codes,
-            [ErrorCode::AnimationIgnored, ErrorCode::PartlySupported]
-        );
-        let ignored = p.warnings[1].detail.as_deref().unwrap();
-        assert!(ignored.contains("walk: 거꾸로 또는 왕복"), "{ignored}");
+        assert_eq!(codes, [ErrorCode::AnimationIgnored]);
 
         let (frames, tags) = anim::frames(&bytes, &limits).unwrap();
         let times: Vec<_> = frames.iter().map(|f| f.duration_ms).collect();
         assert_eq!(times, [120, 100]);
         let tags: Vec<_> = tags
             .iter()
-            .map(|t| (t.name.as_str(), t.from, t.to))
+            .map(|t| (t.name.as_str(), t.from, t.to, t.direction))
             .collect();
-        assert_eq!(tags, [("idle", 0, 0), ("walk", 0, 1)]);
+        assert_eq!(
+            tags,
+            [
+                ("idle", 0, 0, TagDirection::Forward),
+                ("walk", 0, 1, TagDirection::PingPong)
+            ]
+        );
         // 셀의 불투명도 50%로 겹치고, 캔버스 밖은 잘리고, 숨긴 그룹의 그림은 나오지 않는다.
         let first = &frames[0].image;
         let mixed = first.get_pixel(0, 0).0;
@@ -746,6 +759,33 @@ pub(crate) mod tests {
         assert_eq!(row, [5, 5, 5, 6, 7, 9, 9]);
         assert!(unpack_row(&[0xFE, 5], &mut row).is_err());
         assert!(unpack_row(&[0x81, 5], &mut row).is_err(), "줄보다 길다");
+    }
+
+    #[test]
+    fn ase_times_are_kept_as_written() {
+        let one = |ms| {
+            (
+                ms,
+                vec![layer("가", 1, 0, 0, 0, 255), cel(0, (0, 0), 255, 0, 4, RED)],
+            )
+        };
+        let bytes = ase_file(&[one(10), one(1), one(250), one(0)]);
+        let (frames, _) = anim::frames(&bytes, &Limits::default()).unwrap();
+        let times: Vec<_> = frames.iter().map(|f| f.duration_ms).collect();
+        assert_eq!(times, [10, 1, 250, 100], "시간이 없는 것만 채운다");
+    }
+
+    #[test]
+    fn a_sound_is_not_an_ase_file() {
+        // 길이가 0xA5E0인 WAV는 ASE의 표시와 같은 자리에 같은 바이트가 있다.
+        let mut wav = b"RIFF\xE0\xA5\0\0WAVEfmt ".to_vec();
+        wav.resize(42_472, 0);
+        for len in [160, wav.len()] {
+            let p = probe(&wav[..len], "종소리.wav", &Limits::default());
+            assert_eq!(p.format, "wav");
+        }
+        assert_eq!(header_size(&wav), None);
+        assert!(header_size(&sample_ase()).is_some());
     }
 
     #[test]

@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{AppError, ErrorCode, Result};
+use crate::{AppError, ErrorCode, Result, TagDirection};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
@@ -59,6 +59,9 @@ pub struct SheetTag {
     pub name: String,
     pub from: u32,
     pub to: u32,
+    /// 이 항목이 생기기 전에 저장한 시트에는 없다.
+    #[serde(default)]
+    pub direction: TagDirection,
 }
 
 impl SheetMeta {

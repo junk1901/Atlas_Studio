@@ -169,8 +169,9 @@ pub fn generate_start(
     request: GenerateRequest,
     approved_micros: u64,
 ) -> Result<String> {
-    s.services.connect(request.service)?;
+    let account = s.services.account(request.service)?;
     s.jobs()?.submit(&JobSpec::Generate {
+        account,
         project_id,
         category,
         request,

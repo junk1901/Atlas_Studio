@@ -271,6 +271,24 @@ function Detail(
     staleTime: 0,
     gcTime: 0,
   });
+  const pick = (id: string) => {
+    setPreview(null);
+    setSpot(null);
+    setMarked(null);
+    setAsked(null);
+    setFlat(false);
+    setTag(null);
+    setRight(id);
+    const model = revisions.find((r) => r.id === id)?.model;
+    if (model) setClip(model.clips.length ? 0 : null);
+  };
+  // 가장 새 결과를 보고 있었으면 그다음 결과도 저절로 연다. 옛 결과를 골라 보는 중이면 그대로 둔다.
+  const newest = useRef(row.revision_id);
+  useEffect(() => {
+    const before = newest.current;
+    newest.current = row.revision_id;
+    if (before !== row.revision_id && rightId === before) pick(row.revision_id);
+  });
   if (!right || !original) return null;
 
   const sound = isSound(original.format);
@@ -288,17 +306,6 @@ function Detail(
     spec &&
     rightShown.width === spec.canvas.width &&
     rightShown.height === spec.canvas.height;
-  const pick = (id: string) => {
-    setPreview(null);
-    setSpot(null);
-    setMarked(null);
-    setAsked(null);
-    setFlat(false);
-    setTag(null);
-    setRight(id);
-    const model = revisions.find((r) => r.id === id)?.model;
-    if (model) setClip(model.clips.length ? 0 : null);
-  };
   const measured = measuredText(right.recipe);
   const whole = !preview && right.recipe ? wholeOf(right.recipe) : null;
   const found = preview?.findings ?? findings.data ?? [];

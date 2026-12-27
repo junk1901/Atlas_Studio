@@ -37,12 +37,12 @@ fn service_url(service: Service) -> &'static str {
     }
 }
 
-/// 작업 하나를 실행한다. 앱이 꺼졌다 켜진 뒤에 다시 불러도 된다.
+/// 작업 하나를 실행한다. 앱이 꺼졌다 켜진 뒤에 다시 불러도 된다. `account`는 승인할 때 쓰던 키의 계정이다.
 pub fn run(
     lib: &Library,
     provider: &dyn Provider,
     (project_id, category): (&str, Category),
-    request: &GenerateRequest,
+    (request, account): (&GenerateRequest, &str),
     item: &Item,
 ) -> Result<String> {
     let node = item
@@ -56,19 +56,22 @@ pub fn run(
     let recent = call
         .submitted_at
         .is_some_and(|at| now_ms() - at < RECOVERABLE_MS);
+    let same = provider.account() == account;
+    // 사용자가 '다시'를 눌렀고, 서비스가 같은 계정의 같은 이름으로 온 요청을 한 번만 처리한다고 약속했다.
+    let again = call.state == PaidState::Unknown && provider.repeatable() && recent && same;
     let remote = match (call.state, &call.remote_id) {
         (PaidState::Running, Some(id)) => id.clone(),
-        (PaidState::Approved, _) => {
-            // 승인한 뒤에 값이 올랐으면 보내지 않는다.
+        (PaidState::Approved, _) if !same => {
+            return Err(AppError::new(ErrorCode::ApprovalNeeded)
+                .with_detail("API 키가 바뀌었습니다. 비용을 다시 확인하고 새로 승인해 주세요"));
+        }
+        (state, _) if state == PaidState::Approved || again => {
+            // 승인한 뒤에 값이 올랐으면 보내지 않는다. 앞의 요청이 닿지 않았다면 다시 보낼 때도 지금 값으로 청구된다.
             let now = provider.price(request)?.micros;
             if now > call.approved_micros {
                 return Err(ErrorCode::PriceChanged.into());
             }
             item.cancel.check()?;
-            submit(lib, provider, &call, request)?
-        }
-        // 사용자가 '다시'를 눌렀고, 서비스가 같은 이름의 요청을 한 번만 처리한다고 약속했다.
-        (PaidState::Unknown, _) if provider.repeatable() && recent => {
             submit(lib, provider, &call, request)?
         }
         (PaidState::Failed, _) => {
@@ -275,6 +278,9 @@ mod tests {
                 _ => Progress::Waiting,
             })
         }
+        fn account(&self) -> String {
+            "a".into()
+        }
         fn repeatable(&self) -> bool {
             self.1
         }
@@ -312,7 +318,7 @@ mod tests {
 
     fn go(env: &Env, p: &Simple, item: &Item) -> Result<String> {
         let at = (env.project.as_str(), Category::Character);
-        run(&env.lib, p, at, &request(), item)
+        run(&env.lib, p, at, (&request(), "a"), item)
     }
 
     fn state(env: &Env, item: &Item) -> PaidState {
@@ -354,7 +360,7 @@ mod tests {
             ..request()
         };
         let at = (env.project.as_str(), Category::Character);
-        let e = run(&env.lib, &p, at, &other, &item).unwrap_err();
+        let e = run(&env.lib, &p, at, (&other, "a"), &item).unwrap_err();
         assert_eq!(e.code, ErrorCode::ApprovalNeeded);
         assert_eq!(s.seen().len(), 0);
     }
@@ -446,6 +452,33 @@ mod tests {
             .collect();
         assert_eq!(keys.len(), 2);
         assert_eq!(keys[0], keys[1]);
+    }
+
+    #[test]
+    fn asking_again_checks_the_price_and_the_account_first() {
+        let env = Env::new();
+        let lost = server(|| None);
+        let item = approved(&env);
+        assert!(go(&env, &Simple(simple(&lost.url).0, true), &item).is_err());
+        assert_eq!(state(&env, &item), PaidState::Unknown);
+        // 처음 요청이 닿지 않았다면 지금 값으로 새로 청구된다.
+        let dear = Server::start(|_| Some((200, br#"{"micros":50001}"#.to_vec())));
+        let e = go(&env, &Simple(simple(&dear.url).0, true), &item).unwrap_err();
+        assert_eq!(e.code, ErrorCode::PriceChanged);
+        assert_eq!(dear.count("POST"), 0);
+        assert_eq!(state(&env, &item), PaidState::Unknown);
+        // 다른 계정은 앞의 요청을 모르므로 한 번 더 청구한다.
+        let s = server(accepts);
+        let p = Simple(simple(&s.url).0, true);
+        let at = (env.project.as_str(), Category::Character);
+        let e = run(&env.lib, &p, at, (&request(), "b"), &item).unwrap_err();
+        assert_eq!(e.code, ErrorCode::PaymentUnknown);
+        assert_eq!(s.seen().len(), 0);
+        // 아직 보내지 않은 승인도 다른 계정에는 쓰지 않는다.
+        let e = run(&env.lib, &p, at, (&request(), "b"), &approved(&env)).unwrap_err();
+        assert_eq!(e.code, ErrorCode::ApprovalNeeded);
+        assert_eq!(s.seen().len(), 0);
+        go(&env, &p, &item).unwrap();
     }
 
     #[test]

@@ -125,6 +125,15 @@ impl Span {
     }
 }
 
+/// 면이 쓰는 정점을 표시한다. 어느 면에도 쓰이지 않은 정점은 보이지 않는다.
+fn mark(used: &mut [bool], ids: impl Iterator<Item = u32>) {
+    for i in ids {
+        if let Some(used) = used.get_mut(i as usize) {
+            *used = true;
+        }
+    }
+}
+
 fn limited<'a>() -> ufbx::LoadOpts<'a> {
     let limit = || ufbx::AllocatorOpts {
         memory_limit: MAX_MEMORY,
@@ -201,7 +210,7 @@ fn open_ufbx(format: &str, bytes: &[u8], read: Read<'_>, shapes: bool) -> Result
     })
 }
 
-/// 모든 정점을 담는 상자. 지나는 길에 `shapes`의 정점이 놓인 자리도 적는다.
+/// 면에 쓰인 정점을 모두 담는 상자. 지나는 길에 `shapes`의 정점이 놓인 자리도 적는다.
 fn ufbx_span(scene: &ufbx::Scene, shapes: &mut [check::Shape]) -> Option<Span> {
     let placed = || {
         scene
@@ -217,13 +226,17 @@ fn ufbx_span(scene: &ufbx::Scene, shapes: &mut [check::Shape]) -> Option<Span> {
         let mut shape = shapes
             .get_mut(mesh.element.typed_id as usize)
             .filter(|s| s.placed.is_empty());
-        for v in mesh.skinned_position.values.iter() {
+        let mut used = vec![false; mesh.skinned_position.values.len()];
+        mark(&mut used, mesh.skinned_position.indices.iter().copied());
+        for (v, used) in mesh.skinned_position.values.iter().zip(used) {
             let v = match mesh.skinned_is_local {
                 true => ufbx::transform_position(&node.geometry_to_world, *v),
                 false => *v,
             };
             let v = [v.x as f32, v.y as f32, v.z as f32];
-            span.add(v);
+            if used {
+                span.add(v);
+            }
             if let Some(shape) = &mut shape {
                 shape.placed.push(v);
             }
@@ -239,7 +252,7 @@ fn open_gltf(bytes: &[u8], read: Read<'_>, shapes: bool) -> Result<Model> {
         }
         e => AppError::new(ErrorCode::FileTruncated).with_detail(e),
     };
-    let gltf::Gltf { document, blob } =
+    let gltf::Gltf { document, mut blob } =
         gltf::Gltf::from_slice_without_validation(bytes).map_err(bad)?;
     let mut json = document.into_json();
     json.extensions_required
@@ -297,18 +310,32 @@ fn open_gltf(bytes: &[u8], read: Read<'_>, shapes: bool) -> Result<Model> {
             duration_ms: (ends.fold(0.0, f64::max) * 1000.0).round() as u32,
         });
     }
-    let buffers: Option<Vec<Vec<u8>>> = doc
-        .buffers()
-        .map(|b| match b.source() {
-            Source::Bin => blob.clone(),
+    // 같은 파일을 여러 버퍼가 가리켜도 저마다 메모리를 쓴다. Blender도 그래서 모두 더해 막는다.
+    let mut left = MAX_BYTES;
+    let mut buffers = Some(vec![]);
+    for b in doc.buffers() {
+        let bytes = match b.source() {
+            Source::Bin => blob.take(),
             Source::Uri(uri) => match uri.strip_prefix("data:") {
-                Some(data) => base64::engine::general_purpose::STANDARD
-                    .decode(data.split_once(";base64,")?.1)
-                    .ok(),
+                Some(data) => data.split_once(";base64,").and_then(|(_, text)| {
+                    let base64 = base64::engine::general_purpose::STANDARD;
+                    base64.decode(text).ok()
+                }),
                 None => read(&links::percent_decode(uri)),
             },
-        })
-        .collect();
+        };
+        let size = bytes.as_ref().map_or(0, Vec::len) as u64;
+        left = left.checked_sub(size).ok_or_else(|| {
+            AppError::new(ErrorCode::LimitExceeded).with_detail(format!(
+                "모양이 든 파일이 모두 {}MB를 넘습니다",
+                MAX_BYTES >> 20
+            ))
+        })?;
+        buffers = buffers.zip(bytes).map(|(mut all, one)| {
+            all.push(one);
+            all
+        });
+    }
     let mut shapes = match &buffers {
         _ if !shapes => vec![],
         Some(buffers) => check::gltf_shapes(&doc, buffers)?,
@@ -343,7 +370,7 @@ fn moved(m: &Matrix, p: [f32; 3]) -> [f32; 3] {
     [0, 1, 2].map(|r| m[0][r] * p[0] + m[1][r] * p[1] + m[2][r] * p[2] + m[3][r])
 }
 
-/// 처음 자세에서 모든 정점을 담는 상자. 정점을 읽지 못하는 메시가 있으면 없다.
+/// 처음 자세에서 면에 쓰인 정점을 모두 담는 상자. 정점을 읽지 못하는 메시가 있으면 없다.
 /// 지나는 길에 `shapes`의 정점이 놓인 자리도 적는다.
 fn gltf_span(
     doc: &gltf::Document,
@@ -388,12 +415,20 @@ fn gltf_span(
             };
             budget = budget.checked_sub(points.count())?;
             let reader = p.reader(data);
+            let mut used = vec![p.indices().is_none(); points.count()];
+            if let Some(ids) = p.indices() {
+                budget = budget.checked_sub(ids.count())?;
+                mark(&mut used, reader.read_indices()?.into_u32());
+            }
             let points = reader.read_positions()?;
             let weights = reader.read_joints(0).zip(reader.read_weights(0));
             // 검사할 때도 점과 선은 건너뛴다. 순서가 어긋나면 엉뚱한 자리를 짚는다.
             let mut shape = shape.as_mut().filter(|_| check::has_faces(p.mode()));
+            let mut used = used.into_iter();
             let mut add = |at| {
-                span.add(at);
+                if used.next() == Some(true) {
+                    span.add(at);
+                }
                 if let Some(shape) = &mut shape {
                     shape.placed.push(at);
                 }
@@ -658,6 +693,23 @@ mod tests {
                 let _ = validate(format, &whole[..i], &beside, Category::Prop, None);
             }
         }
+    }
+
+    #[test]
+    fn one_file_used_many_times_does_not_fill_the_memory() {
+        // 같은 64MB 파일을 버퍼 256개가 함께 쓴다고 적으면 16GB가 된다.
+        let many = |uri: &str| {
+            let buffer = serde_json::json!({ "byteLength": 4, "uri": uri });
+            json(|v| v["buffers"] = vec![buffer; 256].into())
+        };
+        let asked = std::cell::Cell::new(0);
+        let big = |_: &str| {
+            asked.set(asked.get() + 1);
+            Some(vec![0; 64 << 20])
+        };
+        let e = probe("gltf", &many("a.bin"), &big).unwrap_err();
+        assert_eq!(e.code, ErrorCode::LimitExceeded);
+        assert!(asked.get() <= 9, "{}번 읽었다", asked.get());
     }
 
     #[test]

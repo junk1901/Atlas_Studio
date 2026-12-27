@@ -279,6 +279,12 @@ fn resolve(folder: &str, link: &str) -> Option<String> {
     Some(out.join("/"))
 }
 
+/// `main`에 적힌 `link`가 함께 둔 폴더 안을 가리키는가. 그 파일이 정말 있는지는 보지 않는다.
+pub(crate) fn inside(main: &str, link: &str) -> bool {
+    let folder = main.rsplit_once('/').map_or("", |(folder, _)| folder);
+    resolve(folder, link).is_some()
+}
+
 /// `main`에 적힌 `link`가 `names`의 몇 번째인가. Windows처럼 대소문자를 가리지 않는다.
 pub(crate) fn linked<'a>(
     main: &str,

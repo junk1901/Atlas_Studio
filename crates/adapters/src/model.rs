@@ -24,7 +24,14 @@ pub struct Remote {
     pub size: u64,
     pub sha256: String,
     /// ZIP이면 그 안에서 쓸 파일.
-    pub member: Option<&'static str>,
+    pub member: Option<Member>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Member {
+    pub path: &'static str,
+    /// 꺼낸 파일의 해시. ZIP의 해시로는 꺼낸 뒤에 바뀌었는지 알 수 없다.
+    pub sha256: String,
 }
 
 fn runtime() -> Remote {
@@ -35,7 +42,10 @@ fn runtime() -> Remote {
         license: "MIT",
         size: 96_945_131,
         sha256: "aaa1d04fcf86bd31e84b90bc0cbde80e632bd0720dcc5d8ba05c4fe45c09d127".into(),
-        member: Some("onnxruntime-win-x64-1.32.0/lib/onnxruntime.dll"),
+        member: Some(Member {
+            path: "onnxruntime-win-x64-1.32.0/lib/onnxruntime.dll",
+            sha256: "348c3d29d6995eee37e3451825eaddb7ea7400be3afda6ca2286b12bc775f042".into(),
+        }),
     }
 }
 
@@ -71,6 +81,11 @@ pub fn background() -> [Remote; 2] {
     ]
 }
 
+/// 예전 작업에는 실행 라이브러리의 해시가 적혀 있지 않다. 그때도 같은 파일을 받았다.
+pub fn runtime_sha256() -> String {
+    runtime().unpacked().into()
+}
+
 /// 사용자가 이 파일을 승인했다는 증거. 승인한 해시 목록에 있을 때만 만들어진다.
 pub struct Approved<'a>(&'a Remote);
 
@@ -81,6 +96,11 @@ impl Remote {
         } else {
             Err(AppError::new(ErrorCode::ApprovalNeeded).with_detail(self.name))
         }
+    }
+
+    /// 실제로 쓰는 파일의 해시.
+    pub fn unpacked(&self) -> &str {
+        self.member.as_ref().map_or(&self.sha256, |m| &m.sha256)
     }
 
     pub fn path(&self, folder: &Path) -> PathBuf {
@@ -95,6 +115,10 @@ fn changed(name: impl std::fmt::Display) -> AppError {
 
 fn network(e: impl std::fmt::Display) -> AppError {
     AppError::new(ErrorCode::NetworkFailed).with_detail(e)
+}
+
+pub(crate) fn sha256(bytes: &[u8]) -> String {
+    hex(Sha256::new_with_prefix(bytes))
 }
 
 fn hex(hash: Sha256) -> String {
@@ -127,15 +151,14 @@ impl Approved<'_> {
     /// 이미 받았으면 그대로 쓰고, 깨졌으면 다시 받는다. 다 받고 해시가 맞을 때만 제 이름을 붙인다.
     pub fn fetch(&self, folder: &Path, cancel: &Cancel) -> Result<PathBuf> {
         let path = self.0.path(folder);
-        // ponytail: ZIP에서 꺼낸 파일은 있는지만 본다. 해시는 ZIP의 것이라 비교할 수 없다.
-        if path.is_file() && (self.0.member.is_some() || verify(&path, &self.0.sha256).is_ok()) {
+        if path.is_file() && verify(&path, self.0.unpacked()).is_ok() {
             return Ok(path);
         }
         fs::create_dir_all(folder)?;
         let part = path.with_extension("part");
         let done = self
             .download(&part, cancel)
-            .and_then(|()| match self.0.member {
+            .and_then(|()| match &self.0.member {
                 Some(member) => unpack(&part, member, &path),
                 None => Ok(fs::rename(&part, &path)?),
             });
@@ -180,13 +203,18 @@ impl Approved<'_> {
 }
 
 /// 해시를 확인한 ZIP에서 파일 하나만 꺼낸다.
-fn unpack(zip: &Path, member: &str, to: &Path) -> Result<()> {
-    let bad = |e: &dyn std::fmt::Display| changed(format!("{member}: {e}"));
+fn unpack(zip: &Path, member: &Member, to: &Path) -> Result<()> {
+    let bad = |e: &dyn std::fmt::Display| changed(format!("{}: {e}", member.path));
     let mut zip = zip::ZipArchive::new(File::open(zip)?).map_err(|e| bad(&e))?;
-    let mut from = zip.by_name(member).map_err(|e| bad(&e))?;
+    let mut from = zip.by_name(member.path).map_err(|e| bad(&e))?;
     let new = to.with_extension("new");
-    std::io::copy(&mut from, &mut File::create(&new)?)?;
-    Ok(fs::rename(new, to)?)
+    let done = File::create(&new)
+        .and_then(|mut file| std::io::copy(&mut from, &mut file))
+        .map_err(AppError::from)
+        .and_then(|_| verify(&new, &member.sha256))
+        .and_then(|()| Ok(fs::rename(&new, to)?));
+    let _ = fs::remove_file(new);
+    done
 }
 
 #[cfg(test)]
@@ -200,7 +228,7 @@ mod tests {
     }
 
     fn sha(bytes: &[u8]) -> String {
-        hex(Sha256::new_with_prefix(bytes))
+        sha256(bytes)
     }
 
     fn remote(url: String, bytes: &[u8]) -> Remote {
@@ -266,8 +294,12 @@ mod tests {
         }
         let bytes = zip.finish().unwrap().into_inner();
         let from = server(&bytes);
+        let member = Member {
+            path: "a/lib.dll",
+            sha256: sha(b"dll"),
+        };
         let file = Remote {
-            member: Some("a/lib.dll"),
+            member: Some(member.clone()),
             ..remote(from.url.clone(), &bytes)
         };
         let ok = BTreeSet::from([file.sha256.clone()]);
@@ -275,6 +307,31 @@ mod tests {
         let path = approved.fetch(dir.path(), &Cancel::default()).unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"dll");
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        approved.fetch(dir.path(), &Cancel::default()).unwrap();
+        assert_eq!(from.seen().len(), 1, "멀쩡하면 다시 받지 않는다");
+        // 꺼낸 뒤에 바뀐 파일은 쓰지 않고 다시 받는다.
+        fs::write(&path, b"bad").unwrap();
+        assert_eq!(
+            verify(&path, file.unpacked()).unwrap_err().code,
+            ErrorCode::HashMismatch
+        );
+        approved.fetch(dir.path(), &Cancel::default()).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"dll");
+        // ZIP은 맞아도 그 안의 파일이 적어 둔 것과 다르면 남기지 않는다.
+        let other = Remote {
+            member: Some(Member {
+                sha256: sha(b"other"),
+                ..member
+            }),
+            ..file.clone()
+        };
+        let fresh = dir.path().join("fresh");
+        let e = other
+            .approved(&ok)
+            .unwrap()
+            .fetch(&fresh, &Cancel::default());
+        assert_eq!(e.unwrap_err().code, ErrorCode::HashMismatch);
+        assert_eq!(fs::read_dir(&fresh).unwrap().count(), 0);
     }
 
     #[test]
@@ -282,6 +339,7 @@ mod tests {
         for file in background().into_iter().chain(depth()) {
             assert!(file.url.starts_with("https://"), "{}", file.name);
             assert_eq!(file.sha256.len(), 64);
+            assert_eq!(file.unpacked().len(), 64);
         }
     }
 }

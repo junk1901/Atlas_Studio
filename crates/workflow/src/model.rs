@@ -13,8 +13,8 @@ use studio_adapters::{
 };
 use studio_core::{
     AppError, Cancel, Category, Clip, ErrorCode, Finding, MediaKind, ModelInfo, ModelNormalize,
-    ModelRender, Recipe, RenderLook, Result, Revision, Severity, SheetTag, ToolKind, new_id,
-    recipe::Op,
+    ModelRender, Recipe, RenderLook, Result, Revision, Severity, SheetTag, TagDirection, ToolKind,
+    new_id, recipe::Op,
 };
 use studio_processing::{
     Limits,
@@ -25,7 +25,7 @@ use studio_storage::{Library, Source, asset, preset, project, revision};
 
 use crate::{
     Item,
-    bundle::linked,
+    bundle::{inside, linked},
     generate::title,
     pipeline::{self, check_failed},
     scheduler::Amounts,
@@ -117,7 +117,12 @@ pub fn normalize(
                 sheet: None,
                 mask: None,
             };
-            revision::insert_derived(tx, &new)
+            let id = revision::insert_derived(tx, &new)?;
+            // GLB도 그림을 밖에 둘 수 있다. Blender가 만든 GLB에는 모두 들어 있다.
+            if blender.is_none() {
+                revision::share_sidecars(tx, &from.id, &id)?;
+            }
+            Ok(id)
         },
     )
 }
@@ -279,6 +284,7 @@ pub fn render(
             name: format!("{still}_{}", direction.as_str()),
             from,
             to: from + times.len() as u32 - 1,
+            direction: TagDirection::Forward,
         })
         .collect();
     let mut frames = vec![];
@@ -385,6 +391,17 @@ fn with_files<T>(
         if let Some(away) = links::on_network(&ext.to_lowercase(), bytes) {
             return Err(AppError::new(ErrorCode::InvalidInput).with_detail(format!(
                 "다른 컴퓨터의 파일을 가리켜 열지 않았습니다: {away}"
+            )));
+        }
+        // FBX와 OBJ에는 만든 PC의 경로가 적혀 있는 일이 많다. 그 그림은 run.py가 뺀다.
+        let links = match ext.to_lowercase().as_str() {
+            "gltf" => links::links("gltf", bytes),
+            "glb" | "vrm" => links::links("glb", bytes),
+            _ => vec![],
+        };
+        if let Some(out) = links.iter().find(|link| !inside(name, link)) {
+            return Err(AppError::new(ErrorCode::InvalidInput).with_detail(format!(
+                "모델이 든 폴더 밖의 파일을 가리켜 열지 않았습니다: {out}. 그림을 모델과 같은 폴더에 모아 다시 가져와 주세요"
             )));
         }
     }
@@ -621,6 +638,71 @@ mod tests {
         assert_eq!(e.code, ErrorCode::InvalidInput);
         assert!(e.detail.unwrap().contains(r"\\srv\a.png"));
         assert!(work_is_empty(&env));
+    }
+
+    #[test]
+    fn a_model_pointing_out_of_its_folder_is_not_opened() {
+        let env = Env::new();
+        // 이 PC의 그림이 결과에 섞여 들어가면 결과를 나눌 때 함께 나간다.
+        for link in [
+            "C:/Users/me/a.png",
+            "/a.png",
+            "../../a.png",
+            "%2e%2e/a.png",
+            "file:///C:/a.png",
+        ] {
+            let text = String::from_utf8(robot("robot.gltf")).unwrap();
+            let gltf = text.replace("robot.png", link);
+            assert_ne!(gltf, text);
+            let from = bring(
+                &env,
+                &[
+                    ("a.gltf", gltf.as_bytes()),
+                    ("robot.bin", &robot("robot.bin")),
+                ],
+            );
+            let e = normalize(&env.lib, &from.id, &KEEP, Some(&blender(&env)), &env.item());
+            let e = e.unwrap_err();
+            assert_eq!(e.code, ErrorCode::InvalidInput, "{link}");
+            assert!(e.detail.unwrap().contains("a.png"), "{link}");
+        }
+        assert!(work_is_empty(&env));
+        // 폴더 안에 있어야 하는데 없는 그림은 새어 나갈 것이 없다.
+        let from = bring(
+            &env,
+            &[
+                ("a.gltf", &robot("robot.gltf")),
+                ("robot.bin", &robot("robot.bin")),
+            ],
+        );
+        normalize(&env.lib, &from.id, &KEEP, Some(&blender(&env)), &env.item()).unwrap();
+    }
+
+    #[test]
+    fn a_fitted_glb_keeps_the_pictures_beside_it() {
+        let env = Env::new();
+        // 그림을 밖에 둔 GLB. 길이가 같아야 하므로 빈칸으로 채운다.
+        let mut glb = robot("robot.glb");
+        let end = 20 + u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+        let mut json: serde_json::Value = serde_json::from_slice(&glb[20..end]).unwrap();
+        json["images"] = serde_json::json!([{ "uri": "색.png" }]);
+        let mut text = json.to_string();
+        text.push_str(&" ".repeat(end - 20 - text.len()));
+        glb.splice(20..end, text.bytes());
+        let from = bring(
+            &env,
+            &[("가/a.glb", &glb), ("가/색.png", &robot("robot.png"))],
+        );
+        let with = |id: &str| env.lib.read(|c| revision::sidecars(c, id)).unwrap();
+        assert_eq!(with(&from.id).len(), 1);
+        let half = ModelNormalize { scale: 0.5, ..KEEP };
+        let id = normalize(&env.lib, &from.id, &half, None, &env.item()).unwrap();
+        assert_eq!(with(&id), with(&from.id));
+        let link = format!("/{id}/%EC%83%89.png");
+        assert_eq!(
+            crate::serve::model(&env.lib, &link).unwrap().mime,
+            "image/png"
+        );
     }
 
     #[test]
@@ -1388,6 +1470,40 @@ mod tests {
         let left = |f: &Frame| foot(f).iter().map(|(x, _)| *x).min();
         let (first, last) = (left(&frames[13]), left(&frames[14]));
         assert!(last > first, "E에서 오른쪽으로 간다: {first:?} {last:?}");
+    }
+
+    /// FBX와 OBJ에는 만든 PC의 경로가 적혀 있다. 그 자리에 이 PC의 그림이 있어도 가져오지 않는다.
+    #[test]
+    #[ignore = "Blender가 깔린 PC에서만 실행한다"]
+    fn real_blender_takes_no_picture_from_outside() {
+        let blender = real();
+        let env = Env::new();
+        let secret = env.file("비밀.png", &robot("robot.png"));
+        let secret = secret.to_str().unwrap();
+        let fbx = String::from_utf8(robot("robot-text.fbx")).unwrap();
+        let fbx = fbx.replace(r"C:\work\robot.png", secret).replace(
+            "RelativeFilename: \"robot.png\"",
+            &format!("RelativeFilename: \"{secret}\""),
+        );
+        let mtl = String::from_utf8(robot("robot.mtl")).unwrap();
+        let mtl = mtl.replace("robot.png", secret);
+        assert!(fbx.contains(secret) && mtl.contains(secret));
+        let cases = [
+            bring(&env, &[("a.fbx", fbx.as_bytes())]),
+            bring(
+                &env,
+                &[
+                    ("robot.obj", &robot("robot.obj")),
+                    ("robot.mtl", mtl.as_bytes()),
+                ],
+            ),
+        ];
+        for from in cases {
+            let bytes = env.lib.read_blob(&from.hash).unwrap();
+            let made = through(&env.lib, &from, &bytes, &blender, &Item::default()).unwrap();
+            let info = mesh::probe("glb", &made.glb, &|_| None).unwrap();
+            assert_eq!(info.textures, 0, "{}", from.file_name);
+        }
     }
 
     /// FBX를 실제 Blender로 맞추고 이어서 그린다. 실행 방법은 아래 시험과 같다.

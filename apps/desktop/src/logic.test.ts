@@ -9,6 +9,7 @@ import type { ModelInfo } from "./bindings/ModelInfo";
 import type { Recipe } from "./bindings/Recipe";
 import type { ReferenceSet } from "./bindings/ReferenceSet";
 import type { Revision } from "./bindings/Revision";
+import type { SheetTag } from "./bindings/SheetTag";
 import type { TurnFrame } from "./bindings/TurnFrame";
 import { modelUrl } from "./ipc";
 import {
@@ -49,6 +50,7 @@ import {
   parseTags,
   placeAll,
   placeNote,
+  playOrder,
   quickFit,
   READY,
   readyPresets,
@@ -774,6 +776,21 @@ describe("표준 좌표로 맞추기", () => {
     const none = { ...model, size: null };
     expect(quickFit(none, "glb", null)).toEqual({ fit: null });
     expect(quickFit(none, "fbx", null)).toBeNull();
+  });
+});
+
+describe("구간 재생", () => {
+  const order = (direction: SheetTag["direction"], from = 2, to = 5) =>
+    playOrder({ from, to, direction });
+  test("Aseprite에서 정한 방향대로 보여 준다", () => {
+    expect(order("forward")).toEqual([2, 3, 4, 5]);
+    expect(order("reverse")).toEqual([5, 4, 3, 2]);
+    expect(order("pingpong")).toEqual([2, 3, 4, 5, 4, 3]);
+    expect(order("pingpong_reverse")).toEqual([5, 4, 3, 2, 3, 4]);
+  });
+  test("짧은 구간에서 같은 프레임을 되풀이하지 않는다", () => {
+    expect(order("pingpong", 1, 1)).toEqual([1]);
+    expect(order("pingpong_reverse", 1, 2)).toEqual([2, 1]);
   });
 });
 

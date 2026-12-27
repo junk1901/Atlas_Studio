@@ -141,6 +141,9 @@ pub enum JobSpec {
     Template(Template),
     /// 유료 서비스로 그림 한 장을 만든다.
     Generate {
+        /// 승인할 때 쓰던 키의 계정. 키가 바뀌면 승인도 쓸 수 없다.
+        #[serde(default)]
+        account: String,
         project_id: String,
         category: Category,
         request: GenerateRequest,
@@ -550,7 +553,9 @@ impl JobSpec {
             Self::Pipeline { inputs, recipe, .. } => lib
                 .read(|c| revision::get(c, &inputs[index].revision_id))
                 .map_or(Amounts::memory(0), |r| {
-                    pipeline::need(lib, &r.hash, recipe.nodes.iter().map(|n| &n.op))
+                    let mut need = pipeline::need(lib, &r.hash, recipe.nodes.iter().map(|n| &n.op));
+                    need.memory += sheet::unpack_need(lib, &r.id);
+                    need
                 }),
             Self::SheetPack { inputs, .. } => sheet::need(lib, inputs),
             Self::SheetSplit { input, .. } => sheet::need(lib, std::slice::from_ref(input)),
@@ -676,13 +681,15 @@ impl JobSpec {
                 reference::align(lib, set_id, views, item).map(drop)
             }
             Self::Generate {
+                account,
                 project_id,
                 category,
                 request,
                 ..
             } => {
                 let provider = services.connect(request.service)?;
-                generate::run(lib, &*provider, (project_id, *category), request, item).map(drop)
+                let at = (&**project_id, *category);
+                generate::run(lib, &*provider, at, (request, account), item).map(drop)
             }
             Self::Download {
                 folder,
@@ -1648,7 +1655,7 @@ mod tests {
         services.keys.set(Service::RetroDiffusion, key).unwrap();
         let lib = env.open();
         let (tx, rx) = mpsc::channel();
-        let jobs = Jobs::start_with(lib.clone(), services, Amounts::limits(), move |e| {
+        let jobs = Jobs::start_with(lib.clone(), services.clone(), Amounts::limits(), move |e| {
             drop(tx.send(e))
         })
         .unwrap();
@@ -1665,6 +1672,7 @@ mod tests {
                 seed: None,
             },
             approved_micros,
+            account: services.account(Service::RetroDiffusion).unwrap(),
         };
         let paid = || {
             let all = service.seen();
@@ -1677,7 +1685,17 @@ mod tests {
         assert_eq!(wait(&rx).state, JobState::Failed);
         assert_eq!(paid(), 0);
 
-        let id = jobs.submit(&spec("기사", 50_000)).unwrap();
+        // 승인한 뒤에 다른 계정의 키로 바꿨으면 보내지 않는다.
+        let approved = spec("기사", 50_000);
+        let other = Secret::new("rdpk-test-9999").unwrap();
+        services.keys.set(Service::RetroDiffusion, other).unwrap();
+        jobs.submit(&approved).unwrap();
+        assert_eq!(wait(&rx).state, JobState::Failed);
+        assert_eq!(paid(), 0);
+        let key = Secret::new("rdpk-test-0123").unwrap();
+        services.keys.set(Service::RetroDiffusion, key).unwrap();
+
+        let id = jobs.submit(&approved).unwrap();
         assert_eq!(wait(&rx).state, JobState::Succeeded);
         assert_eq!(paid(), 1);
         let item = jobs.items(&id).unwrap().remove(0);

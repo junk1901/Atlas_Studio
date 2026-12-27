@@ -17,6 +17,8 @@ use crate::{Item, pipeline, scheduler::Amounts, sheet};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelFiles {
     pub library: PathBuf,
+    #[serde(default = "model::runtime_sha256")]
+    pub library_sha256: String,
     pub model: PathBuf,
     pub name: String,
     pub sha256: String,
@@ -35,6 +37,7 @@ impl ModelFiles {
         };
         Ok(Self {
             library: found(&library)?,
+            library_sha256: library.unpacked().into(),
             model: found(&model)?,
             name: model.name.into(),
             sha256: model.sha256,
@@ -43,7 +46,19 @@ impl ModelFiles {
 
     /// 그림 하나를 모델에 넣고 나온 값을 받는다. 큰 메모리는 돌아오기 전에 놓는다.
     pub fn run(&self, shape: [usize; 4], values: Vec<f32>, item: &Item) -> Result<Vec<f32>> {
-        model::verify(&self.model, &self.sha256)?;
+        // 실행 라이브러리는 이 앱의 권한으로 돌아가므로 열기 전에 확인한다.
+        for (file, sha256) in [
+            (&self.library, &self.library_sha256),
+            (&self.model, &self.sha256),
+        ] {
+            model::verify(file, sha256).map_err(|e| match e.code {
+                ErrorCode::HashMismatch => e.with_detail(format!(
+                    "{}: 이 파일을 지우고 설정에서 다시 받아 주세요",
+                    file.display()
+                )),
+                _ => e,
+            })?;
+        }
         item.cancel.check()?;
         let threads = rayon::current_num_threads();
         let made = Model::open(&self.library, &self.model, threads)?.run(shape, values)?;
@@ -158,6 +173,14 @@ mod tests {
         };
         let e = remove(&env.lib, &env.project, &original, &changed, &env.item()).unwrap_err();
         assert_eq!(e.code, ErrorCode::HashMismatch);
+        // 실행 라이브러리는 이 앱 안에서 돌아가므로 더 위험하다.
+        let changed = ModelFiles {
+            library_sha256: "0".repeat(64),
+            ..tiny().unwrap()
+        };
+        let e = remove(&env.lib, &env.project, &original, &changed, &env.item()).unwrap_err();
+        assert_eq!(e.code, ErrorCode::HashMismatch);
+        assert!(e.detail.unwrap().contains("다시 받아"));
     }
 
     #[test]

@@ -226,6 +226,12 @@ pub fn fake_tool() -> PathBuf {
         .expect("cargo build -p studio-adapters --example fake_tool")
 }
 
+fn sha256(path: &std::path::Path) -> String {
+    use sha2::{Digest, Sha256};
+    let hash = Sha256::digest(std::fs::read(path).unwrap());
+    hash.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// Windows에 들어 있는 실행 라이브러리와, 세 색의 평균을 내는 작은 모델로 흐름만 확인한다.
 /// 진짜 모델은 사용자가 승인해야 받을 수 있다.
 pub fn tiny() -> Option<crate::matte::ModelFiles> {
@@ -233,6 +239,7 @@ pub fn tiny() -> Option<crate::matte::ModelFiles> {
     let library = std::path::Path::new(&system).join(r"System32\onnxruntime.dll");
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     library.is_file().then(|| crate::matte::ModelFiles {
+        library_sha256: sha256(&library),
         library,
         model: root.join("../../tests/fixtures/onnx/mean.onnx"),
         name: "평균".into(),

@@ -246,6 +246,17 @@ pub fn sidecars(db: &Connection, revision_id: &str) -> Result<Vec<(String, Strin
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// `from`과 함께 보관한 파일을 `to`에서도 쓴다. 파일을 이름으로 가리키는 결과에 필요하다.
+pub fn share_sidecars(db: &Connection, from: &str, to: &str) -> Result<()> {
+    db.execute(
+        "INSERT INTO revision_file(revision_id, role, rel_path, blob_hash)
+         SELECT ?2, role, rel_path, blob_hash FROM revision_file
+         WHERE revision_id = ?1 AND role = 'sidecar'",
+        [from, to],
+    )?;
+    Ok(())
+}
+
 /// 결정을 기록하고 상태를 바꾼다. 승인하면 같은 에셋의 이전 승인본은 `superseded`가 된다.
 pub fn record_decision(
     db: &Connection,

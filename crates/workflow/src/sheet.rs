@@ -5,8 +5,8 @@ use std::{fs, path::Path};
 use studio_adapters::tool;
 use studio_core::{
     AppError, Category, Direction, ErrorCode, JobOutput, MediaKind, Recipe, Result, SheetAseprite,
-    SheetMeta, SheetPack, SheetSplit, SheetTag, SheetUnfold, SvgRaster, ToolKind, new_id,
-    recipe::Op,
+    SheetMeta, SheetPack, SheetSplit, SheetTag, SheetUnfold, SvgRaster, TagDirection, ToolKind,
+    new_id, recipe::Op,
 };
 use studio_processing::{
     Limits, RgbaImage, anim,
@@ -165,9 +165,16 @@ pub fn need(lib: &Library, inputs: &[PipelineInput]) -> Amounts {
         let hash = lib
             .read(|c| revision::get(c, &i.revision_id))
             .map(|r| r.hash);
-        hash.map_or(0, |h| pipeline::need(lib, &h, []).memory)
+        hash.map_or(0, |h| pipeline::need(lib, &h, []).memory) + unpack_need(lib, &i.revision_id)
     };
     Amounts::memory(inputs.iter().map(one).sum::<u64>() * 2)
+}
+
+/// 시트를 프레임으로 펼치면서 더 드는 메모리. 여백을 잘라 낸 시트는 그림보다 훨씬 커질 수 있다.
+pub fn unpack_need(lib: &Library, revision_id: &str) -> u64 {
+    let meta = meta(lib, revision_id).ok().flatten();
+    meta.and_then(|m| atlas::unpacked(&m).ok())
+        .map_or(0, |pixels| pixels * 4 * 2)
 }
 
 /// 여러 그림을 시트 한 장으로 묶어 새 에셋으로 만든다. 시트를 넣으면 그 안의 프레임을 모두 넣는다.
@@ -190,6 +197,7 @@ pub fn pack(
                 name: label.into(),
                 from,
                 to: from + more.len() as u32 - 1,
+                direction: TagDirection::Forward,
             }),
             // 방향만 다른 시트를 묶을 때 어느 동작인지 알 수 있게 한다.
             Some(meta) => tags.extend(meta.tags.into_iter().map(|t| SheetTag {
@@ -200,6 +208,7 @@ pub fn pack(
                 },
                 from: t.from + from,
                 to: t.to + from,
+                direction: t.direction,
             })),
             None => {
                 more[0].name = label.into();
@@ -685,6 +694,7 @@ mod tests {
             name: String::new(),
             from,
             to,
+            direction: TagDirection::Forward,
         };
         assert_eq!(regular(100, &[tag(3, 3)]).columns, Some(10));
         assert_eq!(regular(6, &[tag(0, 2), tag(3, 5)]).columns, Some(3));

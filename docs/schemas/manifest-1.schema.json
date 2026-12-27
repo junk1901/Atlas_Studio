@@ -179,7 +179,8 @@
                 "properties": {
                   "name": { "type": "string" },
                   "from": { "type": "integer", "minimum": 0 },
-                  "to": { "type": "integer", "minimum": 0 }
+                  "to": { "type": "integer", "minimum": 0 },
+                  "direction": { "enum": ["forward", "reverse", "pingpong", "pingpong_reverse"] }
                 }
               }
             }

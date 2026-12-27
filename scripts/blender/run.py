@@ -30,6 +30,17 @@ def load(path):
         raise ValueError(f"읽지 못하는 형식입니다: {kind}")
     if "FINISHED" not in done:
         raise ValueError("Blender가 파일을 읽지 못했습니다")
+    if kind in (".fbx", ".obj"):
+        drop_outside(path.parent)
+
+
+def drop_outside(folder):
+    """모델과 함께 둔 그림만 남긴다. 만든 PC의 경로가 적혀 있으면 같은 자리에 있는 이 PC의 그림이 딸려 온다."""
+    for image in list(bpy.data.images):
+        if image.source != "FILE" or image.packed_file:
+            continue
+        if not Path(bpy.path.abspath(image.filepath)).resolve().is_relative_to(folder):
+            bpy.data.images.remove(image)
 
 
 def curves():

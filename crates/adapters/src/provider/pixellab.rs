@@ -76,6 +76,10 @@ impl Provider for PixelLab {
         task_id(&v["background_job_id"])
     }
 
+    fn account(&self) -> String {
+        self.0.account()
+    }
+
     fn poll(&self, id: &str) -> Result<Progress> {
         let v = self.0.free(&format!("/background-jobs/{id}"), None)?;
         let last = &v["last_response"];

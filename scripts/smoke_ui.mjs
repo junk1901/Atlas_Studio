@@ -657,6 +657,22 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   const paths = await run(`return Object.fromEntries(["예제 1", "소녀"].map((n) => { const panel = document.querySelector('[aria-label="' + n + '"]'); return [n, [panel.querySelector('[aria-current="step"]')?.innerText.trim() ?? "", panel.innerText.includes("받은 모델 1개 보기")]]; }))`);
   check("TC-M17-07 그림 한 장으로 시작해 올릴 준비까지 하고, 묶음마다 다음 할 일을 짚는다", paths["예제 1"][0].includes("폴더에 담기") && !paths["예제 1"][1] && paths["소녀"][0] === "" && paths["소녀"][1], paths);
   await shot("template");
+  // 만드는 칸이 열려 있지 않아도 새 결과가 열린다. 옛 결과를 골라 보는 중이면 그대로 둔다.
+  await run(`await press("모든 에셋"); await fill("이름이나 태그 찾기", "예제 0"); await openTile("예제 0"); await heading("예제 0")`);
+  const cut = (width, height) => `const project = (await cmd("project_list")).find((p) => p.name === "시험").id;
+    const page = await cmd("asset_list", { filter: { project_id: project, category: null, rights: null, state: null }, after: null });
+    const { revisions } = await cmd("asset_get", { id: page.rows.find((r) => r.name === "예제 0").id });
+    await cmd("sheet_split", { projectId: project, revisionId: revisions.at(-1).id, options: { width: ${width}, height: ${height}, margin: 0, spacing: 0, duration_ms: 100, rows: [] } });
+    const results = () => all('[aria-label="만든 결과"] button[aria-pressed]').map((b) => b.ariaPressed);
+    await wait("새 결과", () => results().length > revisions.length); await new Promise((r) => setTimeout(r, 1000));`;
+  const followed = await run(`${cut(50, 80)} return results().at(-1)`);
+  check("보고 있는 동안 생긴 결과가 저절로 열린다", followed === "true", followed);
+  const stayed = await run(`all('[aria-label="만든 결과"] button[aria-pressed]')[0].click(); ${cut(25, 40)} return results()`);
+  check("옛 결과를 보는 중에는 그대로 둔다", stayed[0] === "true" && stayed.at(-1) === "false", stayed);
+  await shot("followed");
+  // 작업 목록에는 모든 프로젝트의 작업이 있다.
+  const chosen = await run(`await fill("프로젝트", "대량 목록"); await press("작업"); (await wait("맨 위 작업", () => document.querySelector("tbody button"))).click(); await press("에셋 열기"); await heading("예제 0"); return document.querySelector('[aria-label="프로젝트"]').selectedOptions[0].text`);
+  check("작업에서 연 에셋은 그 프로젝트에서 보인다", chosen === "시험", chosen);
   const unknown = problems.filter((p) => p !== known);
   check("화면 오류와 막힌 요청이 없다", unknown.length === 0, unknown);
 }, { testServer: `http://127.0.0.1:${fake.address().port}` });

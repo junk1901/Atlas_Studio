@@ -32,6 +32,7 @@ import type { RightsState } from "./bindings/RightsState";
 import type { Service } from "./bindings/Service";
 import type { ServicePlan } from "./bindings/ServicePlan";
 import type { SheetRow } from "./bindings/SheetRow";
+import type { SheetTag } from "./bindings/SheetTag";
 import type { SourceOrigin } from "./bindings/SourceOrigin";
 import type { StylePreset } from "./bindings/StylePreset";
 import type { TurnFrame } from "./bindings/TurnFrame";
@@ -1060,6 +1061,22 @@ export const ZOOMS = [1, 2, 4, 8, 16];
 /** 칸에 다 들어가는 가장 큰 배율. 1배로도 넘치면 1배다. */
 export const fitZoom = (paneW: number, paneH: number, w: number, h: number) =>
   ZOOMS.findLast((z) => w * z <= paneW && h * z <= paneH) ?? 1;
+
+/** 구간 하나를 한 번 재생할 때 보여 주는 프레임의 차례. 왕복은 양 끝을 두 번 보여 주지 않는다. */
+export function playOrder({ from, to, direction }: Omit<SheetTag, "name">) {
+  const up = Array.from({ length: to - from + 1 }, (_, i) => from + i);
+  const down = up.toReversed();
+  switch (direction) {
+    case "forward":
+      return up;
+    case "reverse":
+      return down;
+    case "pingpong":
+      return [...up, ...down.slice(1, -1)];
+    case "pingpong_reverse":
+      return [...down, ...up.slice(1, -1)];
+  }
+}
 
 type Pair = [width: number, height: number];
 /**
