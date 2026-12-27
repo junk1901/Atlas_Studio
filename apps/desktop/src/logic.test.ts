@@ -29,6 +29,7 @@ import {
   errorAt,
   findingSummary,
   firstAsk,
+  fitSource,
   fitted,
   fitZoom,
   frontChoices,
@@ -42,6 +43,7 @@ import {
   jobStatus,
   jobTitle,
   kindOf,
+  type ModelPart,
   makeable,
   measuredText,
   modelFacts,
@@ -67,6 +69,7 @@ import {
   serviceTerms,
   setNotes,
   setStep,
+  shownModel,
   sideAt,
   sideFrame,
   stepAt,
@@ -840,6 +843,52 @@ describe("표준 좌표로 맞추기", () => {
     const none = { ...model, size: null };
     expect(quickFit(none, "glb", null)).toEqual({ fit: null });
     expect(quickFit(none, "fbx", null)).toBeNull();
+    // 물체를 껐으면 보이는 대로 그리려고 뺀 GLB를 먼저 만든다.
+    expect(quickFit(model, "glb", null, [4])).toEqual({
+      fit: { ...fit, without: [4] },
+    });
+    expect(quickFit(model, "glb", "1", [4])).toEqual({
+      fit: { ...fit, scale: 0.5, without: [4] },
+    });
+  });
+});
+
+describe("필요 없는 물체 빼기", () => {
+  const parts: ModelPart[] = [
+    { node: 7, name: "배경판", box: [-3, 0, -3, 3, 4, 1] },
+    { node: 2, name: "몸", box: [-0.5, 0.1, -0.2, 0.5, 1.8, 0.2] },
+    { node: 3, name: "모자", box: [-0.2, 1.7, -0.2, 0.2, 2, 0.3] },
+  ];
+  test("남은 물체만으로 크기를 잰다", () => {
+    const model = { size: [6, 4, 4], bones: 3 } as unknown as ModelInfo;
+    expect(shownModel(model, parts, [])).toBe(model);
+    const { size, bones } = shownModel(model, parts, [7]);
+    expect(size?.map((v) => Number(v.toFixed(3)))).toEqual([1, 1.9, 0.5]);
+    expect(bones).toBe(3);
+    // 다 끄면 만들 것이 없다.
+    expect(shownModel(model, parts, [7, 2, 3]).size).toBeNull();
+  });
+  test("한 번 뺀 물체는 다시 맞춰도 돌아오지 않는다", () => {
+    const made = (id: string, parent_id: string | null, without?: number[]) =>
+      ({
+        id,
+        parent_id,
+        model: {},
+        recipe: parent_id && {
+          nodes: [{ type: "model_normalize", params: { without } }],
+        },
+      }) as unknown as Revision;
+    const blend = { ...made("원본", null), model: null };
+    const first = made("1", "원본");
+    const again = made("2", "1");
+    const less = made("3", "2", [7]);
+    const last = made("4", "3");
+    const all = [last, less, again, first, blend];
+    // 여러 번 맞춰도 쌓이지 않게 맨 처음 것에서 맞춘다.
+    expect(fitSource(all, again)).toBe(first);
+    expect(fitSource(all, less)).toBe(less);
+    expect(fitSource(all, last)).toBe(less);
+    expect(fitSource([blend], blend)).toBeUndefined();
   });
 });
 

@@ -79,7 +79,16 @@ pub fn normalize(
             let glb = mesh::normalize(&bytes, &options)?.ok_or_else(|| {
                 AppError::new(ErrorCode::InvalidInput).with_detail("이미 표준 좌표에 맞습니다")
             })?;
+            // 앞에서 빠진 것은 여기서도 빠져 있다.
+            if let Some(Op::ModelNormalize(before)) = first_op(&from) {
+                options.lost.clone_from(&before.lost);
+                options.skipped.clone_from(&before.skipped);
+            }
             (glb, from.file_name.clone())
+        }
+        Some(_) if !options.without.is_empty() => {
+            return Err(AppError::new(ErrorCode::InvalidInput)
+                .with_detail("GLB로 바꾼 뒤에 물체를 뺄 수 있습니다"));
         }
         Some(blender) => {
             options.blender = Some(tool::probe(ToolKind::Blender, &blender.exe)?);
@@ -124,6 +133,10 @@ pub fn normalize(
     )
 }
 
+fn first_op(r: &Revision) -> Option<&Op> {
+    Some(&r.recipe.as_ref()?.nodes.first()?.op)
+}
+
 /// 모델을 맞추고 이어서 그린다(파이프라인 F). 맞춘 GLB도 리비전으로 남는다. 같은 모델에서 다른 동작을
 /// 그릴 때나 그리다 실패해 다시 할 때는 먼저 맞춰 둔 것을 쓴다.
 pub fn fit_and_render(
@@ -137,9 +150,8 @@ pub fn fit_and_render(
 ) -> Result<String> {
     let from = lib.read(|c| revision::get(c, revision_id))?;
     let same = |r: &Revision| {
-        let op = r.recipe.as_ref().and_then(|r| Some(&r.nodes.first()?.op));
         // 어느 버전의 Blender로 바꿨고 무엇이 빠졌는지는 따지지 않는다.
-        let made = matches!(op, Some(Op::ModelNormalize(o))
+        let made = matches!(first_op(r), Some(Op::ModelNormalize(o))
             if ModelNormalize { blender: None, lost: vec![], skipped: vec![], ..o.clone() } == *fit);
         made && r.parent_id.as_ref() == Some(&from.id)
     };
@@ -489,7 +501,9 @@ pub fn check(lib: &Library, revision_id: &str, project_id: &str) -> Result<Vec<F
         mesh::validate(&model.format, bytes, beside, category, limit)
     })?
     .unwrap_or_else(|e| vec![check_failed(&e)]);
-    if let Some(Op::ModelNormalize(made)) = model.recipe.as_ref().map(|r| &r.nodes[0].op) {
+    let mut chosen = false;
+    if let Some(Op::ModelNormalize(made)) = first_op(&model) {
+        chosen = !made.without.is_empty();
         found.extend(lost(&made.lost));
         if !made.skipped.is_empty() {
             found.push(Finding {
@@ -501,7 +515,8 @@ pub fn check(lib: &Library, revision_id: &str, project_id: &str) -> Result<Vec<F
             });
         }
     }
-    let both = from.zip(model.model);
+    // 일부러 물체를 뺐으면 수가 다른 것이 당연하다.
+    let both = from.zip(model.model).filter(|_| !chosen);
     found.extend(both.and_then(|(from, to)| changed(&from, &to)));
     Ok(found)
 }
@@ -584,6 +599,7 @@ pub(crate) mod tests {
         blender: None,
         lost: vec![],
         skipped: vec![],
+        without: vec![],
     };
 
     fn robot(name: &str) -> Vec<u8> {
@@ -694,6 +710,54 @@ pub(crate) mod tests {
         assert_eq!(found.severity, Severity::Warn);
         assert!(found.message.contains("뼈 0 → 2"), "{}", found.message);
         assert!(!found.message.contains("삼각형"), "{}", found.message);
+    }
+
+    #[test]
+    fn an_object_nobody_needs_is_dropped() {
+        let env = Env::new();
+        let source = Env::source(SourceOrigin::SelfMade);
+        let (_, first) = env.import("robot.glb", &robot("robot.glb"), source);
+        // BLEND에서 옮길 때 빠진 것이 있던 모델이다.
+        let to = ModelNormalize {
+            scale: 0.5,
+            lost: vec!["피부.png".into()],
+            skipped: vec!["높이 그림 2개".into()],
+            ..KEEP
+        };
+        let made = normalize(&env.lib, &first, &to, None, &env.item()).unwrap();
+        let to = ModelNormalize {
+            center: false,
+            without: vec![4],
+            ..KEEP
+        };
+        let id = normalize(&env.lib, &made, &to, None, &env.item()).unwrap();
+        let now = get(&env, &id);
+        assert_eq!(now.parent_id, Some(made.clone()));
+        let info = now.model.unwrap();
+        assert_eq!((info.meshes, info.bones, info.clips.len()), (1, 2, 2));
+        assert_eq!(get(&env, &made).model.unwrap().meshes, 2);
+        let Op::ModelNormalize(op) = &now.recipe.unwrap().nodes[0].op else {
+            panic!("다른 처리다");
+        };
+        assert_eq!(op.without, [4]);
+        // 일부러 뺀 것은 알리지 않지만, 앞에서 빠진 것은 여전히 빠져 있다.
+        let found = check(&env.lib, &id, &env.project).unwrap();
+        let mut rules: Vec<_> = found.iter().map(|f| f.rule_id.as_str()).collect();
+        rules.sort_unstable();
+        assert_eq!(rules, ["model.pictures_lost", "model.skipped"]);
+    }
+
+    #[test]
+    fn objects_are_dropped_only_from_a_glb() {
+        // 화면에서 고른 차례는 GLB의 것이라, 다른 형식에서 바꾸면 엉뚱한 것이 빠진다.
+        let env = Env::new();
+        let from = bring(&env, &[("robot.obj", &robot("robot.obj"))]);
+        let to = ModelNormalize {
+            without: vec![4],
+            ..KEEP
+        };
+        let e = normalize(&env.lib, &from.id, &to, Some(&blender(&env)), &env.item());
+        assert_eq!(e.unwrap_err().code, ErrorCode::InvalidInput);
     }
 
     #[test]
@@ -1335,6 +1399,7 @@ pub(crate) mod tests {
             blender: None,
             lost: vec![],
             skipped: vec![],
+            without: vec![],
         };
         let spec = JobSpec::model(&env.lib, &env.project, &id, same, tool, &blender.script);
         let (tx, rx) = mpsc::channel();

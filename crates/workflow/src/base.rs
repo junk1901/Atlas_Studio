@@ -48,6 +48,7 @@ mod tests {
         blender: None,
         lost: vec![],
         skipped: vec![],
+        without: vec![],
     };
 
     fn robot(name: &str) -> Vec<u8> {

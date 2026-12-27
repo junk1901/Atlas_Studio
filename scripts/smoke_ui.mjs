@@ -519,6 +519,20 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await run(`await press("참고 그림 만들기"); await heading("marker 깊이 4방향"); await see("왼쪽"); await openSide("정보와 출처"); await see("앞뒤로 1.00m 떨어져"); await see("AI가 짐작한 것이 아닙니다")`);
   await shot("model-depth");
   check("TC-M10-06 참고 그림은 무엇을 잰 것인지 적고 도트로 바꾸지 않는다", await run(`await press("시트 전체 보기"); await see("1024 × 4096"); return !button("도트 그림 만들기") && !button("고치기")`));
+  // 필요 없는 물체 빼기 (REQ-M07-13). 몸에 매달린 팔은 몸을 꺼도 남는다.
+  pick(join(models, "walker.glb"));
+  await run(`await press("가져오기"); await press("파일 고르기"); await see("walker"); await press("1개 가져오기"); await heading("walker"); await openSide("자세한 설정"); await see("필요 없는 물체 빼기")`);
+  const off = await run(`${drawn} const seen = () => { const p = look(); let n = 0; for (let i = 3; i < p.length; i += 4) n += p[i] > 200; return n; };
+    const all_ = seen(); await tick("몸"); await see("꺼 둔 물체 1개는 뺍니다."); await new Promise((r) => setTimeout(r, 200)); const arm = seen();
+    await tick("팔"); await see("물체를 하나는 남겨야 합니다."); const blocked = !button("도트 그림 만들기") && !button("물체 2개 빼고 만들기"); await tick("팔"); return { all_, arm, blocked }`);
+  await shot("model-parts");
+  check("TC-M07-13 끈 물체만 화면에서 사라지고, 다 끄면 만들 수 없다", off.arm > 0 && off.arm < off.all_ * 0.8 && off.blocked, off);
+  const less = await run(`await press("물체 1개 빼고 만들기"); await wait("새 결과가 열림", () => all('[aria-pressed="true"]').some((b) => b.innerText.includes("2번 결과"))); await openSide("자세한 설정"); await see("표준 좌표로 맞추기"); ${drawn} return { size: view().dataset.size, more: document.body.innerText.includes("필요 없는 물체 빼기") }`);
+  await shot("model-parts-made");
+  // 원본에서 팔을 끄고 바로 그림을 만든다. 뺀 모델도 남는다.
+  await run(`await press("원본"); await openSide("자세한 설정"); await see("필요 없는 물체 빼기"); await tick("팔"); await press("도트 그림 만들기"); await see("왼쪽"); await press("모든 에셋"); await openTile("walker"); await heading("walker"); await see("3번 결과")`);
+  const torso = await run(`${drawn} return view().dataset.size`);
+  check("TC-M07-13 뺀 것을 새 결과로 남기고, 보이는 대로 그림을 만든다", !less.more && less.size !== torso, { less, torso });
   // FBX도 한 번 눌러 시트까지 만든다. 맞춘 GLB는 원래 에셋에 남는다 (REQ-M10-05).
   await run(`await press("모든 에셋"); await openTile("robot fbx"); await heading("robot fbx"); await press("원본"); await openSide("자세한 설정");  await see("그리기 전에 GLB로 맞추고"); await fill("동작", "walk 1.2초"); await fill("모델의 높이(m)", "0"); await see("높이는 0보다 커야 합니다."); if (button("도트 그림 만들기")) throw new Error("높이가 0인데 누를 수 있다"); await fill("모델의 높이(m)", "0.85")`);
   await shot("model-at-once");

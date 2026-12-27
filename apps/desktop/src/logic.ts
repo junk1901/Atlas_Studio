@@ -237,6 +237,15 @@ export function fitted([w, h, d]: Size, to: Fitting) {
   return { scale, size: [x, tall, z].map((v) => v * scale) as Size };
 }
 
+/** 자리와 크기를 그대로 두는 맞추기. */
+export const AS_IS: ModelNormalize = {
+  scale: 1,
+  up: "y",
+  turn: 0,
+  center: false,
+  blender: null,
+};
+
 type Measured = Pick<ModelInfo, "size" | "in_meters" | "bones">;
 
 /** 그리는 칸에 처음 보여 줄 높이(m). 단위가 없는 파일은 사람의 키로 본다. */
@@ -245,15 +254,18 @@ export const heightOf = (m: Measured) =>
 
 /**
  * 바로 그릴 때 모델을 맞추는 법. `height`가 null이면 높이를 고치지 않은 것이다. 그대로 그릴 수 있는 GLB면
- * `fit`이 null이고, 맞출 수 없으면 전체가 null이다.
+ * `fit`이 null이고, 맞출 수 없으면 전체가 null이다. `without`은 화면에서 꺼 둔 물체다.
  */
 export function quickFit(
   m: Measured,
   format: string,
   height: string | null,
+  without: number[] = [],
 ): { fit: ModelNormalize | null } | null {
   const same = height === null || Number(height) === Number(heightOf(m));
-  if (same && format === "glb") return { fit: null };
+  const less = without.length > 0 && { without };
+  if (same && format === "glb")
+    return !less ? { fit: null } : m.size && { fit: { ...AS_IS, ...less } };
   const keep = same && m.in_meters;
   const to =
     m.size &&
@@ -266,7 +278,47 @@ export function quickFit(
   if (!to) return null;
   // 뼈가 있는 캐릭터는 만든 사람이 두 발 사이를 원점으로 잡아 둔 경우가 많다.
   const center = m.bones === 0;
-  return { fit: { scale: to.scale, up: "y", turn: 0, center, blender: null } };
+  return { fit: { ...AS_IS, scale: to.scale, center, ...less } };
+}
+
+/** 3D 화면에 보이는 물체 하나. `node`는 GLB에 적힌 차례이고, `box`는 가장 작은 점과 가장 큰 점이다. */
+export type ModelPart = {
+  node: number;
+  name: string;
+  box: [number, number, number, number, number, number];
+};
+
+/** 꺼 둔 물체를 뺀 크기로 고친 모델. 남은 것이 없으면 크기도 없다. */
+export function shownModel(
+  model: ModelInfo,
+  parts: ModelPart[],
+  hidden: number[],
+): ModelInfo {
+  if (!hidden.length) return model;
+  const left = parts.filter((p) => !hidden.includes(p.node));
+  const span = (i: 0 | 1 | 2) =>
+    Math.max(...left.map((p) => p.box[i + 3] ?? 0)) -
+    Math.min(...left.map((p) => p.box[i]));
+  return { ...model, size: left.length ? [span(0), span(1), span(2)] : null };
+}
+
+/**
+ * 표준 좌표로 맞출 때 쓸 파일. 여러 번 맞춰도 쌓이지 않게 맨 처음 파일에서 맞추되, 물체를 뺐으면 뺀 것에서
+ * 맞춘다. BLEND는 정보를 읽지 못해 처음 바꾼 GLB를 쓴다.
+ */
+export function fitSource(
+  revisions: Revision[],
+  right: Revision,
+): Revision | undefined {
+  let at: Revision | undefined = right;
+  while (at) {
+    const node = at.recipe?.nodes[0];
+    if (node?.type === "model_normalize" && node.params.without?.length)
+      return at;
+    const { parent_id }: Revision = at;
+    at = revisions.find((r) => r.id === parent_id);
+  }
+  return revisions.findLast((r) => r.model);
 }
 
 export const LOOKS: Record<RenderLook, string> = {

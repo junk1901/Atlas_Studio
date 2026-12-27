@@ -29,14 +29,17 @@ import {
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import {
+  GLTFLoader,
+  type GLTFParser,
+} from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MTLLoader } from "three/examples/jsm/loaders/MTLLoader.js";
 import { OBJLoader } from "three/examples/jsm/loaders/OBJLoader.js";
 import { TGALoader } from "three/examples/jsm/loaders/TGALoader.js";
 import type { Clip } from "./bindings/Clip";
 import type { Revision } from "./bindings/Revision";
 import { ipc, modelUrl } from "./ipc";
-import { clipText, type Place } from "./logic";
+import { clipText, type ModelPart, type Place } from "./logic";
 import { Choice, StageChips } from "./ui";
 
 /** 모델과 함께 쓰는 파일을 읽어 1이 1m이고 Y축이 위인 모양으로 만든다. */
@@ -44,7 +47,7 @@ async function load(
   id: string,
   format: string,
   manager: LoadingManager,
-): Promise<{ model: Object3D; clips: AnimationClip[] }> {
+): Promise<{ model: Object3D; clips: AnimationClip[]; made?: GLTFParser }> {
   const base = modelUrl(id);
   const inside: string[] = [];
   manager.setURLModifier((url) => {
@@ -69,7 +72,7 @@ async function load(
   if (format !== "obj")
     try {
       const read = await new GLTFLoader(manager).loadAsync(base);
-      return { model: read.scene, clips: read.animations };
+      return { model: read.scene, clips: read.animations, made: read.parser };
     } finally {
       inside.forEach(URL.revokeObjectURL);
     }
@@ -108,6 +111,38 @@ function floor(step: number) {
       depthWrite: false,
     }),
   );
+}
+
+type Drawn = Mesh & { boundingBox?: Box3 | null };
+
+/** GLB의 물체마다, 화면에서 그 물체만 그리는 조각들. 매달린 다른 물체는 넣지 않는다. */
+function objectsIn({ associations, json }: GLTFParser) {
+  const found: (ModelPart & { own: Drawn[] })[] = [];
+  for (const [at, ref] of associations) {
+    // 재질을 적지 않은 모델은 재질의 자리가 비어 있다.
+    const node = ref?.nodes;
+    if (node === undefined || json.nodes[node]?.mesh === undefined) continue;
+    const pieces = (at as Object3D).children.filter(
+      (c) => associations.get(c)?.nodes === undefined,
+    );
+    const own = [at, ...pieces].filter((o): o is Drawn => "geometry" in o);
+    const box = new Box3();
+    for (const o of own) {
+      // 화면에 놓을 때 이미 재어 두었다. 뼈로 움직이는 것은 처음 자세로 잰 것이 따로 있다.
+      const its = o.boundingBox ?? o.geometry.boundingBox;
+      if (its) box.union(its.clone().applyMatrix4(o.matrixWorld));
+    }
+    if (box.isEmpty()) continue;
+    const { x, y, z } = box.min;
+    const name = json.nodes[node].name || "이름 없음";
+    found.push({
+      node,
+      name,
+      box: [x, y, z, box.max.x, box.max.y, box.max.z],
+      own,
+    });
+  }
+  return found;
 }
 
 /** `box` 안에 모델을 그린다. 다 쓰면 `close`를 불러야 GPU 메모리가 풀린다. */
@@ -163,6 +198,7 @@ function open(box: HTMLElement, id: string, format: string) {
 
   let model: Object3D | undefined;
   let clips: AnimationClip[] = [];
+  let parts: ReturnType<typeof objectsIn> = [];
   let mixer: AnimationMixer | undefined;
   let grid: LineSegments | undefined;
   let closed = false;
@@ -216,6 +252,7 @@ function open(box: HTMLElement, id: string, format: string) {
       });
       scene.add(model);
       const around = new Box3().setFromObject(model);
+      if (format === "glb" && read.made) parts = objectsIn(read.made);
       if (around.isEmpty()) return null;
       around.getBoundingSphere(whole);
       if (!Number.isFinite(whole.radius)) throw new Error("잘못된 좌표");
@@ -226,6 +263,13 @@ function open(box: HTMLElement, id: string, format: string) {
       return around.getSize(new Vector3()).toArray();
     },
     home,
+    parts: (): ModelPart[] => parts,
+    /** 이 물체들만 끈다. 매달린 물체까지 꺼지지 않게 `visible`을 쓰지 않는다. */
+    hide(nodes: number[]) {
+      for (const p of parts)
+        for (const o of p.own) o.layers.mask = nodes.includes(p.node) ? 0 : 1;
+      render();
+    },
     /** 1보다 작으면 다가간다. */
     zoom: (by: number) => controls.dollyIn(by),
     /** 동작의 처음으로 간다. 동작을 주지 않으면 멈춘 자세로 돌아간다. */
@@ -308,8 +352,12 @@ export default function Viewer(props: {
   /** 보여 줄 동작의 차례. 없으면 멈춘 자세다. */
   clip: number | null;
   onClip: (clip: number | null) => void;
+  /** 꺼 둘 물체. */
+  hidden: number[];
+  /** 다 읽으면 GLB에 든 물체를 알린다. */
+  onParts: (parts: ModelPart[]) => void;
 }) {
-  const { revision, places, clip } = props;
+  const { revision, places, clip, hidden, onParts } = props;
   const clips = revision.model?.clips ?? [];
   const { id, format } = revision;
   const box = useRef<HTMLElement>(null);
@@ -354,6 +402,10 @@ export default function Viewer(props: {
   }, [id, format]);
 
   useEffect(() => stage?.mark(places), [stage, places]);
+  useEffect(() => stage?.hide(hidden), [stage, hidden]);
+  useEffect(() => {
+    if (stage) onParts(stage.parts());
+  }, [stage, onParts]);
   useEffect(() => stage?.pose(shown, clip ?? 0), [stage, shown, clip]);
   useEffect(
     () => stage?.run(playing && shown !== null),

@@ -134,11 +134,12 @@ params! {
     /// 모델을 표준 좌표(m, +Y가 위, +Z가 앞, 바닥이 0)로 맞춘 GLB로 만든다. 파일의 1이 `scale`m이고,
     /// 세운 다음 위에서 보아 시계 반대 방향으로 `turn`도 돌린다. `center`면 바닥의 가운데를 원점으로 옮긴다.
     /// `blender`는 GLB로 바꿀 때 쓴 버전이고, 처음부터 GLB였으면 없다. `lost`는 BLEND 밖에 있어 빠진 그림의 이름이고,
-    /// `skipped`는 그대로 옮기지 않고 빼거나 바꾼 것이다.
+    /// `skipped`는 그대로 옮기지 않고 빼거나 바꾼 것이다. `without`은 뺀 물체로, 받은 GLB의 `nodes`에서의 차례다.
     ModelNormalize {
         scale: f64, up: UpAxis, turn: u16, center: bool, #[serde(default)] blender: Option<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")] #[ts(as = "Option<Vec<String>>", optional)] lost: Vec<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")] #[ts(as = "Option<Vec<String>>", optional)] skipped: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")] #[ts(as = "Option<Vec<u32>>", optional)] without: Vec<u32>,
     }
     /// 표준 좌표의 모델을 방향마다 직교 카메라로 그린다. 한 장은 `width`×`height`의 `supersample`배이고,
     /// 1m가 `pixels_per_meter`픽셀이며, 모델의 원점이 `anchor`에 온다(셋 다 배율을 곱하기 전의 값).

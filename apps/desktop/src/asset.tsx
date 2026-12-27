@@ -38,6 +38,7 @@ import {
   fileSize,
   findingSummary,
   firstAsk,
+  fitSource,
   isAse,
   isImage,
   isModel,
@@ -45,6 +46,7 @@ import {
   isSound,
   isVideo,
   keepsSize,
+  type ModelPart,
   measuredText,
   missingText,
   modelFacts,
@@ -58,6 +60,7 @@ import {
   rowStatus,
   SEVERITY,
   STATE,
+  shownModel,
   suggestDot,
   tagNames,
   wholeOf,
@@ -67,7 +70,7 @@ import {
   withStep,
   withWhole,
 } from "./logic";
-import { NormalizePanel, RenderPanel } from "./model";
+import { NormalizePanel, PartsPanel, RenderPanel } from "./model";
 import { ALPHA, PresetDialog, SCALE } from "./preset";
 import { StartPanel } from "./sets";
 import {
@@ -100,6 +103,8 @@ import {
 import { TurnPanel, VideoView } from "./video";
 
 const Viewer = lazy(() => import("./viewer"));
+
+const NONE: number[] = [];
 
 type At = Extract<Route, { at: "asset" }>;
 
@@ -245,6 +250,10 @@ function Detail(
   // 새 결과를 고를 때 그 결과의 정보가 아직 없을 수 있어, 첫 동작은 그릴 때 정한다.
   const [chosenClip, setClip] = useState<number | null>();
   const clip = clipOf(chosenClip, right?.model?.clips);
+  /** GLB에 든 물체와, 필요 없어 꺼 둔 것. 쓸지 정할 때는 파일에 든 그대로 보여 준다. */
+  const [parts, setParts] = useState<ModelPart[]>([]);
+  const [off, setOff] = useState<number[]>([]);
+  const hidden = ask === "make" ? off : NONE;
   const image = right !== undefined && isImage(right);
   const sheet = useSheet(image ? right.id : null).data;
   const [tag, setTag] = useState<string | null>(null);
@@ -280,6 +289,8 @@ function Detail(
     setTag(null);
     setRight(id);
     setClip(undefined);
+    setParts([]);
+    setOff([]);
   };
   // 가장 새 결과를 보고 있었으면 그다음 결과도 저절로 연다. 옛 결과를 골라 보는 중이면 그대로 둔다.
   const newest = useRef(row.revision_id);
@@ -289,8 +300,10 @@ function Detail(
     if (before !== row.revision_id && rightId === before) pick(row.revision_id);
   });
   if (!right || !original) return null;
-  // BLEND는 정보를 읽지 못해, 맨 처음 바꾼 GLB에서 맞춘다.
   const readable = revisions.findLast((r) => r.model);
+  const model = right.model && shownModel(right.model, parts, hidden);
+  // 끈 물체의 차례는 보고 있는 GLB의 것이다.
+  const source = hidden.length ? right : fitSource(revisions, right);
 
   const sound = isSound(original.format);
   const base = baseOf(revisions, right);
@@ -330,12 +343,24 @@ function Detail(
 
   const panels = !preview && (
     <>
-      {readable?.model && (
-        <NormalizePanel
-          key={`fit${readable.id}`}
+      {parts.length > 1 && (
+        <PartsPanel
+          key={`parts${right.id}`}
           project={project}
-          original={readable}
-          model={readable.model}
+          revision={right}
+          parts={parts}
+          hidden={hidden}
+          onHide={setOff}
+          onSaved={pick}
+        />
+      )}
+      {source?.model && (
+        <NormalizePanel
+          key={`fit${right.id}`}
+          project={project}
+          original={source}
+          model={(source === right && model) || source.model}
+          hidden={hidden}
           onSaved={pick}
         />
       )}
@@ -448,6 +473,8 @@ function Detail(
               places={placesOf(found.find((f) => f.rule_id === marked))}
               clip={clip}
               onClip={setClip}
+              hidden={hidden}
+              onParts={setParts}
             />
           </Suspense>
         ) : (
@@ -592,13 +619,14 @@ function Detail(
         >
           {panels}
         </Settings>
-      ) : right.model ? (
+      ) : model ? (
         <RenderPanel
           key={right.id}
           project={project}
           revision={right}
-          model={right.model}
+          model={model}
           clip={clip}
+          hidden={hidden}
           onMade={(id) =>
             go({ at: "asset", ids: [id], index: 0, review: false })
           }

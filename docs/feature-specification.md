@@ -190,6 +190,7 @@ M19(작업)와 M21(리비전)은 결과물을 만드는 모든 모듈이 사용�
 | REQ-M07-10 | 고폴리와 저폴리를 나란히 비교한다 | 3C | T3C-03 | TC-M07-10 |
 | REQ-M07-11 | 베이스 메시에서 렌더까지 이어지는 파이프라인 C·E를 제공한다 | 3C | T3C-09 | TC-M07-11 |
 | REQ-M07-12 | 모델에 든 동작을 재생해 보고, 보이는 동작을 그대로 그린다 | 3A | T3A-09 | TC-M07-12 |
+| REQ-M07-13 | 모델에서 필요 없는 물체를 골라 빼고, 보이는 대로 그림을 만든다 | 3C | T3C-01 | TC-M07-13 |
 
 - **내부 구조**: `mesh::probe` → `mesh::validate` → (네이티브) `mesh::lod` / (Blender) 정리·리토폴로지. 읽기와 검사는 Rust, 편집은 Blender가 맡는다.
 - **데이터**: `media_meta(kind=model)`, `validation_result`, `base_mesh`, `attachment`.

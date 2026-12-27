@@ -9,6 +9,7 @@ import type { Skeleton } from "./bindings/Skeleton";
 import { useAction, useBases, useRevisionJob } from "./data";
 import { ipc } from "./ipc";
 import {
+  AS_IS,
   baseNext,
   bonesText,
   guessKind,
@@ -117,13 +118,7 @@ export function BlendPanel(props: {
             disabled={working || !blender}
             onClick={() =>
               start(() =>
-                ipc.modelNormalize(props.project.id, props.revision.id, {
-                  scale: 1,
-                  up: "y",
-                  turn: 0,
-                  center: false,
-                  blender: null,
-                }),
+                ipc.modelNormalize(props.project.id, props.revision.id, AS_IS),
               )
             }
           >
