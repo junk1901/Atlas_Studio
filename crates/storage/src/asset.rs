@@ -120,6 +120,25 @@ pub fn insert_derived(
     name: &str,
     add: impl FnOnce(&str) -> Result<String>,
 ) -> Result<String> {
+    let source = SourceInfo {
+        origin: SourceOrigin::Derived,
+        url: None,
+        creator: None,
+        tool: None,
+        tool_version: None,
+    };
+    insert_made(db, project_id, category, name, &source, add)
+}
+
+/// 앱이 만든 새 에셋. 다른 에셋이 아니라 외부 도구로 만들었으면 그 출처를 적는다.
+pub fn insert_made(
+    db: &Connection,
+    project_id: &str,
+    category: Category,
+    name: &str,
+    source: &SourceInfo,
+    add: impl FnOnce(&str) -> Result<String>,
+) -> Result<String> {
     let asset_id = insert(
         db,
         &NewOriginal {
@@ -129,13 +148,7 @@ pub fn insert_derived(
             hash: "",
             with: &[],
             sheet: None,
-            source: &SourceInfo {
-                origin: SourceOrigin::Derived,
-                url: None,
-                creator: None,
-                tool: None,
-                tool_version: None,
-            },
+            source,
             original_path: "",
             detail: serde_json::json!({}),
         },
@@ -230,7 +243,7 @@ const ROW: &str = "SELECT a.id, a.display_name, a.category, a.rights_state, a.cr
        (SELECT id FROM revision o WHERE o.asset_id = a.id AND o.deleted_at IS NULL
           AND (o.recipe_json IS NULL OR o.recipe_json ->> '$.nodes[0].type' LIKE 'sheet!_%' ESCAPE '!'
                OR o.recipe_json ->> '$.nodes[0].type' IN ('svg_raster', 'background_remove', 'model_render',
-                                                            'depth_estimate', 'video_frame'))
+                                                            'depth_estimate', 'video_frame', 'body_make'))
         ORDER BY o.seq DESC LIMIT 1),
        (SELECT json_group_array(g.name ORDER BY g.name) FROM asset_tag t
           JOIN tag g ON g.id = t.tag_id WHERE t.asset_id = a.id)

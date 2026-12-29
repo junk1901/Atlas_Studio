@@ -6,6 +6,7 @@ blender -b --factory-startup --disable-autoexec --offline-mode --python-exit-cod
 """
 
 import contextlib
+import importlib
 import json
 import math
 import os
@@ -13,6 +14,7 @@ import re
 import sys
 from pathlib import Path
 
+import addon_utils
 import bpy
 import numpy
 from mathutils import Matrix
@@ -21,6 +23,8 @@ from mathutils.kdtree import KDTree
 SCHEMA = "asset-studio/blender-job@1"
 FPS = (24, 25, 30, 50, 60, 120)
 MAX_BLEND = 2 << 30
+# 써 본 MPFB. 앞의 두 자리가 같은 더 새것도 받는다.
+MPFB = (2, 0, 18)
 # BLEND에서 앱의 창 배치와 저장한 곳을 적은 부분. 다른 컴퓨터의 경로가 있어도 열지 않는다.
 NOT_CONTENT = {b"GLOB", b"REND", b"TEST", b"WM", b"WS", b"SR", b"SN"}
 # `//`로 시작하는 것은 BLEND와 같은 폴더라는 뜻이라 뺀다. 이름이 짧으면 모양을 적은 숫자와 우연히 같아진다.
@@ -414,6 +418,76 @@ def convert(folder, input, output):
     return {"seen": {**seen, "skipped": skipped}}
 
 
+def open_mpfb():
+    """몸을 만드는 애드온 MPFB를 이번 실행에서만 켜고, 모듈의 이름과 버전을 준다."""
+    found = [m for m in addon_utils.modules(refresh=True) if m.__name__.split(".")[-1] == "mpfb"]
+    if not found:
+        raise ValueError("Blender에 MPFB가 없습니다. Get Extensions에서 설치해 주세요")
+    name, version = found[0].__name__, tuple(found[0].bl_info["version"])
+    said = ".".join(map(str, version))
+    if version[:2] != MPFB[:2] or version < MPFB:
+        tried = ".".join(map(str, MPFB))
+        raise ValueError(f"MPFB {said}는 확인하지 않은 버전입니다. {tried}이 필요합니다")
+    # 설정에 이름이 없으면 켜다가 멈춘다. 설정은 저장하지 않는다.
+    if not addon_utils.enable(name, default_set=True):
+        raise ValueError(f"MPFB {said}를 켜지 못했습니다")
+    return name, said
+
+
+def make_body(folder, output, gender, age, muscle, weight, height_m, rig):
+    """체형 값으로 뼈대가 있는 몸을 만든다. 같은 값과 같은 버전이면 정점이 모두 같다."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    tell("몸 만드는 도구를 켜고 있습니다", 0, 3)
+    mpfb, version = open_mpfb()
+    services = f"{mpfb}.services."
+    human = importlib.import_module(services + "humanservice").HumanService
+    target = importlib.import_module(services + "targetservice").TargetService
+    shape = target.get_default_macro_info_dict()
+    shape.update(gender=gender, age=age, muscle=muscle, weight=weight)
+
+    def build(height, scale):
+        for old in list(bpy.data.objects):
+            bpy.data.objects.remove(old)
+        body = human.create_human(scale=scale, macro_detail_dict={**shape, "height": height})
+        return body, float(numpy.ptp(points()[:, 2]))
+
+    # 키를 정하는 값은 0~1이고 길이가 아니다. 클수록 크므로 반씩 좁혀 비슷한 값을 찾는다. 값이 이어지지 않는
+    # 곳이 있어 남은 차이는 몸 전체의 크기로 맞춘다.
+    tell("키를 맞추고 있습니다", 1, 3)
+    low, high = 0.0, 1.0
+    for _ in range(6):
+        middle = (low + high) / 2
+        _, made = build(middle, 0.1)
+        low, high = (middle, high) if made < height_m else (low, middle)
+    body, _ = build(middle, 0.1 * height_m / made)
+
+    tell("GLB로 옮기고 있습니다", 2, 3)
+    bones = human.add_builtin_rig(body, rig)
+    # 뼈대를 붙일 때만 쓰는 보조 정점을 빼고 모양을 굳힌다. 뼈대는 빼 두었다가 다시 건다.
+    for bend in [m for m in body.modifiers if m.type == "ARMATURE"]:
+        body.modifiers.remove(bend)
+    bpy.ops.object.select_all(action="DESELECT")
+    bpy.context.view_layer.objects.active = body
+    body.select_set(True)
+    bpy.ops.object.convert(target="MESH")
+    body.modifiers.new("bones", "ARMATURE").object = bones
+    skin = bpy.data.materials.new("skin")
+    skin.use_nodes = True
+    look = skin.node_tree.nodes["Principled BSDF"].inputs
+    look["Base Color"].default_value = (0.6, 0.42, 0.33, 1)
+    look["Roughness"].default_value = 0.8
+    body.data.materials.clear()
+    body.data.materials.append(skin)
+    body.name = body.data.name = "body"
+    bpy.ops.export_scene.gltf(
+        filepath=str(folder / output),
+        export_format="GLB",
+        use_active_scene=True,
+        export_animations=False,
+    )
+    return {"mpfb": version}
+
+
 def points():
     """보이는 자세 그대로의 모든 정점."""
     graph, found = bpy.context.evaluated_depsgraph_get(), []
@@ -597,6 +671,10 @@ def render_views(
 # 할 수 있는 일과, 그 일이 받는 값.
 KINDS = {
     "convert": (convert, {"input", "output"}),
+    "make_body": (
+        make_body,
+        {"output", "gender", "age", "muscle", "weight", "height_m", "rig"},
+    ),
     "render_views": (
         render_views,
         {
@@ -629,7 +707,7 @@ def main(path):
     work, names = KINDS[kind]
     if set(job) != names:
         raise ValueError(f"모르거나 빠진 값이 있습니다: {sorted(set(job) ^ names)}")
-    for name in (job["input"], job["output"]):
+    for name in (job[key] for key in ("input", "output") if key in job):
         if not (path.parent / name).resolve().is_relative_to(path.parent):
             raise ValueError(f"작업 폴더 밖을 가리킵니다: {name}")
     return work(path.parent, **job)

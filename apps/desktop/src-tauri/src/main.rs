@@ -154,6 +154,7 @@ fn main() {
             commands::turntable_split,
             commands::model_normalize,
             commands::model_reduce,
+            commands::body_make,
             commands::model_drawn,
             commands::model_render,
             commands::svg_raster,

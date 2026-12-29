@@ -1,5 +1,5 @@
 // 다른 모델의 출발점으로 쓸 기본 모델을 등록하고 모아 본다.
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import type { Screen } from "./app";
 import type { AssetDetail } from "./bindings/AssetDetail";
 import type { BaseKind } from "./bindings/BaseKind";
@@ -10,7 +10,10 @@ import { useAction, useBases, useRevisionJob } from "./data";
 import { ipc } from "./ipc";
 import {
   AS_IS,
+  BODY,
+  type BodyPart,
   baseNext,
+  bodyShape,
   bonesText,
   guessKind,
   KIND,
@@ -18,7 +21,7 @@ import {
   revisionName,
 } from "./logic";
 import { Converting, useBlender } from "./model";
-import { Choice, Dock, ErrorBox, Thumb } from "./ui";
+import { Choice, Dialog, Dock, ErrorBox, TextField, Thumb } from "./ui";
 
 /** 에셋을 기본 모델로 등록하거나 종류를 바꾼다. */
 export function BasePanel(
@@ -136,17 +139,116 @@ export function BlendPanel(props: {
   );
 }
 
+const BODY_LABEL: Record<BodyPart, string> = {
+  gender: "성별",
+  age: "나이",
+  weight: "체격",
+  muscle: "근육",
+};
+
+/** 체형을 고르면 뼈대가 있는 몸을 만든다. */
+function BodyDialog(
+  props: Pick<Screen, "project" | "go"> & { onClose: () => void },
+) {
+  const { project, go } = props;
+  const [how, setHow] = useState<Record<BodyPart, string>>({
+    gender: "0",
+    age: "0.5",
+    weight: "0.5",
+    muscle: "0.5",
+  });
+  // 직접 적기 전에는 성별을 따라간다.
+  const [own, setOwn] = useState<string | null>(null);
+  const height = own ?? (how.gender === "0" ? "165" : "175");
+  const shape = bodyShape({ ...how, height });
+  const open = useCallback(
+    (_: string, assetId: string | null) => {
+      if (assetId) go({ at: "asset", ids: [assetId], index: 0, review: false });
+    },
+    [go],
+  );
+  const { jobId, working, error, start } = useRevisionJob(open);
+  const blender = useBlender();
+  return (
+    <Dialog title="몸 만들기" onClose={props.onClose}>
+      <div className="space-y-3">
+        <p>
+          고른 체형으로 뼈대가 있는 몸을 만들어 기본 모델에 넣습니다. 눈,
+          머리카락, 옷은 없습니다.
+        </p>
+        <fieldset className="grid grid-cols-2 gap-3" disabled={working}>
+          <legend className="sr-only">체형</legend>
+          {(Object.keys(BODY) as BodyPart[]).map((part) => (
+            <Choice
+              key={part}
+              label={BODY_LABEL[part]}
+              value={how[part]}
+              options={BODY[part] as Record<string, string>}
+              onChange={(value) => setHow({ ...how, [part]: value })}
+            />
+          ))}
+          <TextField
+            label="키(cm)"
+            type="number"
+            value={height}
+            onChange={setOwn}
+          />
+        </fieldset>
+        {!shape && (
+          <p className="text-bad">키는 140에서 210 사이로 적어 주세요.</p>
+        )}
+        <p className="text-soft">
+          몸은 Blender의 무료 애드온 MPFB가 만듭니다. 아직 없으면 Blender의 Edit
+          &gt; Preferences &gt; Get Extensions에서 MPFB를 찾아 설치해 주세요.
+        </p>
+        {working && <Converting jobId={jobId} />}
+        <ErrorBox error={error} />
+        {blender === false ? (
+          <button
+            type="button"
+            className="btn btn-go"
+            onClick={() => go({ at: "settings" })}
+          >
+            Blender 고르러 가기
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="btn btn-go"
+            disabled={working || !shape || !blender}
+            onClick={() =>
+              shape && start(() => ipc.bodyMake(project.id, shape))
+            }
+          >
+            {working ? "만드는 중" : "이 몸 만들기"}
+          </button>
+        )}
+      </div>
+    </Dialog>
+  );
+}
+
 export function BasesScreen({ project, go }: Screen) {
   const bases = useBases(project.id);
   const ids = bases.data?.map((b) => b.asset_id) ?? [];
+  const [making, setMaking] = useState(false);
   const choose = (
-    <button
-      type="button"
-      className="btn"
-      onClick={() => go({ at: "library", only: {} })}
-    >
-      모델 고르러 가기
-    </button>
+    <div className="flex flex-wrap gap-2">
+      <button
+        type="button"
+        className="btn"
+        onClick={() => go({ at: "library", only: {} })}
+      >
+        모델 고르러 가기
+      </button>
+      <button
+        type="button"
+        className="btn btn-go"
+        onClick={() => setMaking(true)}
+      >
+        몸 만들기
+      </button>
+    </div>
   );
   return (
     <div className="space-y-4">
@@ -158,11 +260,18 @@ export function BasesScreen({ project, go }: Screen) {
         {ids.length > 0 && choose}
       </div>
       <ErrorBox error={bases.error} />
+      {making && (
+        <BodyDialog
+          project={project}
+          go={go}
+          onClose={() => setMaking(false)}
+        />
+      )}
       {bases.data?.length === 0 && (
         <div className="grid place-items-center gap-3 py-20 text-center">
           <p>
-            아직 기본 모델이 없습니다. GLB나 BLEND를 가져와 열고, "정보와
-            출처"에서 "기본 모델로 등록"을 누르세요.
+            아직 기본 모델이 없습니다. 체형을 골라 몸을 만들거나, 가져온 GLB나
+            BLEND를 열고 "정보와 출처"에서 "기본 모델로 등록"을 누르세요.
           </p>
           {choose}
         </div>

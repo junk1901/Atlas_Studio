@@ -15,16 +15,16 @@ use std::{
 use serde::{Deserialize, Serialize};
 use studio_adapters::{blender::Blender, model, provider::Services};
 use studio_core::{
-    AppError, Cancel, Canvas, Category, ErrorCode, ExportRequest, GenerateRequest, ImportOptions,
-    Job, JobEvent, JobItem, JobKind, JobOutput, JobState, ModelNormalize, NodeState, Projection,
-    Recipe, RenderChoice, RenderClip, RenderLook, Result, SheetPack, SheetSplit, ToolInfo,
-    TurnPick, new_id,
+    AppError, BodyShape, Cancel, Canvas, Category, ErrorCode, ExportRequest, GenerateRequest,
+    ImportOptions, Job, JobEvent, JobItem, JobKind, JobOutput, JobState, ModelNormalize, NodeState,
+    Projection, Recipe, RenderChoice, RenderClip, RenderLook, Result, SheetPack, SheetSplit,
+    ToolInfo, TurnPick, new_id,
 };
 use studio_processing::{Limits, image_memory};
 use studio_storage::{Library, asset, job, paid, preset, project, revision};
 
 use crate::{
-    Item, Report,
+    Item, Report, body,
     bundle::Unit,
     depth, export, generate,
     graph::{self, Graph, PixelNodes},
@@ -105,6 +105,12 @@ pub enum JobSpec {
         project_id: String,
         input: PipelineInput,
         triangles: Vec<u32>,
+    },
+    /// 체형 값으로 몸을 만든다.
+    Body {
+        project_id: String,
+        shape: BodyShape,
+        blender: Blender,
     },
     Render {
         project_id: String,
@@ -362,6 +368,16 @@ impl JobSpec {
         })
     }
 
+    /// 체형 값으로 몸을 만드는 작업.
+    pub fn body(project_id: &str, shape: BodyShape, tool: ToolInfo, script: &Path) -> Result<Self> {
+        shape.validate()?;
+        Ok(Self::Body {
+            project_id: project_id.to_owned(),
+            shape,
+            blender: blender(tool, script)?,
+        })
+    }
+
     /// 모델을 지금 프로젝트 규격의 방향마다 그리는 작업.
     pub fn render(
         lib: &Library,
@@ -517,6 +533,7 @@ impl JobSpec {
             | Self::Ogg { .. }
             | Self::Model { .. }
             | Self::Reduce { .. }
+            | Self::Body { .. }
             | Self::Render { .. }
             | Self::Align { .. }
             | Self::Turntable { .. }
@@ -544,6 +561,7 @@ impl JobSpec {
             | Self::Ogg { project_id, .. }
             | Self::Model { project_id, .. }
             | Self::Reduce { project_id, .. }
+            | Self::Body { project_id, .. }
             | Self::Render { project_id, .. }
             | Self::Align { project_id, .. }
             | Self::Turntable { project_id, .. }
@@ -582,6 +600,7 @@ impl JobSpec {
                 let label = |n| format!("{} 면 {n}개", input.label);
                 triangles.iter().map(label).collect()
             }
+            Self::Body { shape, .. } => vec![body::name(shape)],
             Self::Template(t) => t.labels(),
             Self::Graph { graph, .. } => graph.nodes.iter().map(|n| n.key.clone()).collect(),
         }
@@ -605,6 +624,7 @@ impl JobSpec {
             Self::Ogg { inputs, .. } => sound::need(lib, &inputs[index].revision_id),
             Self::Model { input, .. } => crate::model::need(lib, &input.revision_id),
             Self::Reduce { input, .. } => crate::model::reduce_need(lib, &input.revision_id),
+            Self::Body { .. } => body::need(),
             Self::Render { input, recipe, .. } => {
                 let mut need = crate::model::need(lib, &input.revision_id);
                 need.memory += crate::model::picture_need(recipe);
@@ -685,6 +705,11 @@ impl JobSpec {
             Self::Reduce {
                 input, triangles, ..
             } => crate::model::reduce(lib, &input.revision_id, triangles[index], item).map(drop),
+            Self::Body {
+                project_id,
+                shape,
+                blender,
+            } => body::make(lib, project_id, shape, blender, item).map(drop),
             Self::Render {
                 project_id,
                 input,

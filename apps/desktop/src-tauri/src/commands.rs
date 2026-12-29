@@ -571,6 +571,14 @@ pub fn model_reduce(
     s.jobs()?.submit(&spec)
 }
 
+/// 체형 값으로 몸을 만들어 기본 모델로 등록한다.
+#[tauri::command(async)]
+pub fn body_make(app: AppHandle, s: S, project_id: String, shape: BodyShape) -> Result<String> {
+    let tool = s.settings().tool(ToolKind::Blender);
+    let spec = JobSpec::body(&project_id, shape, tool, &script(&app)?)?;
+    s.jobs()?.submit(&spec)
+}
+
 /// 화면이 그린 모델의 작은 그림을 목록에서 쓰도록 맡긴다. 본문이 PNG이고, 리비전은 머리말에 적는다.
 #[tauri::command(async)]
 pub fn model_drawn(s: S, request: Request<'_>) -> Result<()> {

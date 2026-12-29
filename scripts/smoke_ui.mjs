@@ -721,6 +721,16 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await shot("bases");
   await run(`all("main .card")[0].click(); await heading("몸"); await openSide("정보와 출처"); await press("등록 풀기"); await see("기본 모델로 등록"); await press("되돌리기"); await see("기본 모델 모두 보기")`);
   check("등록을 풀었다가 되돌릴 수 있다", (await bases("2번 결과")).includes("뼈 2개"));
+  // 몸 만들기 (REQ-M07-07). 시험용 실행 파일은 체형과 상관없이 같은 모델을 준다.
+  await run(`await press("몸 만들기"); await see("눈, 머리카락, 옷은 없습니다")`);
+  const tall = await run(`await fill("성별", "남성"); return document.querySelector("dialog input[type=number]").value`);
+  check("몸의 키는 성별을 따라 정해진다", tall === "175", tall);
+  await shot("body");
+  await run(`await fill("키(cm)", "16"); await see("키는 140에서 210 사이로 적어 주세요")`);
+  await run(`await fill("키(cm)", "182"); await press("이 몸 만들기"); await heading("남성 청년 182cm"); await openSide("정보와 출처"); await see("남성, 청년, 키 182cm")`);
+  await shot("body-made");
+  const maker = await bases("1번 결과");
+  check("REQ-M07-07 만든 몸이 권리와 함께 기본 모델에 들어간다", ["남성 청년 182cm", "뼈 2개", "권리 확인됨"].every((t) => maker.includes(t)), maker);
   const unknown = problems.filter((p) => p !== known);
   check("화면 오류와 막힌 요청이 없다", unknown.length === 0, unknown);
 }, { testServer: `http://127.0.0.1:${fake.address().port}` });

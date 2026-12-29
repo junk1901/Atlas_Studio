@@ -17,8 +17,10 @@ import {
   approvalProblem,
   audioText,
   azimuthOf,
+  BODY,
   baseNext,
   baseOf,
+  bodyShape,
   cellGuess,
   clipOf,
   comparable,
@@ -822,6 +824,35 @@ describe("표준 좌표로 맞추기", () => {
     expect(
       measuredText(guessed("depth_estimate", "normal_from_depth")),
     ).toContain("빨강이 셀수록 오른쪽");
+  });
+
+  test("고른 말로 몸의 체형 값을 정한다", () => {
+    const how = {
+      gender: "0",
+      age: "0.5",
+      weight: "0.5",
+      muscle: "0.8",
+      height: "165",
+    };
+    const shape = {
+      gender: 0,
+      age: 0.5,
+      weight: 0.5,
+      muscle: 0.8,
+      height_m: 1.65,
+    };
+    expect(bodyShape(how)).toEqual(shape);
+    for (const height of ["", "139", "211", "1.65", "키"])
+      expect(bodyShape({ ...how, height })).toBeNull();
+    expect(Object.values(BODY.age)).toEqual(["청년", "중년", "노년"]);
+    const params = { shape, rig: "mixamo", mpfb: "2.0.18", blender: "5.2.6" };
+    const recipe = {
+      nodes: [{ type: "body_make", params }],
+    } as unknown as Recipe;
+    expect(measuredText(recipe)).toContain(
+      "여성, 청년, 키 165cm, 체격 보통, 근육 많음",
+    );
+    expect(measuredText(recipe)).toContain("MPFB 2.0.18");
   });
 
   test("바로 그릴 때는 높이만 정해도 맞춘다", () => {

@@ -10,7 +10,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use studio_core::{AppError, Cancel, ErrorCode, ModelRender, Result};
+use studio_core::{AppError, BodyShape, Cancel, ErrorCode, ModelRender, Result};
 
 use crate::process::{Run, run};
 
@@ -73,6 +73,7 @@ struct Answer {
     bounds: Option<Vec<[f64; 4]>>,
     moved_m: Option<[f64; 2]>,
     depth_m: Option<[f64; 2]>,
+    mpfb: Option<String>,
 }
 
 const PROGRESS: &str = "progress.json";
@@ -101,6 +102,49 @@ pub fn to_glb(
         "input": input,
         "output": output,
     });
+    let answer = ask_and_tell(blender, dir, &job.to_string(), cancel, tell)?;
+    let seen = answer.seen.ok_or_else(nothing)?;
+    Ok(Made {
+        glb: take(&dir.join(output), max)?,
+        seen,
+    })
+}
+
+/// 체형 값으로 뼈대가 있는 몸을 `dir`에 만들어 GLB와, 만든 MPFB의 버전을 준다.
+pub fn make_body(
+    blender: &Blender,
+    dir: &Path,
+    shape: &BodyShape,
+    rig: &str,
+    max: u64,
+    cancel: &Cancel,
+    tell: &dyn Fn(Progress),
+) -> Result<(Vec<u8>, String)> {
+    let output = "out.glb";
+    let job = serde_json::json!({
+        "schema": "asset-studio/blender-job@1",
+        "kind": "make_body",
+        "output": output,
+        "gender": shape.gender,
+        "age": shape.age,
+        "muscle": shape.muscle,
+        "weight": shape.weight,
+        "height_m": shape.height_m,
+        "rig": rig,
+    });
+    let answer = ask_and_tell(blender, dir, &job.to_string(), cancel, tell)?;
+    let version = answer.mpfb.ok_or_else(nothing)?;
+    Ok((take(&dir.join(output), max)?, version))
+}
+
+/// 일을 시키고, 하는 일이 바뀔 때마다 `tell`에 알린다.
+fn ask_and_tell(
+    blender: &Blender,
+    dir: &Path,
+    job: &str,
+    cancel: &Cancel,
+    tell: &dyn Fn(Progress),
+) -> Result<Answer> {
     let news = dir.join(PROGRESS);
     let _ = fs::remove_file(&news);
     let looked = Cell::new(Instant::now());
@@ -120,13 +164,9 @@ pub fn to_glb(
             hear();
         }
     };
-    let answer = ask(blender, dir, &job.to_string(), LIMIT, cancel, &look)?;
+    let answer = ask(blender, dir, job, LIMIT, cancel, &look)?;
     hear();
-    let seen = answer.seen.ok_or_else(nothing)?;
-    Ok(Made {
-        glb: take(&dir.join(output), max)?,
-        seen,
-    })
+    Ok(answer)
 }
 
 /// `dir` 안의 `input`을 `spec`의 방향과 프레임마다 그린다. 동작은 파일에 하나만 있어야 한다. 그림의 크기는 부르는 쪽에서 확인한다.

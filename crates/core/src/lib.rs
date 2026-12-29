@@ -17,9 +17,9 @@ pub use error::{AppError, ErrorCode, Result, UserAction};
 pub use license::{License, LicenseTerms, Notice, Rights};
 pub use preset::*;
 pub use recipe::{
-    BackgroundRemove, ModelDrift, ModelNormalize, ModelReduce, ModelReduced, ModelRender,
-    OggEncode, Recipe, ReferenceAlign, RenderClip, RenderLook, SheetAseprite, SheetPack, SheetRow,
-    SheetSplit, SheetUnfold, SvgRaster,
+    BackgroundRemove, BodyMake, BodyShape, ModelDrift, ModelNormalize, ModelReduce, ModelReduced,
+    ModelRender, OggEncode, Recipe, ReferenceAlign, RenderClip, RenderLook, SheetAseprite,
+    SheetPack, SheetRow, SheetSplit, SheetUnfold, SvgRaster,
 };
 pub use sheet::{Rect, SheetFrame, SheetMeta, SheetTag};
 pub use types::*;
