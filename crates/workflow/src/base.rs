@@ -232,7 +232,8 @@ mod tests {
             let name = format!("{name}.blend");
             let bytes = fs::read(env.dir.path().join(&name)).unwrap();
             let (id, file) = env.import(&name, &bytes, Env::source(SourceOrigin::SelfMade));
-            set(&env.lib, &id, Some(BaseKind::Body)).unwrap();
+            // 뼈가 둘뿐이라 몸으로는 쓸 수 없지만 옷으로는 멀쩡하다.
+            set(&env.lib, &id, Some(BaseKind::Garment)).unwrap();
             file
         });
         let (tx, heard) = std::sync::mpsc::channel();

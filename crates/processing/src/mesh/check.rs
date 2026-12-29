@@ -171,7 +171,9 @@ pub fn validate(
         );
     }
 
-    let lost = match model.info.skeleton {
+    let person = matches!(category, Category::Character | Category::BaseMesh);
+    // 손이나 옷은 뼈를 일부만 갖고 있어도 멀쩡하다.
+    let lost = match model.info.skeleton.filter(|_| person) {
         Some(Skeleton::Mixamo) => {
             let names = model.bones.iter().map(|n| &**n).enumerate();
             rig::missing(&rig::by_name(names))
@@ -205,9 +207,7 @@ pub fn validate(
             json!({ "expected": max, "actual": triangles }),
         );
     }
-    if matches!(category, Category::Character | Category::BaseMesh)
-        && let (Some(size), Some((lo, _))) = (model.info.size, model.span.0)
-    {
+    if person && let (Some(size), Some((lo, _))) = (model.info.size, model.span.0) {
         let height = size[1];
         if !model.info.in_meters {
             add(
@@ -951,6 +951,10 @@ mod tests {
         let (severity, message) = named(&person(|json, _| mixamo(json))).unwrap();
         assert_eq!(severity, Error);
         assert!(message.contains("머리, 왼쪽 손"), "{message}");
+        // 옷이나 장갑은 필요한 뼈만 갖고 있다.
+        let glove = person(|json, _| mixamo(json));
+        let found = validate("glb", &glove, &beside, Category::Prop, None).unwrap();
+        assert!(!rules(&found).contains(&("rig.missing_bone", Error)));
 
         let vrm = |bones: Value| {
             person(|json, _| {

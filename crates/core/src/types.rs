@@ -69,7 +69,7 @@ str_enum!(
     }
 );
 str_enum!(
-    /// 기본 모델의 종류. `Body`만 사람의 키와 선 자세인지 검사한다.
+    /// 기본 모델의 종류. `Body`만 사람의 키, 선 자세, 뼈대를 검사한다.
     BaseKind {
         Body = "body", Head = "head", Hand = "hand", Animal = "animal", Object = "object",
         Garment = "garment", Hair = "hair", Equipment = "equipment",
