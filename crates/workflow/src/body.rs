@@ -20,7 +20,7 @@ use crate::{
     sheet::store,
 };
 
-/// Mixamo의 무료 동작을 그대로 쓸 수 있는 뼈대.
+/// 뼈의 이름이 Mixamo와 같은 뼈대. 팔을 내린 자세가 기준이라, Mixamo의 동작은 자세 차이를 맞춰야 입힐 수 있다.
 const RIG: &str = "mixamo";
 const SITE: &str = "https://github.com/makehumancommunity/mpfb2";
 
