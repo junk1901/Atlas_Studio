@@ -76,6 +76,7 @@ pub enum Op {
     VideoFrame(VideoFrame),
     ModelNormalize(ModelNormalize),
     ModelReduce(ModelReduce),
+    ModelUnwrap(ModelUnwrap),
     ModelMotion(ModelMotion),
     ModelAttach(ModelAttach),
     ModelRender(ModelRender),
@@ -153,6 +154,11 @@ params! {
     /// 적는다. `outline`은 물체마다 둘레 여덟 방향에서 본
     /// 윤곽이 겹치는 비율(IoU) 가운데 가장 낮은 것이다.
     ModelDrift { mean: f64, p95: f64, max: f64, outline: f64 }
+    /// GLB의 겉면을 겹치지 않게 텍스처 한 장에 펼친다(UV). `made`는 펼친 뒤에 잰 것이다.
+    ModelUnwrap { #[serde(default)] made: Option<ModelUnwrapped> }
+    /// UV의 `set`번째(0부터) 칸에 조각 `pieces`개로 펼쳤다. `used`는 텍스처에서 쓰는 넓이, `overlap`은 쓰는 넓이 가운데
+    /// 둘 이상이 함께 쓰는 비율이다. `uneven`은 그림이 가장 촘촘한 곳이 가장 성긴 곳의 몇 배인지다(양 끝 5%는 뺀 길이의 비율).
+    ModelUnwrapped { set: u32, pieces: u32, used: f64, overlap: f64, uneven: f64 }
     /// 둘째 입력에 든 `clip`번째(0부터) 동작을 GLB의 뼈대에 맞춰 `name`으로 더한다.
     ModelMotion { clip: u32, name: String }
     /// 리비전 `item`의 물건을 GLB의 몸에 `name`으로 붙인다. 알아서 놓은 자리에서 몸의 왼쪽, 위, 앞으로 `nudge_m`만큼 옮기고,

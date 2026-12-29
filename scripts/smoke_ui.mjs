@@ -550,6 +550,14 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
     await press("원본"); await wait("혼자 보기", () => all("[data-size]").length === 1); return names`);
   await shot("model-lods");
   check("TC-M07-04 세 가지 무게를 한 번에 만든다", ["50%", "25%", "10%"].every((p) => many.some((n) => n.includes(p))), many);
+  // UV 펼치기 (REQ-M08-03). 끝나면 바둑판으로 보이고, 끄면 원래 색으로 돌아온다.
+  const laid = await run(`await openSide("자세한 설정"); await see("몇 초면 끝나고"); await press("UV 펼치기"); await wait("펼친 결과가 열림", () => all('[aria-pressed="true"]').some((b) => b.innerText.includes("UV 펼친 결과"))); await openSide("자세한 설정"); await wait("모양", () => document.querySelector("[data-size]")?.dataset.size); await wait("바둑판", () => button("바둑판")?.getAttribute("aria-pressed") === "true");
+    // 밝기가 옆 점과 크게 다른 점의 수. 바둑판이면 많다.
+    const edges = () => { const c = document.querySelector("[data-size] canvas"), to = new OffscreenCanvas(c.width, c.height).getContext("2d"); to.drawImage(c, 0, 0); const d = to.getImageData(0, c.height >> 1, c.width, 1).data; let n = 0; for (let i = 4; i < d.length; i += 4) n += Math.abs(d[i] - d[i - 4]) > 25; return n; };
+    await new Promise((r) => setTimeout(r, 300)); return { text: /겉면을 조각 \\d+개로 나눠 그림 한 장에 펼쳤습니다/.test(document.body.innerText), on: edges() }`);
+  await shot("model-uv");
+  const plain = await run(`const edges = () => { const c = document.querySelector("[data-size] canvas"), to = new OffscreenCanvas(c.width, c.height).getContext("2d"); to.drawImage(c, 0, 0); const d = to.getImageData(0, c.height >> 1, c.width, 1).data; let n = 0; for (let i = 4; i < d.length; i += 4) n += Math.abs(d[i] - d[i - 4]) > 25; return n; }; await press("바둑판"); await new Promise((r) => setTimeout(r, 300)); return edges()`);
+  check("TC-M08-03 펼친 모델이 바둑판으로 보이고, 끄면 원래대로 보인다", laid.text && laid.on > 10 && plain < laid.on / 2, { laid, plain });
   // 동작 입히기 (REQ-M09-03). 받은 동작이 없으면 받는 법을 알리고, 있으면 골라 입힌다.
   pick(join(models, "person.glb"));
   await run(`await press("모든 에셋"); await press("가져오기"); await press("파일 고르기"); await see("person"); await press("1개 가져오기"); await heading("person"); await see("동작은 자세한 설정에서 입힙니다."); await openSide("자세한 설정"); await see("동작 입히기"); await see("Without Skin")`);

@@ -158,6 +158,7 @@ pub fn run_op(
         | Op::VideoFrame(_)
         | Op::ModelNormalize(_)
         | Op::ModelReduce(_)
+        | Op::ModelUnwrap(_)
         | Op::ModelMotion(_)
         | Op::ModelAttach(_)
         | Op::BodyMake(_)

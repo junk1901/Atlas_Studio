@@ -29,22 +29,22 @@ const TRIES: usize = 6;
 const WEIGHTS: [f32; 5] = [0.5, 0.5, 0.5, 1.0, 1.0];
 
 /// 정점마다 있는 자료 하나.
-struct Stream {
+pub(super) struct Stream {
     /// 조각 안에서 이 자료를 가리키는 자리.
-    place: String,
+    pub(super) place: String,
     /// 자료의 종류만 남긴 accessor.
-    kind: Value,
-    from: usize,
-    size: usize,
+    pub(super) kind: Value,
+    pub(super) from: usize,
+    pub(super) size: usize,
 }
 
 /// 재질이 같은 삼각형 묶음. 정점마다의 자료를 `rows`에 한 줄씩 잇는다.
-struct Piece {
-    at: usize,
-    streams: Vec<Stream>,
-    width: usize,
-    rows: Vec<u8>,
-    ids: Vec<u32>,
+pub(super) struct Piece {
+    pub(super) at: usize,
+    pub(super) streams: Vec<Stream>,
+    pub(super) width: usize,
+    pub(super) rows: Vec<u8>,
+    pub(super) ids: Vec<u32>,
 }
 
 impl Piece {
@@ -53,7 +53,7 @@ impl Piece {
     }
 
     /// `place`의 자료가 소수 `N`개로 되어 있으면 정점마다 준다.
-    fn floats<const N: usize>(&self, place: &str) -> Option<Vec<[f32; N]>> {
+    pub(super) fn floats<const N: usize>(&self, place: &str) -> Option<Vec<[f32; N]>> {
         let s = self.streams.iter().find(|s| s.place == place)?;
         (s.kind["componentType"] == 5126 && s.size == N * 4).then(|| {
             let rows = self.rows.chunks_exact(self.width);
@@ -67,12 +67,12 @@ impl Piece {
 }
 
 /// 메시 하나. 재질이 여럿이어도 이어서 줄여야 사이가 벌어지지 않는다.
-struct Whole {
-    at: usize,
-    pieces: Vec<Piece>,
+pub(super) struct Whole {
+    pub(super) at: usize,
+    pub(super) pieces: Vec<Piece>,
     points: Vec<[f32; 3]>,
     looks: Vec<[f32; 5]>,
-    ids: Vec<u32>,
+    pub(super) ids: Vec<u32>,
 }
 
 impl Whole {
@@ -141,7 +141,7 @@ pub fn reduce(glb: &[u8], triangles: u32, cancel: &Cancel) -> Result<Vec<u8>> {
     })
 }
 
-fn size(w: &Whole) -> usize {
+pub(super) fn size(w: &Whole) -> usize {
     w.ids.len() / 3
 }
 
@@ -177,7 +177,7 @@ fn share_out(wholes: &[Whole], goal: usize, cancel: &Cancel) -> Result<Vec<Vec<u
 }
 
 /// 메시의 삼각형을 모은다. 띠로 적었거나 읽을 수 없는 조각은 그대로 둔다.
-fn gather(json: &Value, data: &[u8], at: usize, mesh: &Value) -> Result<Option<Whole>> {
+pub(super) fn gather(json: &Value, data: &[u8], at: usize, mesh: &Value) -> Result<Option<Whole>> {
     let mut whole = Whole {
         at,
         pieces: vec![],
@@ -428,7 +428,7 @@ fn keep_all(whole: &Whole, ids: &mut Vec<u32>) {
 }
 
 /// 줄인 면과, 그 면이 쓰는 정점의 자료를 파일에 적는다.
-fn put(json: &mut Value, data: &mut Vec<u8>, whole: &Whole, ids: &[u32]) -> Result<()> {
+pub(super) fn put(json: &mut Value, data: &mut Vec<u8>, whole: &Whole, ids: &[u32]) -> Result<()> {
     let mut first = 0;
     for piece in &whole.pieces {
         let count = piece.count() as u32;
@@ -536,16 +536,16 @@ pub(super) fn push<'a>(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::mesh::{compare, probe, validate};
     use studio_core::Category;
 
     /// 정점마다의 자료: 이름, 종류, 하나의 크기, 내용.
-    type Column = (&'static str, Value, Vec<u8>);
+    pub(crate) type Column = (&'static str, Value, Vec<u8>);
 
     /// 조각마다 정점의 자료와 삼각형을 받아 메시 하나인 GLB를 만든다. 재질은 조각마다 다르다.
-    fn model(pieces: Vec<(Vec<Column>, Vec<u32>)>, more: Value) -> Vec<u8> {
+    pub(crate) fn model(pieces: Vec<(Vec<Column>, Vec<u32>)>, more: Value) -> Vec<u8> {
         let mut json = json!({
             "asset": { "version": "2.0" }, "scene": 0, "scenes": [{ "nodes": [0] }],
             "nodes": [{ "mesh": 0 }], "meshes": [{ "primitives": [] }], "materials": [],
@@ -600,14 +600,14 @@ mod tests {
         out
     }
 
-    fn column<const N: usize>(name: &'static str, all: &[[f32; N]]) -> Column {
+    pub(crate) fn column<const N: usize>(name: &'static str, all: &[[f32; N]]) -> Column {
         let kind = json!({ "componentType": 5126, "type": format!("VEC{N}"), "count": all.len() });
         let bytes = all.iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
         (name, kind, bytes)
     }
 
     /// 지름이 2m인 공의 점과 면. 이음매의 점은 나뉘어 있다.
-    fn ball(n: u32) -> (Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>) {
+    pub(crate) fn ball(n: u32) -> (Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>) {
         let (mut points, mut uv, mut ids) = (vec![], vec![], vec![]);
         for y in 0..=n {
             for x in 0..=n * 2 {
@@ -636,7 +636,7 @@ mod tests {
         (points, uv, ids)
     }
 
-    fn smooth(n: u32) -> Vec<u8> {
+    pub(crate) fn smooth(n: u32) -> Vec<u8> {
         let (points, uv, ids) = ball(n);
         let facing: Vec<_> = points.iter().map(|p| [p[0], p[1] - 1.0, p[2]]).collect();
         let columns = vec![

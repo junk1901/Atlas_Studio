@@ -25,6 +25,7 @@ import type { ModelAttach } from "./bindings/ModelAttach";
 import type { ModelInfo } from "./bindings/ModelInfo";
 import type { ModelNormalize } from "./bindings/ModelNormalize";
 import type { ModelReduced } from "./bindings/ModelReduced";
+import type { ModelUnwrapped } from "./bindings/ModelUnwrapped";
 import type { Motion } from "./bindings/Motion";
 import type { Node } from "./bindings/Node";
 import type { NodeState } from "./bindings/NodeState";
@@ -368,8 +369,8 @@ export function shownModel(
 }
 
 /**
- * 표준 좌표로 맞출 때 쓸 파일. 여러 번 맞춰도 쌓이지 않게 맨 처음 파일에서 맞추되, 물체를 빼거나 붙이거나, 면을 줄이거나, 동작을
- * 입혔으면 그것에서 맞춘다. BLEND는 정보를 읽지 못해 처음 바꾼 GLB를 쓴다.
+ * 표준 좌표로 맞출 때 쓸 파일. 여러 번 맞춰도 쌓이지 않게 맨 처음 파일에서 맞추되, 물체를 빼거나 붙이거나, 면을 줄이거나, UV를 펼치거나,
+ * 동작을 입혔으면 그것에서 맞춘다. BLEND는 정보를 읽지 못해 처음 바꾼 GLB를 쓴다.
  */
 export function fitSource(
   revisions: Revision[],
@@ -380,6 +381,7 @@ export function fitSource(
     const node = at.recipe?.nodes[0];
     if (
       node?.type === "model_reduce" ||
+      node?.type === "model_unwrap" ||
       node?.type === "model_motion" ||
       node?.type === "model_attach"
     )
@@ -435,8 +437,18 @@ function reducedText(
   return said.join(" ");
 }
 
+/** 앱이 한 번에 펼칠 수 있는 면의 수. 엔진의 상한과 같다. */
+export const UNWRAP_LIMIT = 150_000;
+
+const unwrappedText = ({ pieces, used, overlap }: ModelUnwrapped) =>
+  `겉면을 조각 ${count(pieces)}로 나눠 그림 한 장에 펼쳤습니다. 그림의 ${Math.round(used * 100)}%를 쓰고, ${
+    overlap > 0
+      ? `겹친 곳은 ${Number((overlap * 100).toPrecision(1))}%입니다.`
+      : "겹친 곳은 없습니다."
+  }`;
+
 /**
- * 모델에서 잰 참고 그림이거나 그림에서 짐작한 것이면 그 뜻, 면을 줄인 모델이면 달라진 정도, 동작을 입힌 모델이면 그 이름, 앱이 만든 몸이면
+ * 모델에서 잰 참고 그림이거나 그림에서 짐작한 것이면 그 뜻, 면을 줄인 모델이면 달라진 정도, UV를 펼친 모델이면 그 결과, 동작을 입힌 모델이면 그 이름, 앱이 만든 몸이면
  * 그 체형. 다른 것이면 null이다.
  */
 export function measuredText(
@@ -448,6 +460,8 @@ export function measuredText(
     return (
       node.params.made && reducedText(node.params.made, model?.size ?? null)
     );
+  if (node?.type === "model_unwrap")
+    return node.params.made && unwrappedText(node.params.made);
   if (node?.type === "model_motion")
     return `"${node.params.name}" 동작을 입혔습니다.`;
   if (node?.type === "model_attach") return `붙인 것: ${node.params.name}`;
@@ -487,6 +501,7 @@ export function revisionName(r: Revision) {
   if (node?.type === "reference_align") return `${r.seq}번 맞춘 그림`;
   if (node?.type === "model_motion")
     return `${r.seq}번 ${node.params.name} 결과`;
+  if (node?.type === "model_unwrap") return `${r.seq}번 UV 펼친 결과`;
   if (node?.type === "model_attach")
     return `${r.seq}번 ${node.params.name} 붙인 결과`;
   if (node?.type !== "model_reduce" || !node.params.made)

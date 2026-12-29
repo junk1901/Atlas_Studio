@@ -20,12 +20,15 @@ mod motion;
 mod reduce;
 mod rig;
 mod surface;
+mod uv;
+mod xatlas;
 pub use attach::attach;
 pub use check::validate;
 pub use compare::compare;
 pub use fit::{normalize, only_clip};
 pub use motion::wear;
 pub use reduce::{NEAR, reduce};
+pub use uv::unwrap;
 
 /// 이보다 큰 파일은 읽지 않고 보관만 한다.
 pub const MAX_BYTES: u64 = 512 << 20;

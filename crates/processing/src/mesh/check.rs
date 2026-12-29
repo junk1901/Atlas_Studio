@@ -14,7 +14,7 @@ use studio_core::{
     Skeleton,
 };
 
-use super::{Read, Span, attach, fit, open, rig};
+use super::{Read, Span, attach, fit, open, rig, uv};
 use crate::guard;
 
 /// 정점이 이만큼 가까우면 같은 자리로 본다. 메시 대각선에 대한 비율이고 키 2m인 사람에서 0.02mm다.
@@ -52,9 +52,36 @@ pub(super) struct Shape {
     /// 뼈를 따르는 정도의 합이 1이 아닌 정점과, 뼈를 너무 많이 따르는 정점.
     unsteady: Vec<u32>,
     tangled: Vec<u32>,
+    /// 앱이 펼친 UV.
+    pub(super) layers: Vec<uv::Layer>,
 }
 
 impl Shape {
+    /// 삼각형의 수.
+    pub(super) fn count(&self) -> usize {
+        self.ends.len()
+    }
+
+    /// 놓은 뒤의 길이가 만든 길이의 몇 배인지. 놓지 않았거나 넓이가 없으면 0이다.
+    pub(super) fn grown(&self) -> f32 {
+        let area = |points: &[[f32; 3]]| -> f64 {
+            let at = |i: u32| points.get(i as usize).map(|p| p.map(f64::from));
+            let faces = self.corners.as_chunks::<3>().0.iter();
+            let each = faces.filter_map(|ids| {
+                let [a, b, c] = ids.map(at);
+                let (a, b, c) = (a?, b?, c?);
+                Some(length(cross(sub(b, a), sub(c, a)))).filter(|v| v.is_finite())
+            });
+            each.sum()
+        };
+        let (made, placed) = (area(&self.points), area(&self.placed));
+        if made > 0.0 {
+            (placed / made).sqrt() as f32
+        } else {
+            0.0
+        }
+    }
+
     /// 삼각형마다 처음 자세에서 세 꼭짓점이 놓인 자리.
     pub(super) fn triangles(&self) -> impl Iterator<Item = [[f32; 3]; 3]> {
         self.corners.as_chunks::<3>().0.iter().filter_map(|ids| {
@@ -170,6 +197,26 @@ pub fn validate(
             format!("{what} {total}개 ({name}{more})"),
             evidence,
         );
+    }
+
+    for seen in uv::measure(&model.shapes) {
+        let share = seen.overlap * 100.0;
+        let evidence = json!({ "used": seen.used, "overlap": seen.overlap, "uneven": seen.uneven });
+        let message = format!(
+            "펼친 UV: 텍스처의 {:.0}%를 쓰고, 겹친 곳은 {share:.2}%, 촘촘한 곳과 성긴 곳은 {:.1}배 차이입니다",
+            seen.used * 100.0,
+            seen.uneven
+        );
+        add("mesh.uv_layout", Info, message, evidence);
+        if seen.overlap > uv::OVERLAP {
+            let step = seen.spots.len().div_ceil(MAX_SPOTS).max(1);
+            let spots: Vec<_> = seen.spots.iter().step_by(step).collect();
+            let message = format!(
+                "펼친 UV의 {share:.1}%가 겹칩니다. 그대로 텍스처를 만들면 얼룩이 생깁니다. 면을 줄이거나 표시한 자리의 모양을 고친 뒤 UV를 다시 펼쳐 주세요"
+            );
+            let evidence = json!({ "share": seen.overlap, "spots": spots });
+            add("mesh.uv_overlap", Error, message, evidence);
+        }
     }
 
     let person = matches!(category, Category::Character | Category::BaseMesh);
@@ -446,6 +493,18 @@ pub(super) fn gltf_shapes(doc: &gltf::Document, buffers: &[Vec<u8>]) -> Result<V
             ];
             sets.sort_unstable();
             sets.dedup();
+            // 앱이 펼친 칸. 다른 프로그램이 UV만 지우고 표시를 남겼으면 없는 것으로 본다.
+            let own = p.extras().as_ref().and_then(|e| {
+                let mark = serde_json::from_str::<serde_json::Value>(e.get()).ok()?;
+                let mark = &mark[uv::MARK];
+                let set = u32::try_from(mark["set"].as_u64()?).ok()?;
+                p.get(&Semantic::TexCoords(set))?;
+                Some((set, mark["sheet"].as_str()?.to_owned()))
+            });
+            let own_set = own.as_ref().map(|(set, _)| *set);
+            if !sets.contains(&own_set) {
+                sets.push(own_set);
+            }
             for set in sets.into_iter().flatten() {
                 let Some(uv) = p.get(&Semantic::TexCoords(set)) else {
                     shape.uv_missing = true;
@@ -453,7 +512,19 @@ pub(super) fn gltf_shapes(doc: &gltf::Document, buffers: &[Vec<u8>]) -> Result<V
                 };
                 spend(uv.count())?;
                 let uv = reader.read_tex_coords(set).ok_or_else(broken)?.into_f32();
-                shape.uv_outside += uv.filter(|v| outside(*v)).count();
+                let uv: Vec<_> = uv.collect();
+                shape.uv_outside += uv.iter().filter(|v| outside(**v)).count();
+                let Some((_, sheet)) = own.as_ref().filter(|(own, _)| *own == set) else {
+                    continue;
+                };
+                let faces = faces(p.mode(), &ids).filter_map(|face| {
+                    let [a, b, c] = face.map(|i| uv.get(i.checked_sub(first)? as usize).copied());
+                    Some((face, [a?, b?, c?]))
+                });
+                shape.layers.push(uv::Layer {
+                    sheet: sheet.clone(),
+                    faces: faces.collect(),
+                });
             }
         }
         shapes.push(shape);

@@ -1009,6 +1009,41 @@ describe("필요 없는 물체 빼기", () => {
       },
     ]);
   });
+  test("UV를 펼친 모델은 다시 맞춰도 남고, 어떻게 펼쳤는지 말해 준다", () => {
+    const laid = (overlap: number) =>
+      ({
+        ...light("3", "2"),
+        origin: "derived",
+        seq: 3,
+        recipe: {
+          nodes: [
+            {
+              type: "model_unwrap",
+              params: {
+                made: {
+                  set: 0,
+                  pieces: 305,
+                  used: 0.358,
+                  overlap,
+                  uneven: 1.8,
+                },
+              },
+            },
+          ],
+        },
+      }) as unknown as Revision;
+    const now = laid(0);
+    const all = [now, light("2", "1", "model_reduce"), light("1", null)];
+    expect(fitSource(all, now)).toBe(now);
+    expect(reduceSource(all, now)).toBe(now);
+    expect(revisionName(now)).toBe("3번 UV 펼친 결과");
+    expect(measuredText(now.recipe)).toBe(
+      "겉면을 조각 305개로 나눠 그림 한 장에 펼쳤습니다. 그림의 36%를 쓰고, 겹친 곳은 없습니다.",
+    );
+    expect(measuredText(laid(0.0004).recipe)).toContain(
+      "겹친 곳은 0.04%입니다",
+    );
+  });
   test("붙일 것을 고르고, 붙인 자리를 고친다", () => {
     const put = {
       ...light("3", "2"),

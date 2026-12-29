@@ -13,8 +13,9 @@ use studio_adapters::{
 };
 use studio_core::{
     AppError, BaseKind, Cancel, Category, Clip, ErrorCode, Finding, MediaKind, ModelAttach,
-    ModelInfo, ModelMotion, ModelNormalize, ModelReduce, ModelReduced, ModelRender, Recipe,
-    RenderLook, Result, Revision, Severity, SheetTag, TagDirection, ToolKind, new_id, recipe::Op,
+    ModelInfo, ModelMotion, ModelNormalize, ModelReduce, ModelReduced, ModelRender, ModelUnwrap,
+    Recipe, RenderLook, Result, Revision, Severity, SheetTag, TagDirection, ToolKind, new_id,
+    recipe::Op,
 };
 use studio_processing::{
     Limits,
@@ -138,6 +139,17 @@ pub fn reduce(lib: &Library, revision_id: &str, triangles: u32, item: &Item) -> 
     keep(lib, &[&from], made, op, true, item)
 }
 
+/// GLB의 겉면을 텍스처 한 장에 펼쳐(UV) 새 리비전으로 만든다.
+pub fn unwrap(lib: &Library, revision_id: &str, item: &Item) -> Result<String> {
+    let from = lib.read(|c| revision::get(c, revision_id))?;
+    let (glb, made) = mesh::unwrap(&lib.read_blob(&from.hash)?, &item.cancel)?;
+    let model = mesh::probe("glb", &glb, &|_| None)?;
+    item.cancel.check()?;
+    let op = Op::ModelUnwrap(ModelUnwrap { made: Some(made) });
+    let made = (&glb[..], &model, &*from.file_name);
+    keep(lib, &[&from], made, op, true, item)
+}
+
 /// 다른 파일의 `clip`번째 동작을 GLB의 뼈대에 입혀 새 리비전으로 만든다.
 pub fn dress(
     lib: &Library,
@@ -208,6 +220,7 @@ fn keep(
 ) -> Result<String> {
     let name = match op {
         Op::ModelReduce(_) => "reduce",
+        Op::ModelUnwrap(_) => "unwrap",
         Op::ModelMotion(_) => "motion",
         Op::ModelAttach(_) => "attach",
         _ => "normalize",
@@ -243,13 +256,21 @@ fn keep(
     )
 }
 
-/// 모델을 맞춘 처리. 맞춘 뒤에 면을 줄이거나, 동작을 입히거나, 물건을 붙였으면 거슬러 올라가 찾는다.
+/// 모델을 맞춘 처리. 맞춘 뒤에 면을 줄이거나, UV를 펼치거나, 동작을 입히거나, 물건을 붙였으면 거슬러 올라가 찾는다.
 fn fit_of(c: &Connection, r: &Revision) -> Result<Option<ModelNormalize>> {
     let mut at = r.clone();
     loop {
         match (first_op(&at), &at.parent_id) {
             (Some(Op::ModelNormalize(made)), _) => return Ok(Some(made.clone())),
-            (Some(Op::ModelReduce(_) | Op::ModelMotion(_) | Op::ModelAttach(_)), Some(id)) => {
+            (
+                Some(
+                    Op::ModelReduce(_)
+                    | Op::ModelUnwrap(_)
+                    | Op::ModelMotion(_)
+                    | Op::ModelAttach(_),
+                ),
+                Some(id),
+            ) => {
                 at = revision::get(c, id)?;
             }
             _ => return Ok(None),
@@ -976,6 +997,56 @@ pub(crate) mod tests {
         let old = rules(&first.id);
         assert!(rules(&id).iter().all(|r| old.contains(r)), "{old:?}");
         assert_eq!(get(&env, &first.id).state, RevisionState::Draft);
+    }
+
+    #[test]
+    fn tc_m08_03_a_model_is_laid_out_through_a_job() {
+        let env = Env::new();
+        let first = ball(&env);
+        let spec = JobSpec::unwrap(&env.lib, &env.project, &first.id).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let jobs = Jobs::start(env.lib.clone(), move |e| drop(tx.send(e))).unwrap();
+        jobs.submit(&spec).unwrap();
+        while rx.recv_timeout(Duration::from_secs(30)).unwrap().state == JobState::Running {}
+        let all = env
+            .lib
+            .read(|c| revision::list(c, &first.asset_id))
+            .unwrap();
+        let id = all
+            .iter()
+            .find(|r| r.parent_id.is_some())
+            .unwrap()
+            .id
+            .clone();
+        let made = get(&env, &id);
+        assert_eq!(made.parent_id.as_ref(), Some(&first.id));
+        let Some(Op::ModelUnwrap(op)) = first_op(&made) else {
+            panic!("다른 처리다");
+        };
+        let laid = op.made.as_ref().unwrap();
+        assert!(laid.pieces > 1 && laid.overlap <= 0.0005, "{laid:?}");
+        // 새로 생긴 알림은 펼친 결과를 적은 것뿐이다.
+        let rules = |id| {
+            let found = check(&env.lib, id, &env.project).unwrap();
+            found.into_iter().map(|f| f.rule_id).collect::<Vec<_>>()
+        };
+        let old = rules(&first.id);
+        let new: Vec<_> = rules(&id)
+            .into_iter()
+            .filter(|r| !old.contains(r))
+            .collect();
+        assert_eq!(new, ["mesh.uv_layout"]);
+        // 다시 맞출 때도 펼치기 전으로 돌아가지 않고, 맞춘 것이 무엇인지 거슬러 찾는다.
+        let fitted = normalize(&env.lib, &first.id, &KEEP, None, &env.item()).unwrap();
+        let laid = unwrap(&env.lib, &fitted, &env.item()).unwrap();
+        let laid = get(&env, &laid);
+        let fit = env.lib.read(|c| fit_of(c, &laid)).unwrap();
+        assert_eq!(fit, Some(KEEP));
+
+        let source = Env::source(SourceOrigin::SelfMade);
+        let other = env.import("robot.fbx", &robot("robot.fbx"), source).1;
+        let e = JobSpec::unwrap(&env.lib, &env.project, &other).unwrap_err();
+        assert_eq!(e.code, ErrorCode::InvalidInput);
     }
 
     #[test]

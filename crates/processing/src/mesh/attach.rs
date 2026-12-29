@@ -20,6 +20,7 @@ use super::{
     reduce::{push, put_back},
     rig,
     surface::{Point, Tree, Triangle, cross, length, normal},
+    uv,
 };
 
 /// 붙인 물건의 노드에 붙인 곳을 적는 이름. 나중에 면을 줄이거나 동작을 입혀도 남는다.
@@ -565,6 +566,7 @@ fn only_shape(
         let was = &json["meshes"][part.mesh]["primitives"][part.at];
         let mut attributes = was["attributes"].clone();
         let material = was.get("material").cloned();
+        let laid = was["extras"].get(uv::MARK).cloned();
         let own = attributes.as_object_mut().ok_or_else(broken)?;
         own.retain(|name, _| !name.starts_with("JOINTS_") && !name.starts_with("WEIGHTS_"));
         let p = meshes[part.mesh].primitives().nth(part.at);
@@ -636,6 +638,9 @@ fn only_shape(
         let mut one = json!({ "attributes": attributes, "indices": indices });
         if let Some(material) = material {
             one["material"] = material;
+        }
+        if let Some(laid) = laid {
+            one["extras"] = json!({ uv::MARK: laid });
         }
         primitives.push(one);
     }

@@ -27,6 +27,9 @@ serde_json.workspace = true
 sha2.workspace = true
 ufbx.workspace = true
 
+[build-dependencies]
+cc.workspace = true
+
 # 움직이는 그림 시험 파일을 만들 때만 쓴다.
 [dev-dependencies]
 gif.workspace = true

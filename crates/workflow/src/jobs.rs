@@ -107,6 +107,11 @@ pub enum JobSpec {
         input: PipelineInput,
         triangles: Vec<u32>,
     },
+    /// 모델의 겉면을 텍스처 한 장에 펼친다.
+    Unwrap {
+        project_id: String,
+        input: PipelineInput,
+    },
     /// `motion`에 든 `clip`번째 동작을 모델에 입힌다.
     Motion {
         project_id: String,
@@ -455,6 +460,18 @@ impl JobSpec {
         })
     }
 
+    /// GLB의 겉면을 텍스처 한 장에 펼치는 작업.
+    pub fn unwrap(lib: &Library, project_id: &str, revision_id: &str) -> Result<Self> {
+        if lib.read(|c| revision::get(c, revision_id))?.format != "glb" {
+            return Err(AppError::new(ErrorCode::InvalidInput)
+                .with_detail("GLB로 바꾼 뒤에 UV를 펼칠 수 있습니다"));
+        }
+        Ok(Self::Unwrap {
+            project_id: project_id.to_owned(),
+            input: named(lib, &[revision_id.to_owned()])?.remove(0),
+        })
+    }
+
     /// 다른 파일의 동작을 GLB에 입히는 작업.
     pub fn motion(
         lib: &Library,
@@ -626,6 +643,7 @@ impl JobSpec {
             | Self::Ogg { .. }
             | Self::Model { .. }
             | Self::Reduce { .. }
+            | Self::Unwrap { .. }
             | Self::Motion { .. }
             | Self::Attach { .. }
             | Self::Body { .. }
@@ -657,6 +675,7 @@ impl JobSpec {
             | Self::Ogg { project_id, .. }
             | Self::Model { project_id, .. }
             | Self::Reduce { project_id, .. }
+            | Self::Unwrap { project_id, .. }
             | Self::Motion { project_id, .. }
             | Self::Attach { project_id, .. }
             | Self::Body { project_id, .. }
@@ -688,6 +707,7 @@ impl JobSpec {
             | Self::SheetAseprite { input, .. }
             | Self::SvgRaster { input, .. }
             | Self::Model { input, .. }
+            | Self::Unwrap { input, .. }
             | Self::Motion { input, .. }
             | Self::Attach { input, .. }
             | Self::Render { input, .. }
@@ -726,6 +746,12 @@ impl JobSpec {
             Self::Ogg { inputs, .. } => sound::need(lib, &inputs[index].revision_id),
             Self::Model { input, .. } => crate::model::need(lib, &input.revision_id),
             Self::Reduce { input, .. } => crate::model::edit_need(lib, &input.revision_id),
+            Self::Unwrap { input, .. } => {
+                let mut need = crate::model::edit_need(lib, &input.revision_id);
+                // 작은 파일도 조각을 나누고 칠해 보는 자리가 든다.
+                need.memory += 128 << 20;
+                need
+            }
             Self::Motion { input, motion, .. } => {
                 let mut need = crate::model::edit_need(lib, &input.revision_id);
                 need.memory += crate::model::edit_need(lib, &motion.revision_id).memory;
@@ -818,6 +844,9 @@ impl JobSpec {
             Self::Reduce {
                 input, triangles, ..
             } => crate::model::reduce(lib, &input.revision_id, triangles[index], item).map(drop),
+            Self::Unwrap { input, .. } => {
+                crate::model::unwrap(lib, &input.revision_id, item).map(drop)
+            }
             Self::Motion {
                 input,
                 motion,
