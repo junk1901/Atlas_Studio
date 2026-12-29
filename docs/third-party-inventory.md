@@ -173,7 +173,7 @@ Vite가 쓰는 `lightningcss`는 MPL-2.0, `graceful-fs` 계열은 BlueOak-1.0.0�
 | GNM | 코드·모델 파일 Apache-2.0. Body는 Preview | 선택 사항 |
 | Anny | 코드 Apache-2.0, 데이터 CC0. smplx 위상 데이터는 비상업 | smplx 위상은 사용 금지 |
 | MHR | Apache-2.0 | 후보 |
-| MPFB2 | 애드온 코드 GPLv3, 기본 에셋 CC0. 추가 에셋 팩은 개별 확인 | 사용자가 설치한 애드온만 호출 |
+| MPFB2 | 애드온 코드 GPLv3, 기본 에셋 CC0. 만든 결과에는 권리를 주장하지 않음. 추가 에셋 팩은 개별 확인 | 사용자가 설치한 애드온만 호출(T3C-02, 2.0.18). 에셋 팩은 쓰지 않음 |
 | Universal LPC | 코드 GPL-3.0, 그림은 파일별 OGA-BY·CC BY-SA·GPL | 그림·코드 모두 가져오지 않음 |
 | rembg의 bria-rmbg | 비상업 | 제외 |
 | libimagequant | GPL 또는 상용 | 제외 |

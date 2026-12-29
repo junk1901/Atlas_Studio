@@ -12,6 +12,7 @@ import type { AssetFilter } from "./bindings/AssetFilter";
 import type { AssetPage } from "./bindings/AssetPage";
 import type { BaseKind } from "./bindings/BaseKind";
 import type { BaseMesh } from "./bindings/BaseMesh";
+import type { BodyShape } from "./bindings/BodyShape";
 import type { Category } from "./bindings/Category";
 import type { Comparison } from "./bindings/Comparison";
 import type { DecisionRequest } from "./bindings/DecisionRequest";
@@ -219,6 +220,8 @@ export const ipc = {
   ) => call<string>("model_normalize", { projectId, revisionId, options }),
   modelReduce: (projectId: string, revisionId: string, triangles: number[]) =>
     call<string>("model_reduce", { projectId, revisionId, triangles }),
+  bodyMake: (projectId: string, shape: BodyShape) =>
+    call<string>("body_make", { projectId, shape }),
   modelDrawn: (revision: string, png: ArrayBuffer) =>
     call<null>("model_drawn", png, { headers: { revision } }),
   modelRender: (projectId: string, revisionId: string, how: RenderChoice) =>

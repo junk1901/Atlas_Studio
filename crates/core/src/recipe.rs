@@ -77,6 +77,7 @@ pub enum Op {
     ModelNormalize(ModelNormalize),
     ModelReduce(ModelReduce),
     ModelRender(ModelRender),
+    BodyMake(BodyMake),
 }
 
 macro_rules! params {
@@ -168,6 +169,11 @@ params! {
     RenderClip {
         index: u32, name: String, frames: u32, seconds: f64, looped: bool, moved_m: Option<[f64; 2]>,
     }
+    /// 체형 값으로 만든 몸. 같은 값과 같은 버전이면 정점이 모두 같다. `rig`는 넣은 뼈대이고, `mpfb`와
+    /// `blender`는 그때 쓴 버전이다.
+    BodyMake { shape: BodyShape, rig: String, mpfb: String, blender: String }
+    /// `gender`는 0이 여성이고 1이 남성, `age`는 0.5가 25세이고 1이 90세다. `muscle`과 `weight`는 0.5가 보통이다.
+    BodyShape { gender: f64, age: f64, muscle: f64, weight: f64, height_m: f64 }
     /// 시트의 한 줄. `frames`는 앞에서부터 쓰는 칸의 수이고, 없으면 줄 전체를 쓴다.
     SheetRow { action: String, direction: Option<Direction>, frames: Option<u32> }
 }
@@ -203,6 +209,21 @@ impl RenderClip {
             looped,
             moved_m: None,
         }
+    }
+}
+
+impl BodyShape {
+    /// 옷이 없는 몸이라 어른만 만든다. 키는 어느 체형에서나 자연스러운 범위다.
+    pub fn validate(&self) -> Result<()> {
+        let fits = [self.gender, self.muscle, self.weight]
+            .iter()
+            .all(|v| (0.0..=1.0).contains(v))
+            && (0.5..=1.0).contains(&self.age)
+            && (1.4..=2.1).contains(&self.height_m);
+        fits.then_some(()).ok_or_else(|| {
+            AppError::new(ErrorCode::InvalidInput)
+                .with_detail("키는 140~210cm이고, 나이는 어른이어야 합니다")
+        })
     }
 }
 

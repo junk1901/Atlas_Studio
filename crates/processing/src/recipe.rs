@@ -158,6 +158,7 @@ pub fn run_op(
         | Op::VideoFrame(_)
         | Op::ModelNormalize(_)
         | Op::ModelReduce(_)
+        | Op::BodyMake(_)
         | Op::ModelRender(_) => {
             return Err(AppError::new(ErrorCode::InvalidInput).with_detail(
                 "시트, 배경 제거, 깊이, 소리, 영상, 3D 모델은 다른 처리와 함께 할 수 없습니다",

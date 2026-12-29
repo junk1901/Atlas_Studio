@@ -89,6 +89,17 @@ fn main() {
             let job = fs::read(after("--").expect("--")).expect("job.json");
             let job: Value = serde_json::from_slice(&job).expect("job.json");
             let value = |key: &str| job[key].as_str().expect("값");
+            if value("kind") == "make_body" {
+                // 키가 1.5m이면 애드온이 없는 척한다.
+                if job["height_m"] == 1.5 {
+                    fs::write("result.json", r#"{"error":"MPFB가 없습니다"}"#).expect("결과");
+                    exit(1);
+                }
+                let glb = include_bytes!("../../../tests/fixtures/model/robot.glb");
+                fs::write(value("output"), glb).expect("GLB");
+                fs::write("result.json", r#"{"mpfb":"2.0.18"}"#).expect("결과");
+                return;
+            }
             let input = fs::read(value("input")).expect("입력");
             let has = |word: &str| input.windows(word.len()).any(|w| w == word.as_bytes());
             if has("broken") {

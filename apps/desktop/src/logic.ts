@@ -5,6 +5,8 @@ import type { AssetRow } from "./bindings/AssetRow";
 import type { AudioInfo } from "./bindings/AudioInfo";
 import type { BaseKind } from "./bindings/BaseKind";
 import type { BaseMesh } from "./bindings/BaseMesh";
+import type { BodyMake } from "./bindings/BodyMake";
+import type { BodyShape } from "./bindings/BodyShape";
 import type { Category } from "./bindings/Category";
 import type { Clip } from "./bindings/Clip";
 import type { Direction } from "./bindings/Direction";
@@ -402,8 +404,8 @@ function reducedText(
 }
 
 /**
- * 모델에서 잰 참고 그림이거나 그림에서 짐작한 것이면 그 뜻, 면을 줄인 모델이면 달라진 정도. 다른 것이면
- * null이다.
+ * 모델에서 잰 참고 그림이거나 그림에서 짐작한 것이면 그 뜻, 면을 줄인 모델이면 달라진 정도, 앱이 만든 몸이면
+ * 그 체형. 다른 것이면 null이다.
  */
 export function measuredText(
   recipe: Recipe | null,
@@ -414,6 +416,7 @@ export function measuredText(
     return (
       node.params.made && reducedText(node.params.made, model?.size ?? null)
     );
+  if (node?.type === "body_make") return bodyText(node.params);
   if (node?.type === "depth_estimate") {
     const what = recipe?.nodes[1] ? FACING : "밝을수록 가깝습니다.";
     return `${what} AI가 그림 한 장을 보고 짐작한 것이고, 실제로 잰 값이 아닙니다.`;
@@ -449,6 +452,41 @@ export function revisionName(r: Revision) {
   const near = Math.abs(made.after - goal) <= goal * 0.05;
   const part = (near ? goal : made.after) / made.before;
   return `${r.seq}번 ${Math.max(1, Math.round(part * 100))}% 결과`;
+}
+
+/** 몸을 만들 때 고르는 말과 그 값. 양 끝값은 모양이 지나쳐서 조금 안쪽을 쓴다. */
+export const BODY = {
+  gender: { "0": "여성", "1": "남성" },
+  // `1`로 적으면 자바스크립트가 맨 앞으로 옮긴다.
+  age: { "0.5": "청년", "0.75": "중년", "1.0": "노년" },
+  weight: { "0.2": "마름", "0.5": "보통", "0.8": "통통함" },
+  muscle: { "0.2": "적음", "0.5": "보통", "0.8": "많음" },
+};
+export type BodyPart = keyof typeof BODY;
+
+/** 고른 말의 값. 키(cm)를 만들 수 없으면 null이다. */
+export function bodyShape(
+  how: Record<BodyPart | "height", string>,
+): BodyShape | null {
+  const height = Number(how.height);
+  if (!(height >= 140 && height <= 210)) return null;
+  return {
+    gender: Number(how.gender),
+    age: Number(how.age),
+    muscle: Number(how.muscle),
+    weight: Number(how.weight),
+    height_m: height / 100,
+  };
+}
+
+/** 어떤 값과 도구로 만든 몸인지. */
+function bodyText({ shape, mpfb, blender }: BodyMake): string {
+  const said = (part: BodyPart) =>
+    Object.entries(BODY[part]).find(
+      ([value]) => Number(value) === shape[part],
+    )?.[1] ?? shape[part];
+  const cm = Number((shape.height_m * 100).toFixed(1));
+  return `${said("gender")}, ${said("age")}, 키 ${cm}cm, 체격 ${said("weight")}, 근육 ${said("muscle")}으로 만든 몸입니다. MPFB ${mpfb}과 Blender ${blender}를 썼습니다. 눈, 머리카락, 옷은 없습니다.`;
 }
 
 /** 뼈의 수와, 널리 쓰는 뼈대면 그 이름. */

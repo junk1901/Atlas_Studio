@@ -263,16 +263,20 @@ fn through(
     blender: &Blender,
     item: &Item,
 ) -> Result<Made> {
-    let tell = |p: blender::Progress| {
-        if let Some(report) = &item.report {
-            report(Some(p.step), p.done, p.total);
-        }
-    };
     let model = (from.file_name.clone(), bytes.to_vec());
     let max = Limits::default().max_file_bytes;
     with_files(lib, from, model, item, |dir, input, cancel| {
-        blender::to_glb(blender, dir, input, max, cancel, &tell)
+        blender::to_glb(blender, dir, input, max, cancel, &tell(item))
     })
+}
+
+/// Blender가 지금 하는 일을 화면에 알린다.
+pub(crate) fn tell(item: &Item) -> impl Fn(blender::Progress) {
+    |p| {
+        if let Some(report) = &item.report {
+            report(Some(p.step), p.done, p.total);
+        }
+    }
 }
 
 /// 모델을 규격의 방향마다 그려, 한 줄에 한 방향씩 놓은 시트를 새 에셋으로 만든다. 동작이면 줄마다 프레임을
@@ -625,7 +629,7 @@ pub fn read_again(lib: &Library, r: &Revision) -> Result<()> {
     lib.write(|tx| asset::insert_media(tx, &r.hash, &media(&info)))
 }
 
-fn media(info: &ModelInfo) -> asset::MediaMeta {
+pub(crate) fn media(info: &ModelInfo) -> asset::MediaMeta {
     asset::MediaMeta {
         kind: MediaKind::Model,
         width: None,
