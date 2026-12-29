@@ -577,6 +577,16 @@ pub struct BaseMesh {
     pub ready: Option<Revision>,
 }
 
+/// 다른 모델에 입힐 수 있는 동작이 든 에셋.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Motion {
+    pub asset_id: String,
+    pub revision_id: String,
+    pub name: String,
+    pub clips: Vec<Clip>,
+}
+
 /// 사용자가 고른 파일. 경로 대신 토큰을 넘겨 화면이 임의 경로를 만들지 못하게 한다.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]

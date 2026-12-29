@@ -213,6 +213,151 @@ def walker():
     glb("walker.glb", root, data)
 
 
+def limbs(left):
+    """왼쪽 뼈를 오른쪽에도 놓는다. 이름, 부모, 자리의 차례다."""
+    side = lambda s, n, p, at: (n.replace("*", s), p.replace("*", s), (at[0] * (1 if s == "Left" else -1), *at[1:]))
+    return [side(s, *bone) for s in ("Left", "Right") for bone in left]
+
+
+def person():
+    """팔을 비스듬히 내리고 선 1.6m의 사람. 뼈마다 상자 하나를 붙였다."""
+    d = math.sqrt(0.5)
+    arm, elbow = (0.15, 1.25, 0), (0.15 + 0.25 * d, 1.25 - 0.25 * d, 0)
+    wrist = (elbow[0] + 0.22 * d, elbow[1] - 0.22 * d, 0)
+    bones = [("Hips", "", (0, 0.8, 0)), ("Spine", "Hips", (0, 0.95, 0)), ("Neck", "Spine", (0, 1.32, 0)), ("Head", "Neck", (0, 1.4, 0))] + limbs([
+        ("*_UpperArm", "Spine", arm), ("*_LowerArm", "*_UpperArm", elbow), ("*_Hand", "*_LowerArm", wrist),
+        ("*_UpperLeg", "Hips", (0.08, 0.76, 0)), ("*_LowerLeg", "*_UpperLeg", (0.09, 0.42, 0.01)),
+        ("*_Foot", "*_LowerLeg", (0.1, 0.08, 0)), ("*_Toes", "*_Foot", (0.1, 0.02, 0.13)),
+    ])
+    at = {n: p for n, _, p in bones}
+    names = [n for n, *_ in bones]
+    ends = {"Head": (0, 1.6, 0), "Hips": at["Spine"], "Spine": at["Neck"]}
+    pos, normal, joint, tri = [], [], [], []
+    for i, (n, _, a) in enumerate(bones):
+        s = -1 if n.startswith("Right") else 1
+        child = next((p for c, up, p in bones if up == n and c not in ("Left_UpperArm", "Right_UpperArm")), None)
+        b = ends.get(n) or child or tuple(v + w * 0.1 for v, w in zip(a, (s * d, -d, 0)))
+        wide = {"Hips": 0.11, "Spine": 0.13, "Head": 0.08}.get(n, 0.035)
+        if n.endswith(("Foot", "Toes")):
+            z = (-0.05, 0.13) if n.endswith("Foot") else (0.13, 0.2)
+            box = [(a[0] + 0.04 * x, y, z[k]) for x in (-1, 1) for y in (0, 0.07) for k in (0, 1)]
+        else:
+            along = [w - v for v, w in zip(a, b)]
+            size = math.hypot(*along)
+            u = [v / size for v in along]
+            side = (u[1], -u[0], 0)
+            box = [tuple(a[k] + along[k] * y + wide * (x * side[k] + (0.6 * z if k == 2 else 0)) for k in range(3)) for x in (-1, 1) for y in (0, 1) for z in (-1, 1)]
+        for quad, face in zip(QUADS, NORMALS):
+            tri += [(len(pos) + k,) for k in (0, 1, 2, 0, 2, 3)]
+            pos += [box[k] for k in quad]
+            normal += [face] * 4
+            joint += [(i, 0, 0, 0)] * 4
+    data, views, accessors = bytearray(), [], []
+
+    def add(fmt, rows, kind, component, **more):
+        views.append({"buffer": 0, "byteOffset": len(data), "byteLength": len(rows) * struct.calcsize("<" + fmt)})
+        data.extend(b"".join(struct.pack("<" + fmt, *r) for r in rows))
+        data.extend(b"\0" * (-len(data) % 4))
+        accessors.append({"bufferView": len(views) - 1, "componentType": component, "count": len(rows), "type": kind, **more})
+        return len(accessors) - 1
+
+    span = {"min": [min(c) for c in zip(*pos)], "max": [max(c) for c in zip(*pos)]}
+    shape = {
+        "attributes": {
+            "POSITION": add("3f", pos, "VEC3", 5126, **span), "NORMAL": add("3f", normal, "VEC3", 5126),
+            "JOINTS_0": add("4B", joint, "VEC4", 5121), "WEIGHTS_0": add("4f", [(1, 0, 0, 0)] * len(pos), "VEC4", 5126),
+        },
+        "indices": add("H", tri, "SCALAR", 5123),
+    }
+    inverse = add("16f", [(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, *(-v for v in p), 1) for *_, p in bones], "MAT4", 5126)
+    nodes = []
+    for n, up, p in bones:
+        one = {"name": n, "translation": [v - w for v, w in zip(p, at.get(up, (0, 0, 0)))]}
+        below = [names.index(c) for c, parent, _ in bones if parent == n]
+        nodes.append({**one, **({"children": below} if below else {})})
+    root = {
+        "asset": {"version": "2.0", "generator": "make.py"},
+        "scene": 0,
+        "scenes": [{"nodes": [0, len(nodes)]}],
+        "nodes": nodes + [{"name": "사람", "mesh": 0, "skin": 0}],
+        "meshes": [{"name": "사람", "primitives": [shape]}],
+        "skins": [{"joints": list(range(len(nodes))), "inverseBindMatrices": inverse}],
+        "accessors": accessors,
+        "bufferViews": views,
+        "buffers": [{"byteLength": len(data)}],
+    }
+    glb("person.glb", root, data)
+
+
+def motion_tree():
+    """모양 없이 뼈와 동작만 든 FBX. Mixamo처럼 팔을 옆으로 뻗은 1.8m의 사람이고 cm 단위에 Y축이 위다.
+
+    첫 동작은 1초의 제자리걸음이고, 둘째는 0.5초일 때 40cm 떠 있는 뛰기다.
+    """
+    bones = [("Hips", "", (0, 100, 0)), ("Spine", "Hips", (0, 110, 0)), ("Neck", "Spine", (0, 150, 0)), ("Head", "Neck", (0, 160, 0))] + limbs([
+        ("*Shoulder", "Spine", (5, 145, 0)), ("*Arm", "*Shoulder", (18, 145, 0)), ("*ForeArm", "*Arm", (46, 145, 0)), ("*Hand", "*ForeArm", (72, 145, 0)),
+        ("*UpLeg", "Hips", (9, 95, 0)), ("*Leg", "*UpLeg", (9, 52, 0)), ("*Foot", "*Leg", (9, 10, 0)), ("*ToeBase", "*Foot", (9, 3, 14)),
+    ])
+    at = {n: p for n, _, p in bones}
+    ids = iter(range(1000, 99999))
+    objects, links, made = [], [], {"": 0}
+    props = lambda *rows: node("Properties70", kids=[node("P", *r) for r in rows])
+
+    def add(kind, name, cls, sub, kids=()):
+        i = next(ids)
+        objects.append(node(kind, i, (name, cls), sub, kids=kids))
+        return i
+
+    for n, up, p in bones:
+        put = [float(v - w) for v, w in zip(p, at.get(up, (0, 0, 0)))]
+        made[n] = add("Model", f"mixamorig:{n}", "Model", "LimbNode", [node("Version", 232), props(("Lcl Translation", "Lcl Translation", "", "A", *put))])
+        links += [("OO", made[n], made[up]), ("OO", add("NodeAttribute", n, "NodeAttribute", "LimbNode", [node("TypeFlags", "Skeleton")]), made[n])]
+
+    def pose(t, jump):
+        """뼈마다의 각도(X, Y, Z 차례로 돈다)와 엉덩이의 높이."""
+        turn, low = {}, []
+        for side, s, way in (("Left", 1, 1), ("Right", -1, -1)):
+            swing = 0 if jump else 30 * math.cos(2 * math.pi * t) * way
+            knee = 0 if jump else 40 * max(0, math.sin(2 * math.pi * t) * -way)
+            turn |= {f"{side}Arm": (0, swing * s, -80 * s), f"{side}UpLeg": (-swing, 0, 0), f"{side}Leg": (knee, 0, 0)}
+            # 발은 종아리에 붙어 있다. 바닥에 닿을 수 있는 자리마다 엉덩이에서 얼마나 낮은지 잰다.
+            a, b = math.radians(-swing), math.radians(knee - swing)
+            for y, z in ((-10, -5), (-10, 14), (-10, 21)):
+                down = -42 + y
+                low.append(-5 - 43 * math.cos(a) + down * math.cos(b) - z * math.sin(b))
+        return turn, -min(low) + (160 * t * (1 - t) if jump else 0)
+
+    second = 46186158000
+    for name, jump in (("mixamo.com", False), ("jump", True)):
+        span = [(k, "KTime", "Time", "", v) for k, v in (("LocalStart", 0), ("LocalStop", second), ("ReferenceStart", 0), ("ReferenceStop", second))]
+        layer = add("AnimationLayer", "BaseLayer", "AnimLayer", "")
+        links.append(("OO", layer, add("AnimationStack", name, "AnimStack", "", [props(*span)])))
+        poses = [pose(i / 30, jump) for i in range(31)]
+        tracks = [(n, "Lcl Rotation", [p[0][n] for p in poses]) for n in poses[0][0]]
+        tracks.append(("Hips", "Lcl Translation", [(0, p[1], 0) for p in poses]))
+        for bone, prop, rows in tracks:
+            first = [(f"d|{a}", "Number", "", "A", float(v)) for a, v in zip("XYZ", rows[0])]
+            values = add("AnimationCurveNode", prop[4], "AnimCurveNode", "", [props(*first)])
+            links += [("OO", values, layer), ("OP", values, made[bone], prop)]
+            for axis, row in zip("XYZ", zip(*rows)):
+                curve = add("AnimationCurve", "", "AnimCurve", "", [
+                    node("Default", 0.0), node("KeyVer", 4008), node("KeyTime", [i * second // 30 for i in range(31)]), node("KeyValueFloat", [round(float(v), 4) for v in row]),
+                    node("KeyAttrFlags", [4]), node("KeyAttrDataFloat", [0.0, 0.0, 0.0, 0.0]), node("KeyAttrRefCount", [31]),
+                ])
+                links.append(("OP", curve, values, f"d|{axis}"))
+    integer = lambda k, v: (k, "int", "Integer", "", v)
+    settings = props(
+        integer("UpAxis", 1), integer("UpAxisSign", 1), integer("FrontAxis", 2), integer("FrontAxisSign", 1),
+        integer("CoordAxis", 0), integer("CoordAxisSign", 1), ("UnitScaleFactor", "double", "Number", "", 1.0),
+    )
+    return [
+        node("FBXHeaderExtension", kids=[node("FBXHeaderVersion", 1003), node("FBXVersion", 7400), node("Creator", "make.py")]),
+        node("GlobalSettings", kids=[node("Version", 1000), settings]),
+        node("Objects", kids=objects),
+        node("Connections", kids=[node("C", *c) for c in links]),
+    ]
+
+
 def obj():
     out, start = ["# make.py", "mtllib robot.mtl"] + ["vt %d %d" % uv for uv in UV], 1
     for box in (BODY, BASE):
@@ -359,6 +504,8 @@ if __name__ == "__main__":
     marker()
     ball()
     walker()
+    person()
+    (HERE / "motion.fbx").write_bytes(fbx_binary(motion_tree()))
     obj()
     tree = fbx_tree()
     (HERE / "robot.fbx").write_bytes(fbx_binary(tree))

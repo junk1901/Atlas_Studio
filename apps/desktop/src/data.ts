@@ -75,6 +75,11 @@ export const useBases = (projectId: string) =>
     queryKey: ["bases", projectId],
     queryFn: () => ipc.baseList(projectId),
   });
+export const useMotions = (projectId: string) =>
+  useQuery({
+    queryKey: ["motions", projectId],
+    queryFn: () => ipc.motionList(projectId),
+  });
 /** 묶음의 그림이 바뀌면 다시 본다. */
 export const useSetCheck = (set: ReferenceSet) =>
   useQuery({

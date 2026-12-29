@@ -106,6 +106,13 @@ pub enum JobSpec {
         input: PipelineInput,
         triangles: Vec<u32>,
     },
+    /// `motion`에 든 `clip`번째 동작을 모델에 입힌다.
+    Motion {
+        project_id: String,
+        input: PipelineInput,
+        motion: PipelineInput,
+        clip: u32,
+    },
     /// 체형 값으로 몸을 만든다.
     Body {
         project_id: String,
@@ -368,6 +375,32 @@ impl JobSpec {
         })
     }
 
+    /// 다른 파일의 동작을 GLB에 입히는 작업.
+    pub fn motion(
+        lib: &Library,
+        project_id: &str,
+        revision_id: &str,
+        motion_id: &str,
+        clip: u32,
+    ) -> Result<Self> {
+        let get = |id: &str| lib.read(|c| revision::get(c, id));
+        if get(revision_id)?.format != "glb" {
+            return Err(AppError::new(ErrorCode::InvalidInput)
+                .with_detail("GLB로 바꾼 뒤에 동작을 입힐 수 있습니다"));
+        }
+        let clips = get(motion_id)?.model.map_or(0, |m| m.clips.len());
+        if clip as usize >= clips {
+            return Err(ErrorCode::NoAnimation.into());
+        }
+        let mut both = named(lib, &[revision_id.to_owned(), motion_id.to_owned()])?;
+        Ok(Self::Motion {
+            project_id: project_id.to_owned(),
+            input: both.remove(0),
+            motion: both.remove(0),
+            clip,
+        })
+    }
+
     /// 체형 값으로 몸을 만드는 작업.
     pub fn body(project_id: &str, shape: BodyShape, tool: ToolInfo, script: &Path) -> Result<Self> {
         shape.validate()?;
@@ -533,6 +566,7 @@ impl JobSpec {
             | Self::Ogg { .. }
             | Self::Model { .. }
             | Self::Reduce { .. }
+            | Self::Motion { .. }
             | Self::Body { .. }
             | Self::Render { .. }
             | Self::Align { .. }
@@ -561,6 +595,7 @@ impl JobSpec {
             | Self::Ogg { project_id, .. }
             | Self::Model { project_id, .. }
             | Self::Reduce { project_id, .. }
+            | Self::Motion { project_id, .. }
             | Self::Body { project_id, .. }
             | Self::Render { project_id, .. }
             | Self::Align { project_id, .. }
@@ -589,6 +624,7 @@ impl JobSpec {
             | Self::SheetAseprite { input, .. }
             | Self::SvgRaster { input, .. }
             | Self::Model { input, .. }
+            | Self::Motion { input, .. }
             | Self::Render { input, .. }
             | Self::Turntable { input, .. }
             | Self::Estimate { input, .. } => {
@@ -623,7 +659,12 @@ impl JobSpec {
             Self::SvgRaster { side, .. } => Amounts::memory(image_memory((*side, *side))),
             Self::Ogg { inputs, .. } => sound::need(lib, &inputs[index].revision_id),
             Self::Model { input, .. } => crate::model::need(lib, &input.revision_id),
-            Self::Reduce { input, .. } => crate::model::reduce_need(lib, &input.revision_id),
+            Self::Reduce { input, .. } => crate::model::edit_need(lib, &input.revision_id),
+            Self::Motion { input, motion, .. } => {
+                let mut need = crate::model::edit_need(lib, &input.revision_id);
+                need.memory += crate::model::edit_need(lib, &motion.revision_id).memory;
+                need
+            }
             Self::Body { .. } => body::need(),
             Self::Render { input, recipe, .. } => {
                 let mut need = crate::model::need(lib, &input.revision_id);
@@ -705,6 +746,13 @@ impl JobSpec {
             Self::Reduce {
                 input, triangles, ..
             } => crate::model::reduce(lib, &input.revision_id, triangles[index], item).map(drop),
+            Self::Motion {
+                input,
+                motion,
+                clip,
+                ..
+            } => crate::model::dress(lib, &input.revision_id, &motion.revision_id, *clip, item)
+                .map(drop),
             Self::Body {
                 project_id,
                 shape,

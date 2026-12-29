@@ -1,7 +1,7 @@
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use studio_core::{
     AppError, AssetDetail, AssetFilter, AssetPage, AssetRow, Category, ErrorCode, MediaKind,
-    Result, RevisionState, RightsState, SourceInfo, SourceOrigin, new_id, now_ms,
+    Motion, Result, RevisionState, RightsState, SourceInfo, SourceOrigin, new_id, now_ms,
 };
 
 use crate::{base, handoff, job::text, license, paid, revision, tag};
@@ -328,6 +328,30 @@ pub fn list(
         total,
         next: next.flatten(),
     })
+}
+
+/// 프로젝트에 있는, 뼈대와 동작이 모두 든 3D 파일. 에셋마다 가장 새 결과를 보고, 새 에셋이 먼저다.
+pub fn motions(db: &Connection, project_id: &str) -> Result<Vec<Motion>> {
+    let mut q = db.prepare(&format!(
+        "{ROW} JOIN project_asset p ON p.asset_id = a.id AND p.project_id = ?1
+         WHERE a.deleted_at IS NULL AND b.format IN ('glb', 'fbx')
+           AND m.meta_json ->> '$.model.skeleton' IS NOT NULL
+           AND json_array_length(m.meta_json, '$.model.clips') > 0
+         ORDER BY a.id DESC"
+    ))?;
+    let rows: Vec<_> = q
+        .query_map([project_id], row)?
+        .collect::<rusqlite::Result<_>>()?;
+    let one = |r: AssetRow| {
+        let model = revision::get(db, &r.revision_id)?.model;
+        Ok(Motion {
+            asset_id: r.id,
+            revision_id: r.revision_id,
+            name: r.name,
+            clips: model.map(|m| m.clips).unwrap_or_default(),
+        })
+    };
+    rows.into_iter().map(one).collect()
 }
 
 pub fn detail(db: &Connection, id: &str) -> Result<AssetDetail> {

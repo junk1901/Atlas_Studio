@@ -13,8 +13,8 @@ use studio_adapters::{
 };
 use studio_core::{
     AppError, BaseKind, Cancel, Category, Clip, ErrorCode, Finding, MediaKind, ModelInfo,
-    ModelNormalize, ModelReduce, ModelReduced, ModelRender, Recipe, RenderLook, Result, Revision,
-    Severity, SheetTag, TagDirection, ToolKind, new_id, recipe::Op,
+    ModelMotion, ModelNormalize, ModelReduce, ModelReduced, ModelRender, Recipe, RenderLook,
+    Result, Revision, Severity, SheetTag, TagDirection, ToolKind, new_id, recipe::Op,
 };
 use studio_processing::{
     Limits,
@@ -48,8 +48,8 @@ pub fn need(lib: &Library, revision_id: &str) -> Amounts {
     }
 }
 
-/// 면을 줄이는 데 쓰는 메모리.
-pub fn reduce_need(lib: &Library, revision_id: &str) -> Amounts {
+/// 앱 안에서 GLB를 고치는 데 쓰는 메모리.
+pub fn edit_need(lib: &Library, revision_id: &str) -> Amounts {
     let size = lib
         .read(|c| revision::get(c, revision_id))
         .map_or(0, |r| r.size);
@@ -114,7 +114,7 @@ pub fn normalize(
     // GLB도 그림을 밖에 둘 수 있다. Blender가 만든 GLB에는 모두 들어 있다.
     let beside = blender.is_none();
     let op = Op::ModelNormalize(options);
-    keep(lib, &from, (&glb, &model, &file_name), op, beside, item)
+    keep(lib, &[&from], (&glb, &model, &file_name), op, beside, item)
 }
 
 /// GLB의 삼각형을 `triangles`개쯤으로 줄여 새 리비전으로 만들고, 줄이기 전과 얼마나 다른지 함께 적는다.
@@ -134,13 +134,57 @@ pub fn reduce(lib: &Library, revision_id: &str, triangles: u32, item: &Item) -> 
         made: Some(made),
     };
     let op = Op::ModelReduce(op);
-    keep(lib, &from, (&glb, &model, &from.file_name), op, true, item)
+    let made = (&glb[..], &model, &*from.file_name);
+    keep(lib, &[&from], made, op, true, item)
 }
 
-/// 만든 GLB를 `from`의 새 리비전으로 넣는다. `beside`면 함께 보관한 파일도 이어받는다.
+/// 다른 파일의 `clip`번째 동작을 GLB의 뼈대에 입혀 새 리비전으로 만든다.
+pub fn dress(
+    lib: &Library,
+    revision_id: &str,
+    motion_id: &str,
+    clip: u32,
+    item: &Item,
+) -> Result<String> {
+    let (from, motion, title) = lib.read(|c| {
+        let motion = revision::get(c, motion_id)?;
+        let title = asset::label(c, &motion.asset_id)?.0;
+        Ok((revision::get(c, revision_id)?, motion, title))
+    })?;
+    let clips = |r: &Revision| r.model.clone().map(|m| m.clips).unwrap_or_default();
+    let own = clips(&motion)
+        .get(clip as usize)
+        .map(|c| c.name.clone())
+        .ok_or(ErrorCode::NoAnimation)?;
+    let name = free_name(&clips(&from), motion_name(&own, &title));
+    let bytes = lib.read_blob(&motion.hash)?;
+    let glb = lib.read_blob(&from.hash)?;
+    let glb = mesh::wear(&glb, (&motion.format, &bytes), clip, &name, &item.cancel)?;
+    let model = mesh::probe("glb", &glb, &|_| None)?;
+    item.cancel.check()?;
+    let op = Op::ModelMotion(ModelMotion { clip, name });
+    let made = (&glb[..], &model, &*from.file_name);
+    keep(lib, &[&from, &motion], made, op, true, item)
+}
+
+/// 파일을 만든 프로그램이 늘 똑같이 붙이는 이름은 쓸모가 없어, 에셋의 이름을 쓴다.
+fn motion_name<'a>(own: &'a str, title: &'a str) -> &'a str {
+    let same = own.trim().is_empty() || own.contains("mixamo.com") || own.starts_with("Take 0");
+    if same { title } else { own }
+}
+
+/// 이미 있는 이름이면 번호를 붙인다.
+fn free_name(clips: &[Clip], name: &str) -> String {
+    let numbered = (2..).map(|n| format!("{name} {n}"));
+    let mut all = std::iter::once(name.to_owned()).chain(numbered);
+    all.find(|n| clips.iter().all(|c| c.name != *n))
+        .unwrap_or_default()
+}
+
+/// 만든 GLB를 `inputs` 첫째의 새 리비전으로 넣는다. `beside`면 함께 보관한 파일도 이어받는다.
 fn keep(
     lib: &Library,
-    from: &Revision,
+    inputs: &[&Revision],
     (glb, model, file_name): (&[u8], &ModelInfo, &str),
     op: Op,
     beside: bool,
@@ -148,9 +192,11 @@ fn keep(
 ) -> Result<String> {
     let name = match op {
         Op::ModelReduce(_) => "reduce",
+        Op::ModelMotion(_) => "motion",
         _ => "normalize",
     };
     let recipe = Recipe::single(name, op, None);
+    let (from, ids) = (inputs[0], inputs.iter().map(|r| &*r.id).collect::<Vec<_>>());
     // 모델은 화면을 열 때와 승인할 때 검사한다.
     let sources = [Source::Bytes(glb)];
     store(
@@ -163,7 +209,7 @@ fn keep(
             let new = revision::NewDerived {
                 asset_id: &from.asset_id,
                 parent_id: Some(&from.id),
-                inputs: &[&from.id],
+                inputs: &ids,
                 recipe: &recipe,
                 node_run_id,
                 file_name,
@@ -180,13 +226,13 @@ fn keep(
     )
 }
 
-/// 모델을 맞춘 처리. 맞춘 뒤에 면을 줄였으면 거슬러 올라가 찾는다.
+/// 모델을 맞춘 처리. 맞춘 뒤에 면을 줄이거나 동작을 입혔으면 거슬러 올라가 찾는다.
 fn fit_of(c: &Connection, r: &Revision) -> Result<Option<ModelNormalize>> {
     let mut at = r.clone();
     loop {
         match (first_op(&at), &at.parent_id) {
             (Some(Op::ModelNormalize(made)), _) => return Ok(Some(made.clone())),
-            (Some(Op::ModelReduce(_)), Some(id)) => at = revision::get(c, id)?,
+            (Some(Op::ModelReduce(_) | Op::ModelMotion(_)), Some(id)) => at = revision::get(c, id)?,
             _ => return Ok(None),
         }
     }
@@ -602,6 +648,10 @@ pub fn check(lib: &Library, revision_id: &str, project_id: &str) -> Result<Vec<F
             from.triangles = to.triangles;
         }
     }
+    // 동작은 일부러 더했다.
+    if let (Some(Op::ModelMotion(_)), Some((from, to))) = (first_op(&model), &mut both) {
+        from.clips = to.clips.clone();
+    }
     found.extend(both.and_then(|(from, to)| changed(&from, &to)));
     Ok(found)
 }
@@ -907,6 +957,74 @@ pub(crate) mod tests {
             assert!(rules.contains(&"model.skipped"), "{rules:?}");
             assert!(!rules.contains(&"model.changed"), "{rules:?}");
         }
+    }
+
+    #[test]
+    fn tc_m09_02_a_motion_is_put_on_a_body() {
+        let env = Env::new();
+        let own = || Env::source(SourceOrigin::SelfMade);
+        let body = env.import("person.glb", &robot("person.glb"), own()).1;
+        let unknown = Env::source(SourceOrigin::Unknown);
+        let walk = env.import("Walking.fbx", &robot("motion.fbx"), unknown).1;
+        let two = env.import("robot.glb", &robot("robot.glb"), own()).1;
+
+        let id = dress(&env.lib, &body, &walk, 0, &env.item()).unwrap();
+        let made = get(&env, &id);
+        assert_eq!(made.parent_id.as_ref(), Some(&body));
+        assert_eq!((&*made.format, &*made.file_name), ("glb", "person.glb"));
+        let clips = |id: &str| -> Vec<_> {
+            let clips = get(&env, id).model.unwrap().clips.into_iter();
+            clips.map(|c| (c.name, c.duration_ms)).collect()
+        };
+        // Mixamo의 동작은 이름이 모두 mixamo.com이다.
+        assert_eq!(clips(&id), [("Walking".to_owned(), 1000)]);
+        assert_eq!(
+            made.recipe.unwrap().nodes[0].op,
+            Op::ModelMotion(ModelMotion {
+                clip: 0,
+                name: "Walking".into()
+            })
+        );
+        // 동작의 출처도 따라온다. 몸만 직접 만들었다고 마음대로 쓸 수 있는 것이 아니다.
+        let unclear = |id: &str| {
+            let rights = crate::license::rights(&env.lib, id).unwrap();
+            let names = rights.problems.into_iter().map(|p| p.asset_name);
+            names.collect::<Vec<_>>()
+        };
+        assert!(!unclear(&body).contains(&"Walking".into()));
+        assert!(unclear(&id).contains(&"Walking".into()));
+
+        let again = dress(&env.lib, &id, &walk, 0, &env.item()).unwrap();
+        let more = dress(&env.lib, &again, &walk, 1, &env.item()).unwrap();
+        let names: Vec<_> = clips(&more).into_iter().map(|c| c.0).collect();
+        assert_eq!(names, ["Walking", "Walking 2", "jump"]);
+        // 일부러 더한 것이라 원본과 다르다고 알리지 않는다.
+        let found = check(&env.lib, &more, &env.project).unwrap();
+        assert!(
+            found.iter().all(|f| f.rule_id != "model.changed"),
+            "{found:?}"
+        );
+
+        // 고를 수 있는 동작은 뼈대와 동작이 모두 있는 것이다.
+        let motions = env.lib.read(|c| asset::motions(c, &env.project)).unwrap();
+        let mut all: Vec<_> = motions.iter().map(|m| (&*m.name, m.clips.len())).collect();
+        all.sort_unstable();
+        assert_eq!(all, [("Walking", 2), ("person", 3), ("robot", 2)]);
+        assert!(motions.iter().any(|m| m.revision_id == more));
+
+        let spec = |body: &str, motion: &str, clip| {
+            JobSpec::motion(&env.lib, &env.project, body, motion, clip)
+        };
+        assert!(spec(&body, &walk, 1).is_ok());
+        assert_eq!(
+            spec(&body, &walk, 2).unwrap_err().code,
+            ErrorCode::NoAnimation
+        );
+        let e = spec(&walk, &walk, 0).unwrap_err();
+        assert!(e.detail.unwrap().contains("GLB로 바꾼 뒤"));
+        // 사람이 아닌 뼈대에는 입힐 수 없다.
+        let e = dress(&env.lib, &two, &walk, 0, &env.item()).unwrap_err();
+        assert_eq!(e.code, ErrorCode::InvalidInput);
     }
 
     #[test]

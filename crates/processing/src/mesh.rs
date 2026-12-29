@@ -15,10 +15,13 @@ use crate::{guard, links};
 mod check;
 mod compare;
 mod fit;
+mod motion;
 mod reduce;
+mod rig;
 pub use check::validate;
 pub use compare::compare;
 pub use fit::{normalize, only_clip};
+pub use motion::wear;
 pub use reduce::{NEAR, reduce};
 
 /// 이보다 큰 파일은 읽지 않고 보관만 한다.
@@ -55,6 +58,8 @@ pub fn probe(format: &str, bytes: &[u8], read: Read<'_>) -> Result<ModelInfo> {
 struct Model {
     info: ModelInfo,
     span: Span,
+    /// 뼈의 이름.
+    bones: Vec<String>,
     shapes: Vec<check::Shape>,
 }
 
@@ -273,9 +278,11 @@ fn open_ufbx(format: &str, bytes: &[u8], read: Read<'_>, shapes: bool) -> Result
     } else {
         vec![]
     };
+    let bones = scene.bones.iter().map(|b| b.element.name.to_string());
     Ok(Model {
         info,
         span: ufbx_span(&scene, &mut shapes).unwrap_or_default(),
+        bones: bones.collect(),
         shapes,
     })
 }
@@ -387,8 +394,10 @@ fn open_gltf(bytes: &[u8], read: Read<'_>, shapes: bool) -> Result<Model> {
         .extensions_used()
         .any(|e| matches!(e, "VRM" | "VRMC_vrm"));
     let joints = doc.skins().flat_map(|s| s.joints());
-    let names: Vec<_> = joints.map(|j| j.name().unwrap_or_default()).collect();
-    info.skeleton = skeleton(vrm, names.into_iter());
+    let names: Vec<_> = joints
+        .map(|j| j.name().unwrap_or_default().into())
+        .collect();
+    info.skeleton = skeleton(vrm, names.iter().map(String::as_str));
     for a in doc.animations() {
         let ends = a
             .samplers()
@@ -437,6 +446,7 @@ fn open_gltf(bytes: &[u8], read: Read<'_>, shapes: bool) -> Result<Model> {
     Ok(Model {
         info,
         span: span.unwrap_or_default(),
+        bones: names,
         shapes,
     })
 }

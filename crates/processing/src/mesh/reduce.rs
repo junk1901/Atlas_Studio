@@ -497,7 +497,7 @@ fn put(json: &mut Value, data: &mut Vec<u8>, whole: &Whole, ids: &[u32]) -> Resu
 }
 
 /// 자료를 덧붙이고 새 accessor의 번호를 준다. `size`가 있으면 정점마다의 자료라 4의 배수로 띄운다.
-fn push<'a>(
+pub(super) fn push<'a>(
     json: &mut Value,
     data: &mut Vec<u8>,
     mut kind: Value,

@@ -158,6 +158,7 @@ pub fn run_op(
         | Op::VideoFrame(_)
         | Op::ModelNormalize(_)
         | Op::ModelReduce(_)
+        | Op::ModelMotion(_)
         | Op::BodyMake(_)
         | Op::ModelRender(_) => {
             return Err(AppError::new(ErrorCode::InvalidInput).with_detail(

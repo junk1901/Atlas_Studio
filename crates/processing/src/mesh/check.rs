@@ -10,9 +10,10 @@ use serde_json::json;
 use studio_core::{
     AppError, Category, ErrorCode, Finding, Result,
     Severity::{self, Error, Info, Warn},
+    Skeleton,
 };
 
-use super::{Read, Span, open};
+use super::{Read, Span, fit, open, rig};
 use crate::guard;
 
 /// 정점이 이만큼 가까우면 같은 자리로 본다. 메시 대각선에 대한 비율이고 키 2m인 사람에서 0.02mm다.
@@ -25,6 +26,9 @@ const MAX_CORNERS: usize = 1 << 26;
 const MAX_SPOTS: usize = 1000;
 /// 사람의 키로 볼 수 있는 범위(m).
 const HEIGHT: std::ops::RangeInclusive<f32> = 0.5..=3.0;
+/// 정점이 뼈를 따르는 정도의 합은 1에서 이만큼 어긋나도 된다. 게임 엔진은 정점마다 뼈를 넷까지 쓴다.
+const WEIGHT_OFF: f32 = 0.01;
+const MAX_BONES: usize = 4;
 /// 발이 바닥에서 이만큼 떨어져도 된다. 키에 대한 비율이다.
 const FLOOR: f32 = 0.02;
 
@@ -44,6 +48,9 @@ pub(super) struct Shape {
     /// 그림을 입혔는데 UV가 없다.
     uv_missing: bool,
     uv_outside: usize,
+    /// 뼈를 따르는 정도의 합이 1이 아닌 정점과, 뼈를 너무 많이 따르는 정점.
+    unsteady: Vec<u32>,
+    tangled: Vec<u32>,
 }
 
 impl Shape {
@@ -76,7 +83,7 @@ struct Found(usize, Vec<u32>);
 /// 메시마다 찾은 것. 순서가 `RULES`와 같다.
 type Counts = [Found; RULES.len()];
 
-const RULES: [(&str, Severity, &str); 11] = [
+const RULES: [(&str, Severity, &str); 13] = [
     ("mesh.non_manifold_edge", Warn, "면이 셋 이상 만나는 모서리"),
     (
         "mesh.non_manifold_vertex",
@@ -92,6 +99,12 @@ const RULES: [(&str, Severity, &str); 11] = [
     ("mesh.tiny_component", Info, "떨어진 아주 작은 조각"),
     ("mesh.uv_missing", Error, "그림을 입혔지만 UV가 없는 메시"),
     ("mesh.uv_range", Warn, "0~1을 벗어난 UV"),
+    (
+        "rig.weight_sum",
+        Error,
+        "뼈를 따르는 정도의 합이 1이 아닌 정점",
+    ),
+    ("rig.influences", Warn, "뼈를 넷보다 많이 따르는 정점"),
 ];
 
 /// 모델에서 고칠 곳을 찾는다. 규칙마다 하나로 묶어 알린다.
@@ -158,6 +171,33 @@ pub fn validate(
         );
     }
 
+    let person = matches!(category, Category::Character | Category::BaseMesh);
+    // 손이나 옷은 뼈를 일부만 갖고 있어도 멀쩡하다.
+    let lost = match model.info.skeleton.filter(|_| person) {
+        Some(Skeleton::Mixamo) => {
+            let names = model.bones.iter().map(|n| &**n).enumerate();
+            rig::missing(&rig::by_name(names))
+        }
+        Some(Skeleton::Vrm) => {
+            let json = match format {
+                "glb" => fit::parse(bytes)?.0,
+                _ => serde_json::from_slice(bytes).unwrap_or_default(),
+            };
+            rig::missing(&rig::by_vrm(&json).unwrap_or_default())
+        }
+        _ => vec![],
+    };
+    if !lost.is_empty() {
+        let message = format!("뼈대에 있어야 할 뼈가 없습니다: {}", lost.join(", "));
+        add("rig.missing_bone", Error, message, json!({ "bones": lost }));
+    }
+    let still = model.info.clips.iter().filter(|c| c.duration_ms == 0);
+    let still: Vec<_> = still.map(|c| &*c.name).collect();
+    if !still.is_empty() {
+        let message = format!("움직임이 없는 애니메이션: {}", still.join(", "));
+        add("rig.empty_clip", Warn, message, json!({ "clips": still }));
+    }
+
     let triangles = model.info.triangles;
     if let Some(max) = max_triangles.filter(|max| triangles > *max) {
         add(
@@ -167,9 +207,7 @@ pub fn validate(
             json!({ "expected": max, "actual": triangles }),
         );
     }
-    if matches!(category, Category::Character | Category::BaseMesh)
-        && let (Some(size), Some((lo, _))) = (model.info.size, model.span.0)
-    {
+    if person && let (Some(size), Some((lo, _))) = (model.info.size, model.span.0) {
         let height = size[1];
         if !model.info.in_meters {
             add(
@@ -232,6 +270,12 @@ pub(super) fn ufbx_shapes(scene: &ufbx::Scene) -> Vec<Shape> {
             let uv = mesh.vertex_uv.values.iter();
             shape.uv_outside = uv.filter(|v| outside([v.x as f32, v.y as f32])).count();
         }
+        // FBX를 읽는 프로그램은 합을 1로 맞춰 쓰므로 합은 보지 않는다.
+        for skin in &mesh.skin_deformers {
+            let many = (0..).zip(&skin.vertices);
+            let many = many.filter(|(_, v)| v.num_weights as usize > MAX_BONES);
+            shape.tangled.extend(many.map(|(i, _)| i));
+        }
         shape
     };
     scene.meshes.iter().map(|m| shape(m)).collect()
@@ -256,6 +300,8 @@ pub(super) fn gltf_shapes(doc: &gltf::Document, buffers: &[Vec<u8>]) -> Result<V
         Ok::<_, AppError>(())
     };
     let mut shapes = vec![];
+    let skinned = doc.nodes().filter(|n| n.skin().is_some());
+    let skinned: Vec<_> = skinned.filter_map(|n| Some(n.mesh()?.index())).collect();
     for mesh in doc.meshes() {
         let mut shape = Shape {
             name: mesh.name().unwrap_or_default().into(),
@@ -305,6 +351,30 @@ pub(super) fn gltf_shapes(doc: &gltf::Document, buffers: &[Vec<u8>]) -> Result<V
                 }
                 shape.corners.extend(face);
                 shape.ends.push(shape.corners.len());
+            }
+            if skinned.contains(&mesh.index()) {
+                let mut weights = vec![(0.0, 0); points.count()];
+                let sets = p.attributes().filter_map(|(s, a)| match s {
+                    Semantic::Weights(set) => Some((set, a.count())),
+                    _ => None,
+                });
+                for (set, count) in sets {
+                    spend(count)?;
+                    let of = reader.read_weights(set).ok_or_else(broken)?.into_f32();
+                    for ((sum, bones), one) in weights.iter_mut().zip(of) {
+                        *sum += one.iter().sum::<f32>();
+                        *bones += one.iter().filter(|w| **w > 0.0).count();
+                    }
+                }
+                for (i, (sum, bones)) in (first..).zip(weights) {
+                    // 숫자가 아닌 값도 잘못된 것이다.
+                    if sum.is_nan() || (sum - 1.0_f32).abs() > WEIGHT_OFF {
+                        shape.unsteady.push(i);
+                    }
+                    if bones > MAX_BONES {
+                        shape.tangled.push(i);
+                    }
+                }
             }
             let m = p.material();
             let pbr = m.pbr_metallic_roughness();
@@ -613,6 +683,8 @@ fn inspect(shape: &Shape) -> (Counts, usize) {
         each(tiny),
         Found(usize::from(shape.uv_missing), vec![]),
         Found(shape.uv_outside, vec![]),
+        Found(shape.unsteady.len(), shape.unsteady.clone()),
+        Found(shape.tangled.len(), shape.tangled.clone()),
     ];
     (counts, open_edges)
 }
@@ -693,6 +765,19 @@ mod tests {
                 .map(|f| f.iter().map(|i| ids[*i]).collect::<Vec<_>>()),
         );
         (points, faces)
+    }
+
+    /// 실행: `STUDIO_MODELS`에 파일의 경로를 `;`로 이어 적는다.
+    #[test]
+    #[ignore = "사람이 받은 파일로 해 볼 때만 실행한다"]
+    fn real_rigs() {
+        for path in std::env::var("STUDIO_MODELS").unwrap().split(';') {
+            let format = path.rsplit('.').next().unwrap();
+            let bytes = std::fs::read(path).unwrap();
+            let found = validate(format, &bytes, &|_| None, Category::Character, None).unwrap();
+            let rig = found.iter().filter(|f| f.rule_id.starts_with("rig."));
+            println!("{path}: {:?}", rig.map(|f| &f.message).collect::<Vec<_>>());
+        }
     }
 
     #[test]
@@ -781,6 +866,108 @@ mod tests {
         let mut v = serde_json::from_slice(&file("robot.gltf")).unwrap();
         change(&mut v);
         serde_json::to_vec(&v).unwrap()
+    }
+
+    /// 시험용 사람의 정보와 자료를 바꾼다.
+    fn person(change: impl FnOnce(&mut Value, &mut Vec<u8>)) -> Vec<u8> {
+        let edit = |json: &mut Value, rest: &mut std::borrow::Cow<'_, [u8]>| {
+            change(json, rest.to_mut());
+            Ok(())
+        };
+        super::super::fit::edit(&file("person.glb"), edit).unwrap()
+    }
+
+    /// 사람의 정점 하나가 뼈를 따르는 정도를 바꾼다.
+    fn weigh(json: &Value, rest: &mut [u8], vertex: usize, weights: [f32; 4]) {
+        let at = json["meshes"][0]["primitives"][0]["attributes"]["WEIGHTS_0"].as_u64();
+        let view = &json["accessors"][at.unwrap() as usize]["bufferView"];
+        let view = &json["bufferViews"][view.as_u64().unwrap() as usize];
+        let at = 8 + view["byteOffset"].as_u64().unwrap() as usize + vertex * 16;
+        rest[at..at + 16].copy_from_slice(&weights.map(f32::to_le_bytes).concat());
+    }
+
+    #[test]
+    fn tc_m09_01_weights_bones_and_clips_are_checked() {
+        let check = |glb: &[u8]| {
+            let found = validate("glb", glb, &beside, Category::Character, None).unwrap();
+            // 상자를 이어 붙인 사람이라 조각이 많다.
+            let found = found.into_iter().filter(|f| f.rule_id.starts_with("rig."));
+            found.collect::<Vec<_>>()
+        };
+        assert_eq!(check(&file("person.glb")), []);
+
+        // 합이 0.01 안에서 어긋난 것은 소수점 오차다.
+        let off = check(&person(|json, rest| {
+            weigh(json, rest, 0, [0.995, 0.0, 0.0, 0.0]);
+            weigh(json, rest, 1, [0.5, 0.0, 0.0, 0.0]);
+            weigh(json, rest, 2, [0.0; 4]);
+        }));
+        assert_eq!(rules(&off), [("rig.weight_sum", Error)]);
+        assert_eq!(off[0].evidence["count"], 2);
+        // 뼈를 하나도 따르지 않는 정점은 놓일 자리가 없어 짚지 못한다.
+        assert_eq!(off[0].evidence["spots"].as_array().unwrap().len(), 1);
+
+        // 뼈를 따르지 않는 메시의 값은 쓰이지 않는다.
+        let unused = person(|json, rest| {
+            weigh(json, rest, 1, [0.5, 0.0, 0.0, 0.0]);
+            json["nodes"][18].as_object_mut().unwrap().remove("skin");
+        });
+        assert_eq!(check(&unused), []);
+
+        // 정점의 자리에 적힌 것을 빌려 두 번째 묶음도 있는 것처럼 만든다.
+        let many = check(&person(|json, rest| {
+            weigh(json, rest, 3, [0.25; 4]);
+            let all = &mut json["meshes"][0]["primitives"][0]["attributes"];
+            (all["JOINTS_1"], all["WEIGHTS_1"]) =
+                (all["JOINTS_0"].clone(), all["WEIGHTS_0"].clone());
+        }));
+        let of = |rule: &str| many.iter().find(|f| f.rule_id == rule).unwrap();
+        assert_eq!(of("rig.influences").severity, Warn);
+        assert_eq!(of("rig.influences").evidence["count"], 1);
+
+        let empty = check(&person(|json, _| {
+            json["animations"] = json!([{ "name": "빈 동작", "samplers": [], "channels": [] }]);
+        }));
+        assert_eq!(rules(&empty), [("rig.empty_clip", Warn)]);
+        assert!(empty[0].message.contains("빈 동작"), "{}", empty[0].message);
+    }
+
+    #[test]
+    fn tc_m09_01_a_known_skeleton_must_have_its_bones() {
+        let named = |glb: &[u8]| {
+            let found = validate("glb", glb, &beside, Category::Character, None).unwrap();
+            let one = found.into_iter().find(|f| f.rule_id == "rig.missing_bone");
+            one.map(|f| (f.severity, f.message))
+        };
+        // Mixamo의 이름을 쓰지만 왼손과 머리가 없다.
+        let mixamo = |json: &mut Value| {
+            for node in json["nodes"].as_array_mut().unwrap() {
+                node["name"] = json!(match node["name"].as_str().unwrap() {
+                    "Left_Hand" | "Head" => "extra".to_owned(),
+                    name => format!("mixamorig:{}", name.replace('_', "")),
+                });
+            }
+        };
+        let (severity, message) = named(&person(|json, _| mixamo(json))).unwrap();
+        assert_eq!(severity, Error);
+        assert!(message.contains("머리, 왼쪽 손"), "{message}");
+        // 옷이나 장갑은 필요한 뼈만 갖고 있다.
+        let glove = person(|json, _| mixamo(json));
+        let found = validate("glb", &glove, &beside, Category::Prop, None).unwrap();
+        assert!(!rules(&found).contains(&("rig.missing_bone", Error)));
+
+        let vrm = |bones: Value| {
+            person(|json, _| {
+                json["extensionsUsed"] = json!(["VRMC_vrm"]);
+                json["extensions"] = json!({ "VRMC_vrm": { "humanoid": { "humanBones": bones } } });
+            })
+        };
+        let (severity, message) = named(&vrm(json!({ "hips": { "node": 0 } }))).unwrap();
+        assert_eq!(severity, Error);
+        assert!(message.contains("허리"), "{message}");
+        // 처음 보는 뼈대에는 무엇이 있어야 하는지 모른다.
+        assert_eq!(named(&file("robot.glb")), None);
+        assert_eq!(named(&file("person.glb")), None);
     }
 
     /// 로봇 전체를 한 노드 밑에 넣고 옮긴다.

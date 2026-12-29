@@ -72,7 +72,13 @@ import {
   withStep,
   withWhole,
 } from "./logic";
-import { NormalizePanel, PartsPanel, ReducePanel, RenderPanel } from "./model";
+import {
+  MotionPanel,
+  NormalizePanel,
+  PartsPanel,
+  ReducePanel,
+  RenderPanel,
+} from "./model";
 import { ALPHA, PresetDialog, SCALE } from "./preset";
 import { StartPanel } from "./sets";
 import {
@@ -258,7 +264,7 @@ function Detail(
   );
   // 새 결과를 고를 때 그 결과의 정보가 아직 없을 수 있어, 첫 동작은 그릴 때 정한다.
   const [chosenClip, setClip] = useState<number | null>();
-  const clip = clipOf(chosenClip, right?.model?.clips);
+  const clip = clipOf(chosenClip, right);
   /** GLB에 든 물체와, 필요 없어 꺼 둔 것. 쓸지 정할 때는 파일에 든 그대로 보여 준다. */
   const [parts, setParts] = useState<ModelPart[]>([]);
   const [off, setOff] = useState<number[]>([]);
@@ -361,6 +367,14 @@ function Detail(
           parts={parts}
           hidden={hidden}
           onHide={setOff}
+          onSaved={pick}
+        />
+      )}
+      {right.format === "glb" && model && model.bones > 0 && (
+        <MotionPanel
+          key={`motion${right.id}`}
+          project={project}
+          revision={right}
           onSaved={pick}
         />
       )}
@@ -485,6 +499,10 @@ function Detail(
           >
             {view}
           </Compare>
+        ) : right.model?.meshes === 0 ? (
+          <p className="m-auto max-w-xl p-6 pb-20 text-center">
+            모양 없이 동작만 든 파일입니다.
+          </p>
         ) : right.model && drawable(right) ? (
           <Suspense>
             <Viewer
@@ -640,6 +658,11 @@ function Detail(
         >
           {panels}
         </Settings>
+      ) : model?.meshes === 0 ? (
+        <Dock
+          title="다른 모델에 입히는 동작입니다"
+          about="사람 모양의 뼈대가 든 모델을 열고, 자세한 설정의 “동작 입히기”에서 고르세요."
+        />
       ) : model ? (
         <RenderPanel
           key={right.id}
