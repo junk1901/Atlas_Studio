@@ -613,6 +613,21 @@ fn write(
         "translation",
     );
 
+    // 행렬로 적은 노드는 규격이 움직이지 못하게 하므로 나누어 적는다.
+    for i in nodes {
+        let node = json["nodes"][i].as_object_mut().ok_or_else(broken)?;
+        if node.remove("matrix").is_some() {
+            let Transform {
+                translation: t,
+                rotation: r,
+                scale: s,
+            } = tree.local[i];
+            node.insert("translation".into(), json!([t.x, t.y, t.z]));
+            node.insert("rotation".into(), json!([r.x, r.y, r.z, r.w]));
+            node.insert("scale".into(), json!([s.x, s.y, s.z]));
+        }
+    }
+
     let clip = json!({ "name": name, "samplers": samplers, "channels": channels });
     let all = json.as_object_mut().ok_or_else(broken)?;
     let clips = all.entry("animations").or_insert_with(|| json!([]));
@@ -775,6 +790,30 @@ mod tests {
         assert_eq!(before.size, after.size);
         // 먼저 있던 동작의 자세가 그대로다.
         follows(&moves("glb", &one, 0), &moves("glb", &two, 0), STILL);
+    }
+
+    #[test]
+    fn tc_m09_02_a_moving_bone_is_not_written_as_a_matrix() {
+        // 규격은 행렬로 적은 노드를 움직이지 못하게 한다.
+        let person = edit(&file("person.glb"), |json, _| {
+            for node in json["nodes"].as_array_mut().unwrap() {
+                let node = node.as_object_mut().unwrap();
+                if let Some(at) = node.remove("translation") {
+                    let (x, y, z) = (&at[0], &at[1], &at[2]);
+                    let all = json!([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1]);
+                    node.insert("matrix".into(), all);
+                }
+            }
+            Ok(())
+        });
+        let motion = file("motion.fbx");
+        let glb = worn(&person.unwrap(), ("fbx", &motion), 0).unwrap();
+        let json = parse(&glb).unwrap().0;
+        for channel in json["animations"][0]["channels"].as_array().unwrap() {
+            let node = channel["target"]["node"].as_u64().unwrap() as usize;
+            assert_eq!(json["nodes"][node].get("matrix"), None);
+        }
+        follows(&moves("fbx", &motion, 0), &moves("glb", &glb, 0), STILL);
     }
 
     #[test]

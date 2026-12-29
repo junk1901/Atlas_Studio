@@ -557,7 +557,7 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   pick(join(models, "motion.fbx"));
   await run(`await press("모든 에셋"); await press("가져오기"); await press("파일 고르기"); await see("motion"); await press("1개 가져오기"); await heading("motion"); await see("모양 없이 동작만 든 파일입니다."); await see("다른 모델에 입히는 동작입니다")`);
   await shot("motion-only");
-  const worn = await run(`await press("모든 에셋"); await openTile("person"); await heading("person"); ${drawn} await openSide("자세한 설정"); const before = look(); await fill("어떤 동작을 입힐까요?", "motion: mixamo.com 1초"); await press("이 동작 입히기"); await wait("입힌 결과가 열림", () => all('[aria-pressed="true"]').some((b) => b.innerText.includes("2번 motion 결과"))); await see("지금 보이는 동작(motion 1초)"); await press("멈춤"); await new Promise((r) => setTimeout(r, 200)); const now = look(); let n = 0; for (let i = 3; i < now.length; i += 4) n += (now[i] > 200) !== (before[i] > 200); return n`);
+  const worn = await run(`await press("모든 에셋"); await openTile("person"); await heading("person"); ${drawn} await openSide("자세한 설정"); const before = look(); await wait("고를 동작", () => all("option").some((o) => o.text === "motion: mixamo.com 1초")); await fill("어떤 동작을 입힐까요?", "motion: mixamo.com 1초"); await press("이 동작 입히기"); await wait("입힌 결과가 열림", () => all('[aria-pressed="true"]').some((b) => b.innerText.includes("2번 motion 결과"))); await see("지금 보이는 동작(motion 1초)"); await press("멈춤"); await new Promise((r) => setTimeout(r, 200)); const now = look(); let n = 0; for (let i = 3; i < now.length; i += 4) n += (now[i] > 200) !== (before[i] > 200); return n`);
   await shot("motion-worn");
   check("TC-M09-03 고른 동작을 입힌 모델이 새 결과로 열리고 움직인다", worn > 100, worn);
   // FBX도 한 번 눌러 시트까지 만든다. 맞춘 GLB는 원래 에셋에 남는다 (REQ-M10-05).

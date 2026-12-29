@@ -245,10 +245,10 @@ export function MotionPanel(props: {
 }) {
   const { project, revision } = props;
   const motions = useMotions(project.id);
-  const [chosen, setChosen] = useState("0");
+  const [chosen, setChosen] = useState("");
   const { working, error, start } = useRevisionJob(props.onSaved);
   const picks = motionPicks(motions.data ?? [], revision.asset_id);
-  const pick = picks[Number(chosen)];
+  const pick = picks.find((p) => p.key === chosen) ?? picks[0];
   const guide = (
     <ol className="list-decimal space-y-1 pl-5">
       <li>
@@ -281,10 +281,8 @@ export function MotionPanel(props: {
         <>
           <Choice
             label="어떤 동작을 입힐까요?"
-            value={chosen}
-            options={Object.fromEntries(
-              picks.map((p, i) => [String(i), p.label]),
-            )}
+            value={pick.key}
+            options={Object.fromEntries(picks.map((p) => [p.key, p.label]))}
             onChange={setChosen}
           />
           <ErrorBox error={error} />

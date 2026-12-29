@@ -333,11 +333,13 @@ export type MotionPick = { motionId: string; clip: number };
 export function motionPicks(
   motions: Motion[],
   assetId: string,
-): (MotionPick & { label: string })[] {
+): (MotionPick & { key: string; label: string })[] {
   return motions
     .filter((m) => m.asset_id !== assetId)
     .flatMap((m) =>
       m.clips.map((c, clip) => ({
+        // 목록이 바뀌어도 고른 것이 그대로이게 차례로 가리키지 않는다.
+        key: `${m.revision_id} ${clip}`,
         motionId: m.revision_id,
         clip,
         label:

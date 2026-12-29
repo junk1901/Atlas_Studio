@@ -993,9 +993,14 @@ describe("필요 없는 물체 빼기", () => {
       "c",
     );
     expect(picks).toEqual([
-      { motionId: "a-r", clip: 0, label: "에셋 a 1초" },
-      { motionId: "b-r", clip: 0, label: "에셋 b: idle 1초" },
-      { motionId: "b-r", clip: 1, label: "에셋 b: run 1초" },
+      { key: "a-r 0", motionId: "a-r", clip: 0, label: "에셋 a 1초" },
+      { key: "b-r 0", motionId: "b-r", clip: 0, label: "에셋 b: idle 1초" },
+      {
+        key: "b-r 1",
+        motionId: "b-r",
+        clip: 1,
+        label: "에셋 b: run 1초",
+      },
     ]);
   });
   test("줄인 모델은 얼마나 달라졌는지 말해 준다", () => {
