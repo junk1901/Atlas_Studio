@@ -20,7 +20,7 @@ use super::{
 pub(super) const MARK: &str = "atlas_uv";
 /// 펼치고 검사할 때의 텍스처 크기와 조각 사이의 간격. 2048이면 8칸과 같은 비율이다.
 const SIDE: u32 = 1024;
-const GAP: u32 = 4;
+pub(super) const GAP: u32 = 4;
 /// 쓰는 넓이 가운데 이보다 많이 겹치면 구운 텍스처에 티가 난다.
 pub(super) const OVERLAP: f64 = 0.0005;
 /// 텍셀 하나를 나누는 눈금. 정수로 세야 맞닿은 두 면이 같은 텍셀을 함께 칠하지 않는다.

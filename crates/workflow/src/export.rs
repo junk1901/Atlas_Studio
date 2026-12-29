@@ -15,13 +15,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use studio_core::{
-    Anchor, AppError, ErrorCode, ExportItemRequest, ExportPlan, ExportPlanItem, ExportRequest,
-    ExportUsage, JobOutput, Notice, RenderLook, Result, Revision, RevisionState, RightsState,
-    new_id,
+    Anchor, AppError, ErrorCode, ExportEngine, ExportItemRequest, ExportPlan, ExportPlanItem,
+    ExportRequest, ExportUsage, JobOutput, Notice, RenderLook, Result, Revision, RevisionState,
+    RightsState, new_id,
     path::{WORK_PREFIX, check_relative, safe_file_name},
     recipe::Op,
 };
-use studio_processing::{atlas::AseSheet, encode_png};
+use studio_processing::{atlas::AseSheet, encode_png, mesh};
 use studio_storage::{
     Library, Source, asset, export, preset, project, revision, rusqlite::Connection,
 };
@@ -39,19 +39,28 @@ fn path_error(detail: impl ToString) -> AppError {
 /// 무엇을 어디에 쓸지 정한다. 아무것도 바꾸지 않는다.
 pub fn plan(lib: &Library, request: &ExportRequest) -> Result<ExportPlan> {
     let root = target_root(lib, &request.target_dir)?;
-    let items = lib.read(|c| resolve_items(c, request))?;
+    let mut items = lib.read(|c| resolve_items(c, request))?;
+    if request.engine != ExportEngine::Generic {
+        for i in items.iter_mut().filter(|i| ends(&i.path, ".glb")) {
+            let r = lib.read(|c| revision::get(c, &i.revision_id))?;
+            let maps = mesh::maps(&lib.read_blob(&r.hash)?, request.engine)?;
+            i.map_paths = maps.iter().map(|m| map_path(i, m)).collect();
+        }
+    }
     if items.is_empty() {
         return Err(AppError::new(ErrorCode::InvalidInput).with_detail("쓰기로 한 결과가 없습니다"));
     }
     let has_notices = items.iter().any(|i| !i.rights.notices.is_empty());
     let paths = items
         .iter()
-        .flat_map(|i| [Some(i.path.as_str()), i.sheet_path.as_deref()])
-        .flatten()
+        .flat_map(files_of)
         .chain([MANIFEST])
         .chain(has_notices.then_some(NOTICES));
-    let (mut conflicts, mut existing) = (vec![], vec![]);
+    let (mut conflicts, mut existing, mut seen) = (vec![], vec![], HashSet::new());
     for path in paths {
+        if !seen.insert(path.to_lowercase()) {
+            return Err(path_error(format!("{path}: 같은 경로가 두 번 있습니다")));
+        }
         if let Some(stamp) = inspect(&root, path)? {
             conflicts.push(path.to_owned());
             existing.push(stamp);
@@ -62,6 +71,7 @@ pub fn plan(lib: &Library, request: &ExportRequest) -> Result<ExportPlan> {
     let seen = serde_json::to_vec(&(
         root.to_string_lossy(),
         request.usage,
+        request.engine,
         &items,
         &conflicts,
         existing,
@@ -73,6 +83,12 @@ pub fn plan(lib: &Library, request: &ExportRequest) -> Result<ExportPlan> {
         conflicts,
         blocked,
     })
+}
+
+/// 결과 하나로 쓰는 파일들.
+fn files_of(i: &ExportPlanItem) -> impl Iterator<Item = &str> {
+    let more = i.sheet_path.iter().chain(&i.map_paths);
+    std::iter::once(&i.path).chain(more).map(String::as_str)
 }
 
 /// 심볼릭 링크를 모두 푼 대상 폴더.
@@ -122,7 +138,7 @@ fn resolve_items(db: &Connection, request: &ExportRequest) -> Result<Vec<ExportP
             let (name, category) = asset::label(db, &r.asset_id)?;
             let ext = extension(&r)?;
             let path = match item.path {
-                Some(path) if !path.to_lowercase().ends_with(ext) => {
+                Some(path) if !ends(&path, ext) => {
                     return Err(path_error(format!("{path}: 확장자는 {ext}여야 합니다")));
                 }
                 Some(path) => path,
@@ -150,19 +166,31 @@ fn resolve_items(db: &Connection, request: &ExportRequest) -> Result<Vec<ExportP
                 asset_name: name,
                 path,
                 sheet_path,
+                map_paths: vec![],
                 rights,
             })
         })
         .collect()
 }
 
-/// 그림은 PNG로, 소리는 OGG로만 내보낸다.
+fn ends(path: &str, ext: &str) -> bool {
+    path.to_lowercase().ends_with(ext)
+}
+
+/// 모델과 함께 둘 텍스처의 경로.
+fn map_path(i: &ExportPlanItem, map: &mesh::Map) -> String {
+    let base = &i.path[..i.path.len() - ".glb".len()];
+    format!("{base}{}.png", map.suffix)
+}
+
+/// 그림은 PNG로, 소리는 OGG로, 모델은 GLB로만 내보낸다.
 fn extension(r: &Revision) -> Result<&'static str> {
     match (r.width, &r.audio) {
         (Some(_), _) => Ok(".png"),
         (None, Some(_)) if r.format == "ogg" => Ok(".ogg"),
+        _ if r.model.is_some() && r.format == "glb" => Ok(".glb"),
         _ => Err(AppError::new(ErrorCode::InvalidInput).with_detail(format!(
-            "{}: 그림이나, OGG로 바꾼 소리만 내보낼 수 있습니다",
+            "{}: 그림, OGG로 바꾼 소리, GLB로 맞춘 모델만 내보낼 수 있습니다",
             r.file_name
         ))),
     }
@@ -265,6 +293,7 @@ fn run_with(
             "created_at": lib.read(export::timestamp)?,
             "project": { "id": project.id, "name": project.name },
             "usage": request.usage,
+            "engine": request.engine,
             "items": entries,
             "notices": if notices.is_empty() { vec![] } else { vec![NOTICES] },
             "tools": [{ "kind": "asset-studio", "version": env!("CARGO_PKG_VERSION") }],
@@ -278,7 +307,7 @@ fn run_with(
                 let run = export::NewExport {
                     id: &id,
                     project_id: &request.project_id,
-                    profile: json!({ "schema_version": 1, "target": "generic", "usage": request.usage }),
+                    profile: json!({ "schema_version": 1, "target": request.engine, "usage": request.usage }),
                     target_dir: &request.target_dir,
                     manifest_hash: &files[0].hash,
                 };
@@ -286,7 +315,7 @@ fn run_with(
                     .items
                     .iter()
                     .flat_map(|i| {
-                        let mine = |f: &&Move| f.path == i.path || Some(&f.path) == i.sheet_path.as_ref();
+                        let mine = |f: &&Move| files_of(i).any(|p| f.path == p);
                         work.moves.files.iter().filter(mine).map(|f| export::ExportedFile {
                             revision_id: &i.revision_id,
                             path: &f.path,
@@ -311,7 +340,7 @@ fn run_with(
     Ok(id)
 }
 
-/// 그림은 PNG로, 소리는 저장된 그대로 써 두고 manifest 항목을 만든다.
+/// 그림은 PNG로, 소리와 모델은 저장된 그대로 써 두고 manifest 항목을 만든다.
 fn write_item(
     lib: &Library,
     request: &ExportRequest,
@@ -322,6 +351,25 @@ fn write_item(
     if let Some(audio) = &r.audio {
         let bytes = lib.read_blob(&r.hash)?;
         return entry(lib, i, work, &bytes, ("audio", json!(audio)), None);
+    }
+    if let Some(model) = &r.model {
+        let bytes = lib.read_blob(&r.hash)?;
+        let about = json!({
+            "triangles": model.triangles, "materials": model.materials.len(), "bones": model.bones,
+            "clips": model.clips,
+        });
+        let mut entry = entry(lib, i, work, &bytes, ("model", about), None)?;
+        let mut maps = vec![];
+        for map in mesh::maps(&bytes, request.engine)? {
+            let path = map_path(i, map);
+            let png = map.png(&bytes)?;
+            work.add(&path, &png)?;
+            maps.push(json!({
+                "path": path, "sha256": sha256(&png), "color_space": map.color_space, "channels": map.channels,
+            }));
+        }
+        entry["textures"] = json!(maps);
+        return Ok(entry);
     }
     let image = load_image(lib, &i.revision_id)?;
     // 참고 그림은 16비트 값을 지키도록 저장한 그대로 내보낸다. 모델에서 잰 것과 그림에서 짐작한 것을 구분한다.
@@ -389,7 +437,12 @@ fn write_item(
     Ok(entry)
 }
 
-/// 파일 하나를 써 두고 그림과 소리에 공통인 내용을 적는다.
+fn sha256(bytes: &[u8]) -> String {
+    let hash = Sha256::digest(bytes);
+    hash.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// 파일 하나를 써 두고 공통인 내용을 적는다.
 fn entry(
     lib: &Library,
     i: &ExportPlanItem,
@@ -399,17 +452,13 @@ fn entry(
     anchor: Option<Anchor>,
 ) -> Result<Value> {
     let hash = work.add(&i.path, bytes)?;
-    let sha: String = Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
     let waived = lib.read(|c| revision::waived_rules(c, &i.revision_id))?;
     Ok(json!({
         "path": i.path,
         "asset_id": i.asset_id,
         "revision_id": i.revision_id,
         "blake3": hash,
-        "sha256": sha,
+        "sha256": sha256(bytes),
         "size": bytes.len(),
         kind: about,
         "anchor": anchor.map(|a| json!({ "x": a.x, "y": a.y })),
@@ -697,6 +746,7 @@ mod tests {
             ExportRequest {
                 project_id: self.env.project.clone(),
                 target_dir: self.out.to_string_lossy().into_owned(),
+                engine: ExportEngine::Generic,
                 usage: ExportUsage::Commercial,
                 items: vec![],
             }
@@ -1095,5 +1145,100 @@ mod tests {
                 assert_eq!(c.env.count("export_run"), u32::from(killed));
             }
         }
+    }
+
+    /// 승인한 모델도 나가고, 엔진마다 텍스처의 이름과 채널과 색 공간이 규격표와 같다.
+    #[test]
+    fn tc_m08_06_models_go_out_with_what_the_engine_reads() {
+        let c = case("투수.png");
+        let bytes = fs::read("../../tests/fixtures/model/robot.glb").unwrap();
+        let (asset, first) = c.env.import("로봇.glb", &bytes, mine());
+        let id = crate::model::texture(&c.env.lib, &first, 1024, &c.env.item()).unwrap();
+        let waive = DecisionRequest {
+            revision_id: id.clone(),
+            project_id: c.env.project.clone(),
+            decision: Decision::Approved,
+            note: "시험".into(),
+            waived_rules: crate::model::check(&c.env.lib, &id, &c.env.project)
+                .unwrap()
+                .into_iter()
+                .map(|f| f.rule_id)
+                .collect(),
+        };
+        review::decide(&c.env.lib, &waive).unwrap();
+        let name = |p: &str| format!("character/로봇{p}");
+        for (engine, want) in [
+            (ExportEngine::Generic, vec![]),
+            (
+                ExportEngine::Unity,
+                vec!["_BaseMap.png", "_MetallicSmoothness.png", "_Occlusion.png"],
+            ),
+            (ExportEngine::Unreal, vec!["_BaseColor.png", "_ORM.png"]),
+        ] {
+            fs::remove_dir_all(&c.out).unwrap();
+            fs::create_dir(&c.out).unwrap();
+            let r = ExportRequest {
+                engine,
+                ..c.request()
+            };
+            let p = plan(&c.env.lib, &r).unwrap();
+            let own = p.items.iter().find(|i| i.asset_id == asset).unwrap();
+            let want: Vec<_> = want.into_iter().map(name).collect();
+            assert_eq!((&own.path, &own.map_paths), (&name(".glb"), &want));
+            c.run(&r, false).unwrap();
+            let mut all = vec![
+                MANIFEST.to_owned(),
+                name(".glb"),
+                "character/투수.png".into(),
+            ];
+            all.extend(want.clone());
+            all.sort();
+            assert_eq!(c.files(), all);
+            let saved = c.env.lib.read(|t| revision::get(t, &id)).unwrap();
+            let out = fs::read(c.out.join(name(".glb"))).unwrap();
+            assert_eq!(out, c.env.lib.read_blob(&saved.hash).unwrap());
+
+            let m = c.manifest();
+            assert_eq!(m["engine"], engine.as_str());
+            let items = m["items"].as_array().unwrap();
+            let entry = items.iter().find(|i| i["asset_id"] == *asset).unwrap();
+            let listed: Vec<_> = entry["textures"].as_array().unwrap().iter().collect();
+            assert_eq!(listed.len(), want.len());
+            if engine == ExportEngine::Unity {
+                assert_eq!(listed[0]["color_space"], "srgb");
+                assert_eq!(listed[1]["channels"][3], "smoothness");
+            }
+            let script = concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../scripts/verify_export.py"
+            );
+            let check = Command::new("python")
+                .args(["-I", script])
+                .arg(&c.out)
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&check.stdout).into_owned();
+            assert!(check.status.success(), "{said}");
+            if let Some(first) = want.first() {
+                assert!(plan(&c.env.lib, &r).unwrap().conflicts.contains(first));
+                // 확인 스크립트는 텍스처가 바뀐 것도 찾는다.
+                fs::write(c.out.join(first), "바뀜").unwrap();
+                let check = Command::new("python")
+                    .args(["-I", script])
+                    .arg(&c.out)
+                    .output();
+                assert!(!check.unwrap().status.success());
+            }
+        }
+
+        // 다른 그림의 이름과 겹치면 시작하지 않는다.
+        let mut r = c.with_path("로봇_ORM.png");
+        r.engine = ExportEngine::Unreal;
+        r.items.push(ExportItemRequest {
+            revision_id: id,
+            path: Some("로봇.glb".into()),
+        });
+        let e = plan(&c.env.lib, &r).unwrap_err();
+        assert_eq!(e.code, ErrorCode::ExportPathInvalid);
     }
 }

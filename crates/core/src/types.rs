@@ -142,6 +142,11 @@ str_enum!(
     ExportUsage { Commercial = "commercial", NonCommercial = "non_commercial" }
 );
 str_enum!(
+    /// 3D 모델을 쓸 곳. `generic`은 GLB를 그대로 읽는 Godot과 Blender다. 나머지는 텍스처를 그 엔진의 방식으로 나눠 함께 준다.
+    #[derive(Default)]
+    ExportEngine { #[default] Generic = "generic", Unity = "unity", Unreal = "unreal" }
+);
+str_enum!(
     /// 노드 포트의 종류. 서로 다른 종류는 이을 수 없다.
     PortType {
         Image = "image", ImageSeq = "image_seq", Mask = "mask", Palette = "palette",

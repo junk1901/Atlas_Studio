@@ -17,6 +17,10 @@ fit: ModelNormalize | null, items: Array<ModelAttach>, motions: Array<MotionChoi
  */
 part: number | null, 
 /**
+ * 색과 굴곡을 구울 텍스처의 가로세로. 있으면 UV를 펼치고 굽는다.
+ */
+texture: number | null, 
+/**
  * 있으면 마지막에 규격의 방향마다 그린다.
  */
 draw: DrawChoice | null, };

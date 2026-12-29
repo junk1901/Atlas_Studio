@@ -155,6 +155,7 @@ fn main() {
             commands::model_normalize,
             commands::model_reduce,
             commands::model_unwrap,
+            commands::model_texture,
             commands::motion_list,
             commands::model_motion,
             commands::model_attach,

@@ -99,10 +99,12 @@
 | 스프라이트 | PNG + manifest + Aseprite JSON | PNG + `SpriteFrames` `.tres` | PNG + 자동 slice용 에디터 스크립트 |
 | 기준점 | JSON slice | offset으로 변환 | pivot 0~1, 아래가 0 |
 | 필터 | - | 최근접 설정 안내 | Point, 압축 없음 |
-| 3D | GLB | GLB | GLB 또는 FBX(Blender로 변환) |
+| 3D | GLB(3C에서 구현) | GLB | GLB. 여는 데 glTFast 패키지가 필요하다 |
 | 재질 | glTF | ORM, 노멀 OpenGL | 메탈릭 + 매끄러움, 노멀 OpenGL |
 | 타일 | TSX | 5단계에서 확인 | 5단계에서 확인 |
 | 확인 | 자동 | 지정 버전에서 수동 | 지정 버전에서 수동 |
+
+Unreal은 GLB와 함께 DirectX 노멀, ORM 그림을 만든다(T3C-06). 세 엔진 모두 실제로 넣어 보지는 않았다.
 
 Unity `.meta` 파일을 직접 만들면 에디터 버전에 따라 깨질 수 있다. 그래서 manifest를 읽어 설정하는 작은 에디터 스크립트를 함께 내보내는 방식을 우선한다. 대상 엔진 버전은 사용자가 정해야 한다.
 

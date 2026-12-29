@@ -13,20 +13,24 @@ use studio_core::{AppError, Clip, ErrorCode, ModelInfo, Result, Skeleton};
 use crate::{guard, links};
 
 mod attach;
+mod bake;
 mod check;
 mod compare;
 mod fit;
 mod motion;
+mod pack;
 mod reduce;
 mod rig;
 mod surface;
 mod uv;
 mod xatlas;
 pub use attach::attach;
+pub use bake::{SIDES, texture};
 pub use check::validate;
 pub use compare::compare;
 pub use fit::{normalize, only_clip};
 pub use motion::wear;
+pub use pack::{Map, maps};
 pub use reduce::{NEAR, reduce};
 pub use uv::unwrap;
 

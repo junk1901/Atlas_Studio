@@ -1,6 +1,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import type { Screen } from "./app";
+import type { ExportEngine } from "./bindings/ExportEngine";
 import type { ExportUsage } from "./bindings/ExportUsage";
 import type { Picked } from "./bindings/Picked";
 import type { Rights } from "./bindings/Rights";
@@ -13,6 +14,21 @@ import { CheckBox, Choice, ErrorBox } from "./ui";
 const USAGE: Record<ExportUsage, string> = {
   commercial: "상업용",
   non_commercial: "비상업용",
+};
+
+/** 모델을 내보낼 때만 고른다. */
+const ENGINE: Record<ExportEngine, string> = {
+  generic: "Godot, Blender, 그 밖",
+  unity: "Unity",
+  unreal: "Unreal",
+};
+const ENGINE_ABOUT: Record<ExportEngine, string> = {
+  generic:
+    "텍스처가 모델 파일(GLB) 안에 들어 있어 그대로 끌어다 넣으면 됩니다.",
+  unity:
+    "Unity가 읽는 방식으로 나눈 텍스처를 모델 옆에 함께 둡니다. Unity에서 GLB를 열려면 glTFast 패키지를 먼저 설치하세요.",
+  unreal:
+    "Unreal이 읽는 방식으로 나눈 텍스처를 모델 옆에 함께 둡니다. 모델은 GLB를 그대로 가져오면 됩니다.",
 };
 
 export function ExportScreen(
@@ -39,6 +55,11 @@ export function ExportScreen(
     setUsage(next);
     setJobId(null);
   };
+  const engineMemory = `engine:${project.id}`;
+  const [engine, setEngine] = useState<ExportEngine>(() => {
+    const kept = localStorage.getItem(engineMemory);
+    return kept === "unity" || kept === "unreal" ? kept : "generic";
+  });
   /** 출처를 고칠 에셋. */
   const [fixing, setFixing] = useState<string[] | null>(null);
   const [off, setOff] = useState<Set<string>>(new Set());
@@ -49,13 +70,12 @@ export function ExportScreen(
   const { busy, error, run } = useAction();
 
   const planOf = (items: { revision_id: string; path: string | null }[]) => ({
-    queryKey: ["export", project.id, folder?.token, usage, items],
+    queryKey: ["export", project.id, folder?.token, usage, engine, items],
     queryFn: () =>
       ipc.exportPlan({
         projectId: project.id,
         folder: folder?.token ?? "",
-        usage,
-        items,
+        choice: { usage, engine, items },
       }),
     placeholderData: keepPreviousData,
     // 대상 폴더는 앱 밖에서도 바뀌므로 볼 때마다 다시 확인한다.
@@ -67,6 +87,8 @@ export function ExportScreen(
   });
   const rows = base.data?.items ?? [];
   const chosen = rows.filter((r) => !off.has(r.revision_id));
+  const isModel = (path: string) => path.toLowerCase().endsWith(".glb");
+  const hasModel = rows.some((r) => isModel(r.path));
   const items = chosen.map((r) => ({
     revision_id: r.revision_id,
     path: names[r.revision_id] ?? null,
@@ -106,8 +128,7 @@ export function ExportScreen(
         await ipc.exportRun({
           projectId: project.id,
           folder: folder.token,
-          usage,
-          items,
+          choice: { usage, engine, items },
           planHash: plan.plan_hash,
           overwrite: conflicts.length > 0,
         }),
@@ -161,6 +182,22 @@ export function ExportScreen(
           ? "게임으로 돈을 벌 때 고릅니다. 출처와 허락이 모두 확인된 에셋만 내보냅니다. 취미나 연습이면 비상업용을 고르세요."
           : "출처를 모르는 에셋도 내보낼 수 있습니다. 어떤 것인지는 함께 나오는 목록 파일에 적어 둡니다. 게임을 팔기 전에는 용도를 상업용으로 바꿔 확인하세요."}
       </p>
+      {hasModel && (
+        <div className="space-y-2">
+          <Choice
+            inline
+            label="모델을 쓸 게임 엔진"
+            value={engine}
+            options={ENGINE}
+            onChange={(next) => {
+              localStorage.setItem(engineMemory, next);
+              setEngine(next);
+              setJobId(null);
+            }}
+          />
+          <p className="text-soft">{ENGINE_ABOUT[engine]}</p>
+        </div>
+      )}
       <ErrorBox
         error={error ?? base.error ?? (nameError ? null : planned.error)}
       />
@@ -225,10 +262,8 @@ export function ExportScreen(
               const id = r.revision_id;
               const on = !off.has(id);
               const own = names[id] ?? null;
-              const path =
-                own ??
-                plan?.items.find((i) => i.revision_id === id)?.path ??
-                r.path;
+              const now = plan?.items.find((i) => i.revision_id === id);
+              const path = own ?? now?.path ?? r.path;
               return (
                 <tr key={id}>
                   <td>
@@ -261,6 +296,13 @@ export function ExportScreen(
                         setJobId(null);
                       }}
                     />
+                    {now && isModel(path) && engine !== "generic" && (
+                      <span className="block text-soft">
+                        {now.map_paths.length
+                          ? `함께 두는 텍스처 ${now.map_paths.length}장`
+                          : "따로 둘 텍스처가 없습니다. 모델의 자세한 설정에서 “텍스처 만들기”를 하면 생깁니다."}
+                      </span>
+                    )}
                   </td>
                   <td>
                     <RightsText
@@ -349,9 +391,9 @@ function PathField(props: {
       />
       {props.wrong && (
         <span role="alert" className="text-bad">
-          쓸 수 없는 이름입니다. 그림은 .png, 소리는 .ogg로 끝나야 하고, 폴더
-          밖을 가리키거나 Windows가 금지한 글자를 쓰거나 다른 줄과 겹칠 수
-          없습니다.
+          쓸 수 없는 이름입니다. 그림은 .png, 소리는 .ogg, 모델은 .glb로 끝나야
+          하고, 폴더 밖을 가리키거나 Windows가 금지한 글자를 쓰거나 다른 줄과
+          겹칠 수 없습니다.
         </span>
       )}
     </>

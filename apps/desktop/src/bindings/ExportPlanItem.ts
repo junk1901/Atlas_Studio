@@ -5,4 +5,8 @@ export type ExportPlanItem = { revision_id: string, asset_id: string, asset_name
 /**
  * 시트라면 함께 쓰는 Aseprite 형식의 프레임 정보.
  */
-sheet_path: string | null, rights: Rights, };
+sheet_path: string | null, 
+/**
+ * 모델이면 엔진에 따로 넣는 텍스처의 경로.
+ */
+map_paths: Array<string>, rights: Rights, };

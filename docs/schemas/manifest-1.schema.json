@@ -15,6 +15,7 @@
       "properties": { "id": { "$ref": "#/$defs/id" }, "name": { "type": "string", "minLength": 1 } }
     },
     "usage": { "enum": ["commercial", "non_commercial"] },
+    "engine": { "enum": ["generic", "unity", "unreal"] },
     "items": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/item" } },
     "notices": { "type": "array", "items": { "type": "string" } },
     "tools": {
@@ -59,9 +60,9 @@
       "required": [
         "path", "asset_id", "revision_id", "blake3", "sha256", "size", "anchor", "waived_rules", "rights"
       ],
-      "oneOf": [{ "required": ["image"] }, { "required": ["audio"] }],
+      "oneOf": [{ "required": ["image"] }, { "required": ["audio"] }, { "required": ["model", "textures"] }],
       "properties": {
-        "path": { "type": "string", "pattern": "\\.([pP][nN][gG]|[oO][gG][gG])$" },
+        "path": { "type": "string", "pattern": "\\.([pP][nN][gG]|[oO][gG][gG]|[gG][lL][bB])$" },
         "asset_id": { "$ref": "#/$defs/id" },
         "revision_id": { "$ref": "#/$defs/id" },
         "blake3": { "$ref": "#/$defs/hash" },
@@ -86,6 +87,51 @@
             "duration_ms": { "type": "integer", "minimum": 0 },
             "channels": { "type": "integer", "minimum": 1 },
             "sample_rate": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "model": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["triangles", "materials", "bones", "clips"],
+          "properties": {
+            "triangles": { "type": "integer", "minimum": 0 },
+            "materials": { "type": "integer", "minimum": 0 },
+            "bones": { "type": "integer", "minimum": 0 },
+            "clips": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "duration_ms"],
+                "properties": {
+                  "name": { "type": "string" },
+                  "duration_ms": { "type": "integer", "minimum": 0 }
+                }
+              }
+            }
+          }
+        },
+        "textures": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "sha256", "color_space", "channels"],
+            "properties": {
+              "path": { "type": "string", "pattern": "\\.png$" },
+              "sha256": { "$ref": "#/$defs/hash" },
+              "color_space": { "enum": ["srgb", "linear"] },
+              "channels": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "enum": [
+                    "red", "green", "blue", "alpha", "ao", "roughness", "metallic", "smoothness",
+                    "x", "y_opengl", "y_directx", "z"
+                  ]
+                }
+              }
+            }
           }
         },
         "anchor": {

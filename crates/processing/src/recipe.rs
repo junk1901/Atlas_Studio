@@ -159,6 +159,7 @@ pub fn run_op(
         | Op::ModelNormalize(_)
         | Op::ModelReduce(_)
         | Op::ModelUnwrap(_)
+        | Op::ModelTexture(_)
         | Op::ModelMotion(_)
         | Op::ModelAttach(_)
         | Op::BodyMake(_)

@@ -32,6 +32,8 @@ import {
   SLOTS,
   sizeText,
   stepText,
+  TEXTURE_SIDE,
+  TEXTURE_SIDES,
   UNWRAP_LIMIT,
 } from "./logic";
 import { cameraText, PresetDialog, useProjectPreset } from "./preset";
@@ -492,6 +494,7 @@ export function CharacterPanel(props: {
   const progress = heard?.job_id === job.jobId ? heard : null;
   const [chosen, setChosen] = useState<string[]>([]);
   const [part, setPart] = useState("1");
+  const [texture, setTexture] = useState(false);
   const [wantsDraw, setDraw] = useState(true);
   const [looped, setLooped] = useState(true);
   const blender = useBlender();
@@ -508,6 +511,7 @@ export function CharacterPanel(props: {
     items: items.filter((i) => chosen.includes(i.item)),
     motions: moves.filter((m) => chosen.includes(m.key)),
     part,
+    texture,
     draw,
     clip: props.clip,
     looped,
@@ -524,6 +528,7 @@ export function CharacterPanel(props: {
     </CheckBox>
   );
   const moving = props.clip !== null || order?.plan.motions.length;
+  const heavy = texture && props.model.triangles / Number(part) > UNWRAP_LIMIT;
   // GLB가 아니면 Blender로 먼저 바꿔야 한다.
   const stuck = !how || (revision.format !== "glb" && !blender);
   return (
@@ -570,6 +575,10 @@ export function CharacterPanel(props: {
             }}
             onChange={setPart}
           />
+          <CheckBox checked={texture} onChange={setTexture}>
+            텍스처 만들기 (모델째 게임에 넣을 때)
+          </CheckBox>
+          {heavy && <p className="text-bad">{TOO_HEAVY}</p>}
           {drawable ? (
             <CheckBox checked={wantsDraw} onChange={setDraw}>
               도트 그림까지 그리기
@@ -607,7 +616,7 @@ export function CharacterPanel(props: {
       <button
         type="button"
         className="btn btn-go"
-        disabled={job.working || stuck || !order}
+        disabled={job.working || stuck || heavy || !order}
         onClick={() =>
           order &&
           job.start(() =>
@@ -698,6 +707,63 @@ export function ReducePanel(props: {
   );
 }
 
+const TOO_HEAVY = `면이 ${UNWRAP_LIMIT.toLocaleString()}개보다 많으면 너무 오래 걸립니다. 먼저 더 가볍게 해 주세요.`;
+
+/** 여러 재질과 그림을 텍스처 한 벌로 합치고, 줄이기 전 모델의 굴곡까지 옮긴다. */
+export function TexturePanel(props: {
+  project: Project;
+  revision: Revision;
+  model: ModelInfo;
+  onSaved: (revisionId: string) => void;
+}) {
+  const { project, revision, model } = props;
+  const { working, error, start } = useRevisionJob(props.onSaved);
+  const node = revision.recipe?.nodes[0];
+  const made = node?.type === "model_texture" ? node.params.side : null;
+  const [side, setSide] = useState(String(made ?? TEXTURE_SIDE));
+  const heavy = model.triangles > UNWRAP_LIMIT;
+  return (
+    <section className="panel space-y-3">
+      <h2>텍스처 만들기</h2>
+      <p>
+        모델의 색과 그림을 모두 한 벌로 합칩니다. 게임이 더 가볍게 돌아가고,
+        가볍게 줄인 모델도 줄이기 전처럼 섬세해 보입니다. 모델을 그림이 아니라
+        모델째 게임에 넣을 때 합니다.
+      </p>
+      {made !== null && (
+        <p className="text-ink">
+          {measuredText(revision.recipe)} 다른 크기로 다시 만들어도 모양은
+          바뀌지 않습니다.
+        </p>
+      )}
+      <Choice
+        label="텍스처 크기"
+        value={side}
+        options={TEXTURE_SIDES}
+        onChange={setSide}
+      />
+      <p>
+        {heavy
+          ? TOO_HEAVY
+          : side === "4096"
+            ? "1분쯤 걸립니다."
+            : "10초쯤 걸리고, 면이 아주 많으면 1~2분 걸립니다."}
+      </p>
+      <ErrorBox error={error} />
+      <button
+        type="button"
+        className="btn btn-go"
+        disabled={working || heavy || side === String(made)}
+        onClick={() =>
+          start(() => ipc.modelTexture(project.id, revision.id, Number(side)))
+        }
+      >
+        {working ? "만드는 중" : "텍스처 만들기"}
+      </button>
+    </section>
+  );
+}
+
 /** 새 텍스처를 그리거나 구울 수 있게 모델의 겉면을 그림 한 장에 펼친다. */
 export function UnwrapPanel(props: {
   project: Project;
@@ -714,9 +780,9 @@ export function UnwrapPanel(props: {
     <section className="panel space-y-3">
       <h2>UV 펼치기</h2>
       <p>
-        종이 상자를 펴듯이 모델의 겉면을 잘라 그림 한 장에 펼칩니다. 이 모델에
-        텍스처(겉에 입히는 그림)를 새로 만들 때만 필요합니다. 지금 입혀진 색과
-        그림은 바뀌지 않습니다.
+        종이 상자를 펴듯이 모델의 겉면을 잘라 그림 한 장에 펼칩니다. 다른
+        프로그램에서 겉에 입힐 그림을 직접 그릴 때만 필요합니다. “텍스처
+        만들기”는 알아서 펼칩니다. 지금 입혀진 색과 그림은 바뀌지 않습니다.
       </p>
       {done ? (
         <p className="text-ink">

@@ -25,6 +25,7 @@ import type { ModelAttach } from "./bindings/ModelAttach";
 import type { ModelInfo } from "./bindings/ModelInfo";
 import type { ModelNormalize } from "./bindings/ModelNormalize";
 import type { ModelReduced } from "./bindings/ModelReduced";
+import type { ModelTextured } from "./bindings/ModelTextured";
 import type { ModelUnwrapped } from "./bindings/ModelUnwrapped";
 import type { Motion } from "./bindings/Motion";
 import type { Node } from "./bindings/Node";
@@ -370,7 +371,7 @@ export function shownModel(
 
 /**
  * 표준 좌표로 맞출 때 쓸 파일. 여러 번 맞춰도 쌓이지 않게 맨 처음 파일에서 맞추되, 물체를 빼거나 붙이거나, 면을 줄이거나, UV를 펼치거나,
- * 동작을 입혔으면 그것에서 맞춘다. BLEND는 정보를 읽지 못해 처음 바꾼 GLB를 쓴다.
+ * 텍스처를 만들거나, 동작을 입혔으면 그것에서 맞춘다. BLEND는 정보를 읽지 못해 처음 바꾼 GLB를 쓴다.
  */
 export function fitSource(
   revisions: Revision[],
@@ -382,6 +383,7 @@ export function fitSource(
     if (
       node?.type === "model_reduce" ||
       node?.type === "model_unwrap" ||
+      node?.type === "model_texture" ||
       node?.type === "model_motion" ||
       node?.type === "model_attach"
     )
@@ -447,8 +449,23 @@ const unwrappedText = ({ pieces, used, overlap }: ModelUnwrapped) =>
       : "겹친 곳은 없습니다."
   }`;
 
+/** 텍스처의 크기. 처음에는 가운데 것을 쓴다. */
+export const TEXTURE_SIDE = 2048;
+export const TEXTURE_SIDES = {
+  "1024": "작게 (1024): 작게 보이는 물건, 휴대폰 게임",
+  "2048": "보통 (2048)",
+  "4096": "크게 (4096): 화면을 채울 만큼 가까이 보는 주인공",
+};
+
+const texturedText = (side: number, { from, missed, bumps }: ModelTextured) =>
+  `면이 ${count(from)}인 모델의 색${bumps ? "과 작은 굴곡" : ""}을 가로세로 ${side.toLocaleString()} 텍스처 한 벌에 옮겼습니다.${
+    missed > 0.01
+      ? ` 그 가운데 ${Number((missed * 100).toFixed(1))}%는 모양이 많이 달라진 곳이라 색이 틀릴 수 있습니다.`
+      : ""
+  }`;
+
 /**
- * 모델에서 잰 참고 그림이거나 그림에서 짐작한 것이면 그 뜻, 면을 줄인 모델이면 달라진 정도, UV를 펼친 모델이면 그 결과, 동작을 입힌 모델이면 그 이름, 앱이 만든 몸이면
+ * 모델에서 잰 참고 그림이거나 그림에서 짐작한 것이면 그 뜻, 면을 줄인 모델이면 달라진 정도, UV를 펼치거나 텍스처를 만든 모델이면 그 결과, 동작을 입힌 모델이면 그 이름, 앱이 만든 몸이면
  * 그 체형. 다른 것이면 null이다.
  */
 export function measuredText(
@@ -462,6 +479,8 @@ export function measuredText(
     );
   if (node?.type === "model_unwrap")
     return node.params.made && unwrappedText(node.params.made);
+  if (node?.type === "model_texture")
+    return node.params.made && texturedText(node.params.side, node.params.made);
   if (node?.type === "model_motion")
     return `"${node.params.name}" 동작을 입혔습니다.`;
   if (node?.type === "model_attach") return `붙인 것: ${node.params.name}`;
@@ -502,6 +521,7 @@ export function revisionName(r: Revision) {
   if (node?.type === "model_motion")
     return `${r.seq}번 ${node.params.name} 결과`;
   if (node?.type === "model_unwrap") return `${r.seq}번 UV 펼친 결과`;
+  if (node?.type === "model_texture") return `${r.seq}번 텍스처 결과`;
   if (node?.type === "model_attach")
     return `${r.seq}번 ${node.params.name} 붙인 결과`;
   if (node?.type !== "model_reduce" || !node.params.made)
@@ -555,6 +575,8 @@ export function characterPlan(to: {
   motions: ReturnType<typeof motionPicks>;
   /** 몇 분의 1로 줄일지. "1"이면 그대로 둔다. */
   part: string;
+  /** 텍스처 한 벌로 합칠지. */
+  texture: boolean;
   draw: boolean;
   /** 입힐 동작을 고르지 않았을 때 그릴 동작의 차례. */
   clip: number | null;
@@ -567,6 +589,7 @@ export function characterPlan(to: {
     ...items.map((i) => `${i.name} 붙이기`),
     ...(motions.length ? [`동작 ${motions.length}개 입히기`] : []),
     ...(part ? [`${part}분의 1로 가볍게 하기`] : []),
+    ...(to.texture ? ["텍스처 만들기"] : []),
     ...(to.draw
       ? [
           "검사하기",
@@ -587,6 +610,7 @@ export function characterPlan(to: {
     })),
     motions: motions.map((m) => ({ motion_id: m.motionId, clip: m.clip })),
     part,
+    texture: to.texture ? TEXTURE_SIDE : null,
     draw: to.draw ? { clip, looped } : null,
   };
   return { plan, todo };
@@ -1197,6 +1221,8 @@ export function firstAsk(
   if (r.state !== "draft" && (review || r.state !== "in_review"))
     return "decide";
   const type = r.recipe?.nodes[0]?.type ?? "";
+  // 텍스처까지 만든 모델은 모델째 게임에 넣으려는 것이다.
+  if (type === "model_texture") return "decide";
   return r.origin === "original" || isModel(r.format) || PREPARED.includes(type)
     ? "make"
     : "decide";

@@ -853,6 +853,7 @@ mod tests {
         let request = ExportRequest {
             project_id: env.project.clone(),
             target_dir: out.to_string_lossy().into_owned(),
+            engine: studio_core::ExportEngine::Generic,
             usage: ExportUsage::Commercial,
             items: vec![],
         };
