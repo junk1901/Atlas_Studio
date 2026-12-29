@@ -12,7 +12,7 @@ use super::{
     fit::{broken, compact, edit, inside, only_uses},
     open,
     reduce::{Stream, gather, put, put_back, size},
-    surface::{cross, length, sub},
+    surface::{cross, length, normal, sub},
     xatlas,
 };
 
@@ -118,13 +118,21 @@ pub fn unwrap(glb: &[u8], cancel: &Cancel) -> Result<(Vec<u8>, ModelUnwrapped)> 
                 (points, &p.ids[..])
             })
         });
-        let shapes: Vec<(Vec<[f32; 3]>, _)> = shapes.collect();
+        let mut shapes: Vec<(Vec<[f32; 3]>, _)> = shapes.collect();
         let sound =
             |(points, _): &(Vec<[f32; 3]>, _)| points.iter().flatten().all(|v| v.is_finite());
         if !shapes.iter().all(sound) {
             return Err(bad(
                 "자리가 잘못된 정점이 있어 펼칠 수 없습니다. 문제 없는지 보기에서 확인해 주세요",
             ));
+        }
+        // xatlas는 넓이가 1.2e-7보다 작은 면을 펼치지 않는다. 작은 모델의 면도 남게 면의 평균 넓이를 1로 맞춘다.
+        let whole: f64 = shapes.iter().map(|(points, ids)| area(points, ids)).sum();
+        let grow = (faces as f64 / whole).sqrt();
+        if grow.is_normal() {
+            for v in shapes.iter_mut().flat_map(|(p, _)| p.iter_mut().flatten()) {
+                *v = (f64::from(*v) * grow) as f32;
+            }
         }
         let (laid, count) = xatlas::lay_out(&shapes, SIDE, GAP, &|| !cancel.is_cancelled())?;
         pieces = count;
@@ -191,6 +199,13 @@ pub fn unwrap(glb: &[u8], cancel: &Cancel) -> Result<(Vec<u8>, ModelUnwrapped)> 
         uneven: seen.uneven,
     };
     Ok((made, made_of))
+}
+
+/// 면들의 넓이.
+fn area(points: &[[f32; 3]], ids: &[u32]) -> f64 {
+    let at = |i: u32| points.get(i as usize).copied().unwrap_or_default();
+    let faces = ids.as_chunks::<3>().0.iter();
+    faces.map(|f| length(normal(&f.map(at))) / 2.0).sum()
 }
 
 /// 놓은 자리와 UV를 아는 면.
@@ -400,6 +415,23 @@ mod tests {
         .unwrap();
         let (_, made) = unwrap(&glb, &Cancel::default()).unwrap();
         assert!(made.uneven < 2.0 && made.overlap <= 0.0005, "{made:?}");
+    }
+
+    #[test]
+    fn a_tiny_model_is_laid_out_like_a_big_one() {
+        // 2mm인 공. 면 하나가 xatlas가 넓이 0으로 보는 값(1.2e-7㎡)보다 작다.
+        let (points, _, ids) = ball(24);
+        let tiny: Vec<_> = points.iter().map(|p| p.map(|v| v * 0.001)).collect();
+        let lay = |points: &[[f32; 3]]| {
+            let glb = model(
+                vec![(vec![column("POSITION", points)], ids.clone())],
+                json!({}),
+            );
+            unwrap(&glb, &Cancel::default()).unwrap().1
+        };
+        let (big, small) = (lay(&points), lay(&tiny));
+        assert!(small.used > 0.4 && small.uneven < 2.0, "{small:?} {big:?}");
+        assert!(small.overlap <= 0.0005, "{small:?}");
     }
 
     /// 사각형 두 장의 UV가 `share`만큼 겹친다. `mark`면 앱이 펼친 것으로 적는다.

@@ -207,27 +207,40 @@ pub fn unwrap(lib: &Library, revision_id: &str, item: &Item) -> Result<String> {
     keep(lib, &[&from], made, op, true, item)
 }
 
-/// 색과 굴곡을 가져올 모델과, 구울 모델. 면을 줄이거나 다시 짜거나 펼치거나 동작을 입혀도 메시의 차례는 그대로라 그 앞의 것에서 가져온다.
-fn look_of(c: &Connection, revision_id: &str) -> Result<(Revision, Revision)> {
+/// 텍스처를 만들 때 쓰는 것.
+struct Look {
+    /// 색과 굴곡을 가져올 모델.
+    from: Revision,
+    /// 그 뒤에 붙인 물건. 붙인 차례대로다.
+    worn: Vec<(Revision, ModelAttach)>,
+    /// 구울 모델.
+    to: Revision,
+}
+
+/// 면을 줄이거나 다시 짜거나 펼치거나 동작을 입혀도 메시의 차례는 그대로고, 붙인 물건은 맨 뒤에 놓인다. 그래서 그 앞의
+/// 것에서 색을 가져온다.
+fn look_of(c: &Connection, revision_id: &str) -> Result<Look> {
     let mut to = revision::get(c, revision_id)?;
     // 다시 구울 때는 굽기 전의 모델에서 한다. 그래서 모양은 같은 리비전으로 남는다.
     if let (Some(Op::ModelTexture(_)), Some(id)) = (first_op(&to), &to.parent_id) {
         to = revision::get(c, id)?;
     }
-    let mut from = to.clone();
-    while let (
-        Some(Op::ModelReduce(_) | Op::ModelRetopo(_) | Op::ModelUnwrap(_) | Op::ModelMotion(_)),
-        Some(id),
-    ) = (first_op(&from), &from.parent_id)
-    {
+    let (mut from, mut worn) = (to.clone(), vec![]);
+    while let (Some(op), Some(id)) = (first_op(&from), &from.parent_id) {
+        match op {
+            Op::ModelReduce(_) | Op::ModelRetopo(_) | Op::ModelUnwrap(_) | Op::ModelMotion(_) => {}
+            Op::ModelAttach(op) => worn.push((revision::get(c, &op.item)?, op.clone())),
+            _ => break,
+        }
         from = revision::get(c, id)?;
     }
-    Ok((from, to))
+    worn.reverse();
+    Ok(Look { from, worn, to })
 }
 
 /// 원래 모델의 색과 굴곡을 가로세로 `side`인 텍스처 한 벌로 구워 새 리비전으로 만든다. 펼치지 않았으면 먼저 펼친다.
 pub fn texture(lib: &Library, revision_id: &str, side: u32, item: &Item) -> Result<String> {
-    let (from, mut to) = lib.read(|c| look_of(c, revision_id))?;
+    let Look { from, worn, mut to } = lib.read(|c| look_of(c, revision_id))?;
     if !lib.read(|c| laid(c, &to))? {
         let all = lib.read(|c| revision::list(c, &to.asset_id))?;
         let mut all = all.into_iter();
@@ -246,7 +259,11 @@ pub fn texture(lib: &Library, revision_id: &str, side: u32, item: &Item) -> Resu
             }
         };
     }
-    let (glb, source) = (lib.read_blob(&to.hash)?, lib.read_blob(&from.hash)?);
+    let (glb, mut source) = (lib.read_blob(&to.hash)?, lib.read_blob(&from.hash)?);
+    for (thing, op) in &worn {
+        item.cancel.check()?;
+        source = mesh::attach(&source, &lib.read_blob(&thing.hash)?, op)?.0;
+    }
     let (glb, made) = mesh::texture(&glb, &source, side, &item.cancel)?;
     let model = mesh::probe("glb", &glb, &|_| None)?;
     item.cancel.check()?;
@@ -271,8 +288,11 @@ fn laid(c: &Connection, r: &Revision) -> Result<bool> {
 
 /// 텍스처를 굽는 데 쓰는 메모리. 색을 가져올 모델까지 함께 펴 놓는다.
 pub fn texture_need(lib: &Library, revision_id: &str, side: u32) -> Amounts {
-    let both = lib.read(|c| look_of(c, revision_id));
-    let size = both.map_or(0, |(from, to)| from.size + to.size);
+    let look = lib.read(|c| look_of(c, revision_id));
+    let size = look.map_or(0, |look| {
+        let worn = look.worn.iter().map(|(thing, _)| thing.size).sum::<u64>();
+        look.from.size + worn + look.to.size
+    });
     Amounts::memory((128 << 20) + size * 16 + u64::from(side).pow(2) * 64)
 }
 
@@ -1586,6 +1606,40 @@ pub(crate) mod tests {
         assert!(why(to(&body, &fbx).unwrap_err()).contains("GLB"));
         assert!(why(to(&fbx, &hat).unwrap_err()).contains("GLB"));
         assert!(why(to(&body, &body).unwrap_err()).contains("자신"));
+    }
+
+    #[test]
+    fn a_thing_put_on_later_does_not_hide_the_first_look() {
+        let env = Env::new();
+        let own = || Env::source(SourceOrigin::SelfMade);
+        let body = env.import("person.glb", &robot("person.glb"), own()).1;
+        let hat = env.import("hat.glb", &robot("hat.glb"), own()).1;
+        let faces = |id: &str| get(&env, id).model.unwrap().triangles;
+        let whole = faces(&body);
+        let light = |id: &str| reduce(&env.lib, id, faces(id) / 2, &env.item()).unwrap();
+        let wear = |id: &str| {
+            let to = ModelAttach {
+                item: hat.clone(),
+                name: "hat".into(),
+                slot: AttachSlot::Head,
+                nudge_m: [0.0; 3],
+                turn_deg: [0.0; 3],
+                size: 1.0,
+                hide: false,
+                made: None,
+            };
+            attach(&env.lib, id, &to, &env.item()).unwrap()
+        };
+        // 줄이고, 붙이고, 또 줄이고, 하나 더 붙인다.
+        let last = wear(&light(&wear(&light(&body))));
+        let made = texture(&env.lib, &last, 1024, &env.item()).unwrap();
+        let Some(Op::ModelTexture(op)) = first_op(&get(&env, &made)).cloned() else {
+            panic!("다른 처리다");
+        };
+        // 색은 줄이기 전의 몸과 모자에서 온다.
+        assert_eq!(op.made.unwrap().from, whole + faces(&hat) * 2);
+        // 모양은 붙인 것 그대로다.
+        assert_eq!(faces(&made), faces(&last));
     }
 
     #[test]
