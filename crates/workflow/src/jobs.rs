@@ -15,10 +15,10 @@ use std::{
 use serde::{Deserialize, Serialize};
 use studio_adapters::{blender::Blender, model, provider::Services};
 use studio_core::{
-    AppError, BodyShape, Cancel, Canvas, Category, ErrorCode, ExportRequest, GenerateRequest,
+    AppError, BodyShape, Cancel, Canvas, Category, Clip, ErrorCode, ExportRequest, GenerateRequest,
     ImportOptions, Job, JobEvent, JobItem, JobKind, JobOutput, JobState, ModelAttach,
     ModelNormalize, NodeState, Projection, Recipe, RenderChoice, RenderClip, RenderLook, Result,
-    SheetPack, SheetSplit, ToolInfo, TurnPick, new_id,
+    Revision, SheetPack, SheetSplit, ToolInfo, TurnPick, new_id,
 };
 use studio_processing::{Limits, image_memory};
 use studio_storage::{Library, asset, job, paid, preset, project, revision};
@@ -26,6 +26,7 @@ use studio_storage::{Library, asset, job, paid, preset, project, revision};
 use crate::{
     Item, Report, body,
     bundle::Unit,
+    character::Character,
     depth, export, generate,
     graph::{self, Graph, PixelNodes},
     import::{self, import_file},
@@ -164,6 +165,8 @@ pub enum JobSpec {
     },
     /// 3D로 만들 그림을 준비하는 여러 단계. 항목이 단계다.
     Template(Template),
+    /// 모델 하나에 이어서 하는 여러 단계. 항목이 단계다.
+    Character(Character),
     /// 유료 서비스로 그림 한 장을 만든다.
     Generate {
         /// 승인할 때 쓰던 키의 계정. 키가 바뀌면 승인도 쓸 수 없다.
@@ -196,7 +199,7 @@ pub struct PipelineInput {
 }
 
 /// 설정에서 찾은 Blender와 앱의 스크립트. 쓸 수 없으면 그 까닭을 알린다.
-fn blender(tool: ToolInfo, script: &Path) -> Result<Blender> {
+pub(crate) fn blender(tool: ToolInfo, script: &Path) -> Result<Blender> {
     match tool.problem {
         Some(problem) => Err(problem),
         None => Ok(Blender {
@@ -204,6 +207,77 @@ fn blender(tool: ToolInfo, script: &Path) -> Result<Blender> {
             script: script.into(),
         }),
     }
+}
+
+const NOT_GLB: &str = "몸과 붙일 물건을 모두 GLB로 바꾼 뒤에 붙일 수 있습니다";
+
+/// `body`에 붙일 물건. 이름은 물건의 에셋에서 가져온다.
+pub(crate) fn thing(lib: &Library, body: &Revision, to: ModelAttach) -> Result<ModelAttach> {
+    to.validate()?;
+    let bad = |why: &str| Err(AppError::new(ErrorCode::InvalidInput).with_detail(why));
+    let item = lib.read(|c| revision::get(c, &to.item))?;
+    if item.format != "glb" {
+        return bad(NOT_GLB);
+    }
+    if body.asset_id == item.asset_id {
+        return bad("자신에게는 붙일 수 없습니다");
+    }
+    Ok(ModelAttach {
+        name: lib.read(|c| asset::label(c, &item.asset_id))?.0,
+        made: None,
+        ..to
+    })
+}
+
+/// 모델에 든 `index`번째 동작.
+pub(crate) fn clip_of(file: &Revision, index: u32) -> Result<Clip> {
+    let clips = file.model.as_ref().map(|m| &m.clips);
+    let found = clips.and_then(|c| c.get(index as usize)).cloned();
+    found.ok_or_else(|| ErrorCode::NoAnimation.into())
+}
+
+/// 모델을 지금 프로젝트 규격의 방향마다 그리는 처리. `clip`은 동작의 차례, 동작, 이어지는지다.
+pub(crate) fn picture(
+    lib: &Library,
+    project_id: &str,
+    clip: Option<(u32, Clip, bool)>,
+    look: RenderLook,
+) -> Result<Recipe> {
+    let bad = |why: &str| Err(AppError::new(ErrorCode::InvalidInput).with_detail(why));
+    let preset = lib.read(|c| {
+        let id = project::get(c, project_id)?.preset_revision_id;
+        id.map(|id| preset::get(c, &id)).transpose()
+    })?;
+    let Some(preset) = preset else {
+        return bad("프로젝트 규격을 먼저 정해야 합니다");
+    };
+    if preset.spec.camera.projection != Projection::Orthographic {
+        return bad("원근 투영은 방향마다 크기가 달라져 그리지 않습니다");
+    }
+    if look != RenderLook::Color && clip.is_some() {
+        return bad("참고 그림은 멈춘 자세만 그립니다");
+    }
+    // 네 배로 그린 그림이 그래픽카드가 한 번에 그릴 수 있는 크기를 넘지 않게 한다.
+    let Canvas { width, height } = preset.spec.canvas;
+    if width.max(height) / preset.spec.pixel_size > 2048 {
+        return bad("한 변이 도트 2048개를 넘는 그림은 그리지 않습니다");
+    }
+    let fps = preset.spec.animation.fps;
+    let clip = clip.map(|(index, clip, looped)| RenderClip::new(index, &clip, looped, fps));
+    // 다 그린 뒤에 시트가 너무 크다고 하면 기다린 것이 헛일이 된다.
+    let count = clip.as_ref().map_or(1, |c| c.frames);
+    let across = u64::from(count) * u64::from(width);
+    let down = preset.spec.directions.len() as u64 * u64::from(height);
+    let limits = Limits::default();
+    if across.max(down) > u64::from(limits.max_side) || across * down > limits.max_pixels {
+        return Err(AppError::new(ErrorCode::LimitExceeded).with_detail(format!(
+            "{count}장씩 그리면 시트가 {across}×{down}입니다. 규격에서 초당 프레임 수나 그림의 크기를 줄여 주세요"
+        )));
+    }
+    Ok(match look {
+        RenderLook::Color => Recipe::from_model(&preset.id, &preset.spec, clip),
+        _ => Recipe::from_model_as(look, &preset.id, &preset.spec),
+    })
 }
 
 impl JobSpec {
@@ -394,10 +468,7 @@ impl JobSpec {
             return Err(AppError::new(ErrorCode::InvalidInput)
                 .with_detail("GLB로 바꾼 뒤에 동작을 입힐 수 있습니다"));
         }
-        let clips = get(motion_id)?.model.map_or(0, |m| m.clips.len());
-        if clip as usize >= clips {
-            return Err(ErrorCode::NoAnimation.into());
-        }
+        clip_of(&get(motion_id)?, clip)?;
         let mut both = named(lib, &[revision_id.to_owned(), motion_id.to_owned()])?;
         Ok(Self::Motion {
             project_id: project_id.to_owned(),
@@ -414,25 +485,14 @@ impl JobSpec {
         revision_id: &str,
         to: ModelAttach,
     ) -> Result<Self> {
-        to.validate()?;
-        let bad = |why: &str| Err(AppError::new(ErrorCode::InvalidInput).with_detail(why));
-        let get = |id: &str| lib.read(|c| revision::get(c, id));
-        let (body, item) = (get(revision_id)?, get(&to.item)?);
-        if body.format != "glb" || item.format != "glb" {
-            return bad("몸과 붙일 물건을 모두 GLB로 바꾼 뒤에 붙일 수 있습니다");
+        let body = lib.read(|c| revision::get(c, revision_id))?;
+        if body.format != "glb" {
+            return Err(AppError::new(ErrorCode::InvalidInput).with_detail(NOT_GLB));
         }
-        if body.asset_id == item.asset_id {
-            return bad("자신에게는 붙일 수 없습니다");
-        }
-        let name = lib.read(|c| asset::label(c, &item.asset_id))?.0;
         Ok(Self::Attach {
             project_id: project_id.to_owned(),
             input: named(lib, &[revision_id.to_owned()])?.remove(0),
-            to: ModelAttach {
-                name,
-                made: None,
-                ..to
-            },
+            to: thing(lib, &body, to)?,
         })
     }
 
@@ -455,54 +515,19 @@ impl JobSpec {
         tool: ToolInfo,
         script: &Path,
     ) -> Result<Self> {
-        let bad = |why: &str| Err(AppError::new(ErrorCode::InvalidInput).with_detail(why));
-        let (file, preset) = lib.read(|c| {
-            let id = project::get(c, project_id)?.preset_revision_id;
-            let preset = id.map(|id| preset::get(c, &id)).transpose()?;
-            Ok((revision::get(c, revision_id)?, preset))
-        })?;
+        let file = lib.read(|c| revision::get(c, revision_id))?;
         // 앞이 어디이고 1이 몇 m인지는 표준 좌표로 맞춘 GLB에서만 믿을 수 있다.
-        let Some(model) = file.model.filter(|_| fit.is_some() || file.format == "glb") else {
-            return bad("표준 좌표로 맞춘 GLB에서만 그릴 수 있습니다");
-        };
-        let Some(preset) = preset else {
-            return bad("프로젝트 규격을 먼저 정해야 합니다");
-        };
-        if preset.spec.camera.projection != Projection::Orthographic {
-            return bad("원근 투영은 방향마다 크기가 달라져 그리지 않습니다");
+        if file.model.is_none() || (fit.is_none() && file.format != "glb") {
+            return Err(AppError::new(ErrorCode::InvalidInput)
+                .with_detail("표준 좌표로 맞춘 GLB에서만 그릴 수 있습니다"));
         }
-        if look != RenderLook::Color && clip.is_some() {
-            return bad("참고 그림은 멈춘 자세만 그립니다");
-        }
-        // 네 배로 그린 그림이 그래픽카드가 한 번에 그릴 수 있는 크기를 넘지 않게 한다.
-        let Canvas { width, height } = preset.spec.canvas;
-        if width.max(height) / preset.spec.pixel_size > 2048 {
-            return bad("한 변이 도트 2048개를 넘는 그림은 그리지 않습니다");
-        }
-        let fps = preset.spec.animation.fps;
         let clip = clip
-            .map(|choice| match model.clips.get(choice.clip as usize) {
-                Some(c) => Ok(RenderClip::new(choice.clip, c, choice.looped, fps)),
-                None => Err(AppError::new(ErrorCode::NoAnimation)),
-            })
+            .map(|c| Ok::<_, AppError>((c.clip, clip_of(&file, c.clip)?, c.looped)))
             .transpose()?;
-        // 다 그린 뒤에 시트가 너무 크다고 하면 기다린 것이 헛일이 된다.
-        let count = clip.as_ref().map_or(1, |c| c.frames);
-        let across = u64::from(count) * u64::from(width);
-        let down = preset.spec.directions.len() as u64 * u64::from(height);
-        let limits = Limits::default();
-        if across.max(down) > u64::from(limits.max_side) || across * down > limits.max_pixels {
-            return Err(AppError::new(ErrorCode::LimitExceeded).with_detail(format!(
-                "{count}장씩 그리면 시트가 {across}×{down}입니다. 규격에서 초당 프레임 수나 그림의 크기를 줄여 주세요"
-            )));
-        }
         Ok(Self::Render {
             project_id: project_id.to_owned(),
             input: named(lib, &[revision_id.to_owned()])?.remove(0),
-            recipe: match look {
-                RenderLook::Color => Recipe::from_model(&preset.id, &preset.spec, clip),
-                _ => Recipe::from_model_as(look, &preset.id, &preset.spec),
-            },
+            recipe: picture(lib, project_id, clip, look)?,
             blender: blender(tool, script)?,
             fit: fit.map(|to| ModelNormalize {
                 blender: None,
@@ -609,6 +634,7 @@ impl JobSpec {
             | Self::Turntable { .. }
             | Self::Estimate { .. }
             | Self::Template(_)
+            | Self::Character(_)
             | Self::RemoveBackground { .. } => JobKind::Pipeline,
             Self::Download { .. } => JobKind::Maintenance,
             Self::Generate { .. } => JobKind::Generate,
@@ -640,6 +666,7 @@ impl JobSpec {
             | Self::Estimate { project_id, .. }
             | Self::RemoveBackground { project_id, .. } => project_id,
             Self::Template(t) => &t.project_id,
+            Self::Character(c) => &c.project_id,
             Self::Export { request, .. } => &request.project_id,
         })
     }
@@ -676,6 +703,7 @@ impl JobSpec {
             }
             Self::Body { shape, .. } => vec![body::name(shape)],
             Self::Template(t) => t.labels(),
+            Self::Character(c) => c.labels(),
             Self::Graph { graph, .. } => graph.nodes.iter().map(|n| n.key.clone()).collect(),
         }
     }
@@ -720,6 +748,7 @@ impl JobSpec {
                 .map_or(Amounts::memory(0), |r| depth::need(lib, &r.hash)),
             Self::Align { views, .. } => reference::need(lib, views),
             Self::Template(t) => t.need(lib, index),
+            Self::Character(c) => c.need(lib, index),
             Self::Turntable { input, picks, .. } => {
                 turntable::need(lib, &input.revision_id, picks.len())
             }
@@ -835,6 +864,7 @@ impl JobSpec {
                 turntable::split(lib, from, &new_id(), picks, exe, item).map(drop)
             }
             Self::Template(t) => t.run(lib, index, item),
+            Self::Character(c) => c.run(lib, index, item),
             Self::Estimate {
                 project_id,
                 input,
@@ -1134,12 +1164,25 @@ impl Shared {
                 &mut tick,
             )?
             .state
-        } else if let JobSpec::Template(_) = spec {
+        } else if let JobSpec::Template(_) | JobSpec::Character(_) = spec {
             // 앞 단계의 결과로 다음 단계를 한다. 안 되면 거기서 멈추고, 다시 하면 거기서 잇는다.
             let mut state = JobState::Succeeded;
-            for node in nodes {
+            for (at, (node, label)) in (0..).zip(nodes.into_iter().zip(spec.labels())) {
+                if node.state != NodeState::Pending {
+                    continue;
+                }
+                let report = self.step(id, label, at, total);
+                report(None, 0, 1);
                 let step = vec![node];
-                state = run_items(context, &self.services, id, &spec, step, None, &mut tick)?;
+                state = run_items(
+                    context,
+                    &self.services,
+                    id,
+                    &spec,
+                    step,
+                    Some(report),
+                    &mut tick,
+                )?;
                 if state != JobState::Succeeded {
                     break;
                 }
@@ -1166,6 +1209,22 @@ impl Shared {
             let mut throttle = throttle.lock().unwrap_or_else(PoisonError::into_inner);
             if throttle.allow(Instant::now()) || done == total {
                 shared.emit(&id, JobState::Running, step, done, total);
+            }
+        })
+    }
+
+    /// 여러 단계 가운데 `at`번째에서 무엇을 얼마나 했는지 알린다.
+    fn step(self: &Arc<Self>, id: &str, label: String, at: u32, steps: u32) -> Report {
+        let (shared, id) = (self.clone(), id.to_owned());
+        let throttle = Mutex::new(Throttle::default());
+        Arc::new(move |_, done, total| {
+            let mut throttle = throttle.lock().unwrap_or_else(PoisonError::into_inner);
+            if throttle.allow(Instant::now()) || done == total {
+                let part = match total > 1 {
+                    true => format!("{label} ({done}/{total})"),
+                    false => label.clone(),
+                };
+                shared.emit(&id, JobState::Running, Some(part), at, steps);
             }
         })
     }

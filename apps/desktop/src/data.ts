@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { AppError } from "./bindings/AppError";
 import type { AssetFilter } from "./bindings/AssetFilter";
 import type { JobEvent } from "./bindings/JobEvent";
+import type { JobOutput } from "./bindings/JobOutput";
 import type { ReferenceSet } from "./bindings/ReferenceSet";
 import { ipc } from "./ipc";
 import { isActive } from "./logic";
@@ -142,27 +143,28 @@ export function useAction() {
   return { busy, error, run };
 }
 
-/** 결과를 만드는 작업을 시작하고, 모두 저장되면 `onSaved`에 첫 결과의 리비전을 알린다. */
+type Made = Extract<JobOutput, { kind: "revision" }>;
+/** 결과를 만드는 작업을 시작하고, 모두 저장되면 `onSaved`에 첫 결과의 리비전과 모든 결과를 한 번 알린다. */
 export function useRevisionJob(
-  onSaved: (revisionId: string, assetId: string | null) => void,
+  onSaved: (revisionId: string, assetId: string | null, all: Made[]) => void,
 ) {
   const [jobId, setJobId] = useState<string | null>(null);
   const { busy, error, run } = useAction();
   const items = useItems(jobId).data;
-  const item = items?.find((i) => i.state !== "succeeded") ?? items?.[0];
-  const output =
-    item?.state === "succeeded" && item.output?.kind === "revision"
-      ? item.output
-      : null;
-  const saved = output?.revision_id;
-  const asset = output?.asset_id ?? null;
   useEffect(() => {
-    if (saved) onSaved(saved, asset);
-  }, [saved, asset, onSaved]);
+    if (!items?.every((i) => i.state === "succeeded")) return;
+    const all = items.flatMap(({ output }) =>
+      output?.kind === "revision" ? [output] : [],
+    );
+    if (!all[0]) return;
+    setJobId(null);
+    onSaved(all[0].revision_id, all[0].asset_id, all);
+  }, [items, onSaved]);
+  const item = items?.find((i) => i.state !== "succeeded");
   const failed = item?.state === "failed";
   return {
     jobId,
-    working: busy || (jobId !== null && !saved && !failed),
+    working: busy || (jobId !== null && !failed),
     error: error ?? (failed ? item.error : null),
     start: (submit: () => Promise<string>) =>
       run(async () => setJobId(await submit())),

@@ -9,8 +9,8 @@ use studio_storage::{
     asset, base as bases, license as licenses, preset, project, reference, revision, tag,
 };
 use studio_workflow::{
-    base, export, handoff, jobs::JobSpec, license, matte::ModelFiles, model, pipeline, review,
-    serve, sheet, template, turntable,
+    base, character, export, handoff, jobs::JobSpec, license, matte::ModelFiles, model, pipeline,
+    review, serve, sheet, template, turntable,
 };
 use tauri::{
     AppHandle, Manager, State,
@@ -601,6 +601,22 @@ pub fn model_attach(
 ) -> Result<String> {
     let library = s.library()?;
     let spec = JobSpec::attach(&library, &project_id, &revision_id, to)?;
+    s.jobs()?.submit(&spec)
+}
+
+/// 모델에 물건을 붙이고 동작을 입혀 그리는 일까지, 고른 것을 한 작업으로 이어서 한다.
+#[tauri::command(async)]
+pub fn character_make(
+    app: AppHandle,
+    s: S,
+    project_id: String,
+    revision_id: String,
+    plan: CharacterPlan,
+) -> Result<String> {
+    let tool = || s.settings().tool(ToolKind::Blender);
+    let library = s.library()?;
+    let script = script(&app)?;
+    let spec = character::from_model(&library, &project_id, &revision_id, plan, tool, &script)?;
     s.jobs()?.submit(&spec)
 }
 

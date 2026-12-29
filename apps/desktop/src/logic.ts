@@ -9,6 +9,7 @@ import type { BaseMesh } from "./bindings/BaseMesh";
 import type { BodyMake } from "./bindings/BodyMake";
 import type { BodyShape } from "./bindings/BodyShape";
 import type { Category } from "./bindings/Category";
+import type { CharacterPlan } from "./bindings/CharacterPlan";
 import type { Clip } from "./bindings/Clip";
 import type { Direction } from "./bindings/Direction";
 import type { Finding } from "./bindings/Finding";
@@ -522,6 +523,60 @@ export const attachPicks = (bases: BaseMesh[], assetId: string) =>
       : [];
   });
 
+/** 이 결과까지 오면서 붙인 물건. */
+export function attachedTo(revisions: Revision[], right: Revision): string[] {
+  const node = right.recipe?.nodes[0];
+  const parent = revisions.find((r) => r.id === right.parent_id);
+  return [
+    ...(node?.type === "model_attach" ? [node.params.item] : []),
+    ...(parent ? attachedTo(revisions, parent) : []),
+  ];
+}
+
+/** 모델에 이어서 할 일과, 하는 차례대로 적은 말. 고른 것이 없으면 null이다. */
+export function characterPlan(to: {
+  fit: ModelNormalize | null;
+  items: ReturnType<typeof attachPicks>;
+  motions: ReturnType<typeof motionPicks>;
+  /** 몇 분의 1로 줄일지. "1"이면 그대로 둔다. */
+  part: string;
+  draw: boolean;
+  /** 입힐 동작을 고르지 않았을 때 그릴 동작의 차례. */
+  clip: number | null;
+  looped: boolean;
+}): { plan: CharacterPlan; todo: string[] } | null {
+  const { fit, items, motions, clip, looped } = to;
+  const part = to.part === "1" ? null : Number(to.part);
+  const todo = [
+    ...(fit ? ["모델 맞추기"] : []),
+    ...items.map((i) => `${i.name} 붙이기`),
+    ...(motions.length ? [`동작 ${motions.length}개 입히기`] : []),
+    ...(part ? [`${part}분의 1로 가볍게 하기`] : []),
+    ...(to.draw
+      ? [
+          "검사하기",
+          motions.length > 1 ? "동작마다 그림 그리기" : "그림 그리기",
+        ]
+      : []),
+  ];
+  if (!todo.length) return null;
+  const plan = {
+    fit,
+    items: items.map(({ item, slot }) => ({
+      ...(adjusted(adjustOf()) as AttachPlace),
+      item,
+      name: "",
+      slot,
+      hide: false,
+      made: null,
+    })),
+    motions: motions.map((m) => ({ motion_id: m.motionId, clip: m.clip })),
+    part,
+    draw: to.draw ? { clip, looped } : null,
+  };
+  return { plan, todo };
+}
+
 /** 붙인 자리를 고치는 칸. 옮기는 것은 cm, 돌리는 것은 도, 크기는 %로 적는다. */
 export const ADJUST = {
   left: "몸의 왼쪽으로(cm)",
@@ -838,6 +893,11 @@ export const stepText = (e: JobEvent | null | undefined) =>
   e?.step
     ? `${e.step}.${e.total > 1 ? ` (${e.done}/${e.total})` : ""}`
     : "Blender를 켜고 파일을 읽고 있습니다.";
+/** 여러 단계를 이어서 하는 동안 지금 하는 일. */
+export const orderText = (e: JobEvent | null | undefined) =>
+  e?.step
+    ? `${e.total}단계 중 ${e.done + 1}단계: ${e.step}`
+    : "차례를 기다리고 있습니다.";
 export const elapsedText = (seconds: number) =>
   `${seconds >= 60 ? `${Math.floor(seconds / 60)}분 ` : ""}${seconds % 60}초 지남`;
 /** 파일 하나를 알릴 것 없이 가져왔을 때, 새로 만든 에셋. 연 화면에서도 보이는 알림은 세지 않는다. */

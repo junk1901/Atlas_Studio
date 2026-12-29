@@ -3,6 +3,7 @@
 pub mod base;
 pub mod body;
 pub mod bundle;
+pub mod character;
 pub mod depth;
 pub mod export;
 pub mod generate;

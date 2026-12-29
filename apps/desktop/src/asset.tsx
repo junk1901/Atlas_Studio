@@ -30,6 +30,7 @@ import { ipc, previewUrl, thumbUrl } from "./ipc";
 import {
   type Ask,
   approvalProblem,
+  attachedTo,
   baseOf,
   CATEGORY,
   clipOf,
@@ -74,6 +75,7 @@ import {
 } from "./logic";
 import {
   AttachPanel,
+  CharacterPanel,
   MotionPanel,
   NormalizePanel,
   PartsPanel,
@@ -308,11 +310,24 @@ function Detail(
     setParts([]);
     setOff([]);
   };
+  // 여러 일을 이어서 하면 마지막 결과를 연다. 그림을 그렸으면 그 그림이다.
+  const chain = useRevisionJob((first, _, all) => {
+    const sheets = all.flatMap((o) =>
+      o.asset_id && o.asset_id !== row.id ? [o.asset_id] : [],
+    );
+    if (!sheets.length) return pick(all.at(-1)?.revision_id ?? first);
+    go({ at: "asset", ids: sheets, index: 0, review: false });
+    props.notify(
+      `그림 ${sheets.length}개를 만들었습니다. 모델은 "${row.name}"에 있습니다`,
+    );
+  });
   // 가장 새 결과를 보고 있었으면 그다음 결과도 저절로 연다. 옛 결과를 골라 보는 중이면 그대로 둔다.
   const newest = useRef(row.revision_id);
   useEffect(() => {
     const before = newest.current;
     newest.current = row.revision_id;
+    // 이어서 하는 동안 단계마다 화면을 바꾸지 않는다.
+    if (chain.jobId || chain.working) return;
     if (before !== row.revision_id && rightId === before) pick(row.revision_id);
   });
   if (!right || !original) return null;
@@ -386,6 +401,18 @@ function Detail(
   const panels = !preview && (
     <>
       {justPut && attachPanel}
+      {model && model.bones > 0 && (
+        <CharacterPanel
+          key={`chain${right.id}`}
+          project={project}
+          revision={right}
+          model={model}
+          clip={clip}
+          hidden={hidden}
+          attached={attachedTo(revisions, right)}
+          job={chain}
+        />
+      )}
       {parts.length > 1 && (
         <PartsPanel
           key={`parts${right.id}`}

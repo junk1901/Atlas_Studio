@@ -14,9 +14,11 @@ import type { SheetTag } from "./bindings/SheetTag";
 import type { TurnFrame } from "./bindings/TurnFrame";
 import { modelUrl } from "./ipc";
 import {
+  AS_IS,
   adjusted,
   adjustOf,
   approvalProblem,
+  attachedTo,
   attachPicks,
   audioText,
   azimuthOf,
@@ -25,6 +27,7 @@ import {
   baseOf,
   bodyShape,
   cellGuess,
+  characterPlan,
   clipOf,
   comparable,
   directions,
@@ -1058,6 +1061,70 @@ describe("필요 없는 물체 빼기", () => {
     expect(adjustOf()).toMatchObject({ left: "0", size: "100", tilt: "0" });
     for (const wrong of [{ size: "0" }, { up: "" }, { spin: "720" }])
       expect(adjusted({ ...text, ...wrong })).toBeNull();
+  });
+  test("이어서 할 일을 고른 대로 차례로 적는다", () => {
+    const shirt = { assetId: "셔츠", item: "셔츠-2", name: "셔츠" };
+    const walk = { key: "걷기-1 0", motionId: "걷기-1", clip: 0 };
+    const none = {
+      fit: null,
+      items: [],
+      motions: [],
+      part: "1",
+      draw: false,
+      clip: null,
+      looped: true,
+    } as Parameters<typeof characterPlan>[0];
+    expect(characterPlan(none)).toBeNull();
+    const all = characterPlan({
+      ...none,
+      items: [{ ...shirt, slot: "body" }],
+      motions: [
+        { ...walk, label: "걷기 1.2초" },
+        { ...walk, clip: 1, label: "뛰기 0.8초" },
+      ],
+      part: "4",
+      draw: true,
+      clip: 3,
+    });
+    expect(all?.plan).toMatchObject({
+      fit: null,
+      items: [{ item: "셔츠-2", slot: "body", size: 1, hide: false }],
+      motions: [
+        { motion_id: "걷기-1", clip: 0 },
+        { motion_id: "걷기-1", clip: 1 },
+      ],
+      part: 4,
+      draw: { clip: 3, looped: true },
+    });
+    expect(all?.todo).toEqual([
+      "셔츠 붙이기",
+      "동작 2개 입히기",
+      "4분의 1로 가볍게 하기",
+      "검사하기",
+      "동작마다 그림 그리기",
+    ]);
+    const still = characterPlan({ ...none, fit: AS_IS, draw: true });
+    expect(still?.plan.part).toBeNull();
+    expect(still?.todo).toEqual(["모델 맞추기", "검사하기", "그림 그리기"]);
+  });
+  test("이미 붙인 것을 안다", () => {
+    const put = (id: string, parent_id: string | null, item?: string) =>
+      ({
+        id,
+        parent_id,
+        recipe: item && {
+          nodes: [{ type: "model_attach", params: { item } }],
+        },
+      }) as unknown as Revision;
+    const revisions = [
+      put("4", "2", "칼"),
+      put("3", "2", "모자"),
+      put("2", "1", "셔츠"),
+      put("1", null),
+    ];
+    const on = (at: number) => attachedTo(revisions, revisions[at] as Revision);
+    expect(on(1)).toEqual(["모자", "셔츠"]);
+    expect(on(3)).toEqual([]);
   });
   test("줄인 모델은 얼마나 달라졌는지 말해 준다", () => {
     expect(revisionName(reduced)).toBe("3번 25% 결과");
