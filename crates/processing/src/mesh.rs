@@ -20,11 +20,12 @@ mod fit;
 mod motion;
 mod pack;
 mod reduce;
+mod retopo;
 mod rig;
 mod surface;
 mod uv;
 mod xatlas;
-pub use attach::attach;
+pub use attach::{attach, stances};
 pub use bake::{SIDES, texture};
 pub use check::validate;
 pub use compare::compare;
@@ -32,6 +33,7 @@ pub use fit::{normalize, only_clip};
 pub use motion::wear;
 pub use pack::{Map, maps};
 pub use reduce::{NEAR, reduce};
+pub use retopo::{FEWEST, MOST, Net, nets, retopo};
 pub use uv::unwrap;
 
 /// 이보다 큰 파일은 읽지 않고 보관만 한다.

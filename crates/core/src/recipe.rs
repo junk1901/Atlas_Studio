@@ -76,6 +76,7 @@ pub enum Op {
     VideoFrame(VideoFrame),
     ModelNormalize(ModelNormalize),
     ModelReduce(ModelReduce),
+    ModelRetopo(ModelRetopo),
     ModelUnwrap(ModelUnwrap),
     /// 입력은 펼친 모델과, 색과 굴곡을 가져올 모델이다.
     ModelTexture(ModelTexture),
@@ -156,6 +157,9 @@ params! {
     /// 적는다. `outline`은 물체마다 둘레 여덟 방향에서 본
     /// 윤곽이 겹치는 비율(IoU) 가운데 가장 낮은 것이다.
     ModelDrift { mean: f64, p95: f64, max: f64, outline: f64 }
+    /// GLB의 면을 Blender로 새로 짜서 모두 합쳐 `triangles`개쯤으로 만든다(리토폴로지). `made`는 짠 뒤에 잰 것이고,
+    /// `version`은 그때 쓴 Blender다. 사람이 승인해야 다음 처리를 할 수 있다.
+    ModelRetopo { triangles: u32, version: String, #[serde(default)] made: Option<ModelReduced> }
     /// GLB의 겉면을 겹치지 않게 텍스처 한 장에 펼친다(UV). `made`는 펼친 뒤에 잰 것이다.
     ModelUnwrap { #[serde(default)] made: Option<ModelUnwrapped> }
     /// UV의 `set`번째(0부터) 칸에 조각 `pieces`개로 펼쳤다. `used`는 텍스처에서 쓰는 넓이, `overlap`은 쓰는 넓이 가운데

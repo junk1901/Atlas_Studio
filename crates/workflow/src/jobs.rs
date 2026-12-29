@@ -107,6 +107,13 @@ pub enum JobSpec {
         input: PipelineInput,
         triangles: Vec<u32>,
     },
+    /// 모델의 면을 새로 짠다.
+    Retopo {
+        project_id: String,
+        input: PipelineInput,
+        triangles: u32,
+        blender: Blender,
+    },
     /// 모델의 겉면을 텍스처 한 장에 펼친다.
     Unwrap {
         project_id: String,
@@ -239,6 +246,7 @@ pub(crate) fn thing(lib: &Library, body: &Revision, to: ModelAttach) -> Result<M
     if item.format != "glb" {
         return bad(NOT_GLB);
     }
+    crate::model::reviewed(&item)?;
     if body.asset_id == item.asset_id {
         return bad("자신에게는 붙일 수 없습니다");
     }
@@ -475,6 +483,33 @@ impl JobSpec {
         })
     }
 
+    /// GLB의 면을 새로 짜서 `triangles`개쯤으로 만드는 작업.
+    pub fn retopo(
+        lib: &Library,
+        project_id: &str,
+        revision_id: &str,
+        triangles: u32,
+        tool: ToolInfo,
+        script: &Path,
+    ) -> Result<Self> {
+        use studio_processing::mesh::{FEWEST, MOST};
+        let bad = |why: String| Err(AppError::new(ErrorCode::InvalidInput).with_detail(why));
+        if lib.read(|c| revision::get(c, revision_id))?.format != "glb" {
+            return bad("GLB로 바꾼 뒤에 면을 다시 짤 수 있습니다".into());
+        }
+        if !(FEWEST..=MOST).contains(&triangles) {
+            return bad(format!(
+                "면의 수는 {FEWEST}부터 {MOST}까지 고를 수 있습니다"
+            ));
+        }
+        Ok(Self::Retopo {
+            project_id: project_id.to_owned(),
+            input: named(lib, &[revision_id.to_owned()])?.remove(0),
+            triangles,
+            blender: blender(tool, script)?,
+        })
+    }
+
     /// GLB의 겉면을 텍스처 한 장에 펼치는 작업.
     pub fn unwrap(lib: &Library, project_id: &str, revision_id: &str) -> Result<Self> {
         if lib.read(|c| revision::get(c, revision_id))?.format != "glb" {
@@ -672,6 +707,7 @@ impl JobSpec {
             | Self::Ogg { .. }
             | Self::Model { .. }
             | Self::Reduce { .. }
+            | Self::Retopo { .. }
             | Self::Unwrap { .. }
             | Self::Texture { .. }
             | Self::Motion { .. }
@@ -705,6 +741,7 @@ impl JobSpec {
             | Self::Ogg { project_id, .. }
             | Self::Model { project_id, .. }
             | Self::Reduce { project_id, .. }
+            | Self::Retopo { project_id, .. }
             | Self::Unwrap { project_id, .. }
             | Self::Texture { project_id, .. }
             | Self::Motion { project_id, .. }
@@ -738,6 +775,7 @@ impl JobSpec {
             | Self::SheetAseprite { input, .. }
             | Self::SvgRaster { input, .. }
             | Self::Model { input, .. }
+            | Self::Retopo { input, .. }
             | Self::Unwrap { input, .. }
             | Self::Texture { input, .. }
             | Self::Motion { input, .. }
@@ -777,6 +815,9 @@ impl JobSpec {
             Self::SvgRaster { side, .. } => Amounts::memory(image_memory((*side, *side))),
             Self::Ogg { inputs, .. } => sound::need(lib, &inputs[index].revision_id),
             Self::Model { input, .. } => crate::model::need(lib, &input.revision_id),
+            Self::Retopo {
+                input, triangles, ..
+            } => crate::model::retopo_need(lib, &input.revision_id, *triangles),
             Self::Reduce { input, .. } => crate::model::edit_need(lib, &input.revision_id),
             Self::Unwrap { input, .. } => crate::model::unwrap_need(lib, &input.revision_id),
             Self::Texture { input, side, .. } => {
@@ -874,6 +915,12 @@ impl JobSpec {
             Self::Reduce {
                 input, triangles, ..
             } => crate::model::reduce(lib, &input.revision_id, triangles[index], item).map(drop),
+            Self::Retopo {
+                input,
+                triangles,
+                blender,
+                ..
+            } => crate::model::retopo(lib, &input.revision_id, *triangles, blender, item).map(drop),
             Self::Unwrap { input, .. } => {
                 crate::model::unwrap(lib, &input.revision_id, item).map(drop)
             }
@@ -974,13 +1021,15 @@ fn remote(depth: bool) -> [model::Remote; 2] {
     }
 }
 
-/// 작업 화면에 보여 줄 파일 이름을 함께 적는다.
+/// 작업 화면에 보여 줄 파일 이름을 함께 적는다. 사람이 먼저 보아야 하는 것이면 까닭을 알린다.
 fn named(lib: &Library, revision_ids: &[String]) -> Result<Vec<PipelineInput>> {
     lib.read(|c| {
         let one = |id: &String| {
+            let from = revision::get(c, id)?;
+            crate::model::reviewed(&from)?;
             Ok(PipelineInput {
                 revision_id: id.clone(),
-                label: revision::get(c, id)?.file_name,
+                label: from.file_name,
             })
         };
         revision_ids.iter().map(one).collect()

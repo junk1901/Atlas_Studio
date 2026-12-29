@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 
 import addon_utils
+import bmesh
 import bpy
 import numpy
 from mathutils import Matrix
@@ -488,6 +489,92 @@ def make_body(folder, output, gender, age, muscle, weight, height_m, rig):
     return {"mpfb": version}
 
 
+def retopo(folder, input, output, goals):
+    """메시마다 겉모양을 따라 고른 사각형으로 면을 새로 짠다.
+
+    `input`과 `output`에는 메시마다 점(`번호.xyz`, 소수 셋)과 삼각형(`번호.tri`, 점의 번호 셋)이 있다. `goals`는
+    메시마다 사각형의 수다. 짜지 못한 메시는 `output`에 없다.
+    """
+    (folder / output).mkdir(exist_ok=True)
+    for i, goal in enumerate(goals):
+        tell("면을 다시 짜고 있습니다", i, len(goals))
+        points = numpy.fromfile(folder / input / f"{i}.xyz", "<f4").reshape(-1, 3)
+        faces = numpy.fromfile(folder / input / f"{i}.tri", "<u4").reshape(-1, 3)
+        made = weave(points, faces, goal)
+        if made:
+            for data, kind, name in zip(made, ("<f4", "<u4"), ("xyz", "tri"), strict=True):
+                data.astype(kind).tofile(folder / output / f"{i}.{name}")
+    return {}
+
+
+def area(shape):
+    return sum(p.area for p in shape.polygons)
+
+
+def closed(shape):
+    """구멍이 없는가. 홀로 떨어진 면은 빼고, 면 몇 개가 빠진 작은 구멍은 메운다."""
+    mesh = bmesh.new()
+    mesh.from_mesh(shape)
+    alone = [f for f in mesh.faces if all(e.is_boundary for e in f.edges)]
+    bmesh.ops.delete(mesh, geom=alone, context="FACES")
+    bmesh.ops.holes_fill(mesh, edges=mesh.edges, sides=8)
+    whole = not any(e.is_boundary for e in mesh.edges)
+    if whole:
+        mesh.to_mesh(shape)
+    mesh.free()
+    return whole
+
+
+def weave(points, faces, goal):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    # QuadriFlow는 0.0001보다 짧은 모서리가 있으면 짜지 않으므로 크게 키워서 하고 되돌린다.
+    low, high = points.min(0), points.max(0)
+    grown = 1000 / max(float((high - low).max()), 1e-12)
+    shape = bpy.data.meshes.new("before")
+    shape.from_pydata((points - low) * grown, [], faces.tolist())
+    before = bpy.data.objects.new("before", shape)
+    # 촘촘한 곳과 성긴 곳이 섞여 있으면 성긴 곳이 찢어진다. 닫힌 모양이면 먼저 고르게 쪼갠다. 열린 천은 그러면
+    # 두꺼워지므로 바로 짠다.
+    side = math.sqrt(area(shape) / goal)
+    for even in (True, False):
+        after = add("after", shape.copy())
+        bpy.context.view_layer.objects.active = after
+        after.select_set(True)
+        if even:
+            if not closed(after.data):
+                bpy.data.objects.remove(after)
+                continue
+            after.data.remesh_voxel_size = side * 0.4
+            bpy.ops.object.voxel_remesh()
+            # 겹쳐 있던 속이 많이 사라졌으면 처음 모양에서 바로 짠다.
+            if not 0.75 < area(after.data) / area(shape) < 1.25:
+                bpy.data.objects.remove(after)
+                continue
+        # 짜지 못하면 연산자가 오류를 낸다.
+        with contextlib.suppress(RuntimeError):
+            done = bpy.ops.object.quadriflow_remesh(
+                mode="FACES",
+                target_faces=goal,
+                use_preserve_boundary=True,
+                use_preserve_sharp=False,
+                use_mesh_symmetry=False,
+            )
+            if "FINISHED" in done and len(after.data.polygons):
+                break
+        bpy.data.objects.remove(after)
+    else:
+        return None
+    snap = after.modifiers.new("snap", "SHRINKWRAP")
+    snap.target = before
+    bpy.ops.object.modifier_apply(modifier="snap")
+    after.data.calc_loop_triangles()
+    made = numpy.empty(len(after.data.vertices) * 3, "f4")
+    after.data.vertices.foreach_get("co", made)
+    woven = numpy.empty(len(after.data.loop_triangles) * 3, "i4")
+    after.data.loop_triangles.foreach_get("vertices", woven)
+    return made.reshape(-1, 3) / grown + low, woven
+
+
 def points():
     """보이는 자세 그대로의 모든 정점."""
     graph, found = bpy.context.evaluated_depsgraph_get(), []
@@ -675,6 +762,7 @@ KINDS = {
         make_body,
         {"output", "gender", "age", "muscle", "weight", "height_m", "rig"},
     ),
+    "retopo": (retopo, {"input", "output", "goals"}),
     "render_views": (
         render_views,
         {

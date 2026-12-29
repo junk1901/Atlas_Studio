@@ -6,6 +6,8 @@ import type { AssetFilter } from "./bindings/AssetFilter";
 import type { JobEvent } from "./bindings/JobEvent";
 import type { JobOutput } from "./bindings/JobOutput";
 import type { ReferenceSet } from "./bindings/ReferenceSet";
+import type { Revision } from "./bindings/Revision";
+import type { Stance } from "./bindings/Stance";
 import { ipc } from "./ipc";
 import { isActive } from "./logic";
 
@@ -142,6 +144,16 @@ export function useAction() {
   }, []);
   return { busy, error, run };
 }
+
+const NO_STANCES: Stance[] = [];
+/** 사람 모양의 뼈대가 잘 구부러지는지 볼 자세. 볼 수 없으면 비어 있다. */
+export const useStances = (r: Revision | undefined) =>
+  useQuery({
+    queryKey: ["stances", r?.id],
+    queryFn: () => ipc.modelStances(r?.id ?? ""),
+    enabled: r?.format === "glb" && Boolean(r.model?.bones),
+    staleTime: Number.POSITIVE_INFINITY,
+  }).data ?? NO_STANCES;
 
 type Made = Extract<JobOutput, { kind: "revision" }>;
 /** 결과를 만드는 작업을 시작하고, 모두 저장되면 `onSaved`에 첫 결과의 리비전과 모든 결과를 한 번 알린다. */

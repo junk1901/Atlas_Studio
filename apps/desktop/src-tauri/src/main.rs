@@ -154,6 +154,8 @@ fn main() {
             commands::turntable_split,
             commands::model_normalize,
             commands::model_reduce,
+            commands::model_retopo,
+            commands::model_stances,
             commands::model_unwrap,
             commands::model_texture,
             commands::motion_list,

@@ -369,6 +369,57 @@ pub(super) fn picture(json: &Value, data: &[u8], texture: u64) -> Result<RgbaIma
     made.ok_or_else(broken)
 }
 
+/// 묶음마다 겉면의 색.
+pub(super) struct Paint {
+    parts: HashMap<(usize, usize), (Part, Look)>,
+    images: HashMap<usize, RgbaImage>,
+}
+
+impl Paint {
+    pub(super) fn read(glb: &[u8]) -> Result<Self> {
+        let (json, rest) = parse(glb)?;
+        let mut all = HashMap::new();
+        for part in parts(glb, &json)? {
+            let own = part
+                .material
+                .map_or(&Value::Null, |m| &json["materials"][m]);
+            let mut look = Look::read(&json, own)?;
+            look.slots[1..].fill_with(|| None);
+            all.insert(part.at, (part, look));
+        }
+        let data = inside(&json, rest).ok_or_else(broken)?;
+        let looks: Vec<_> = all.values().map(|(_, look)| look).collect();
+        let images = pictures(&json, data, &looks)?;
+        Ok(Self { parts: all, images })
+    }
+
+    /// 그림이나 정점 색이 있어 자리마다 색이 다른가.
+    pub(super) fn colored(&self, at: (usize, usize)) -> bool {
+        let own = self.parts.get(&at);
+        own.is_some_and(|(part, look)| part.colors.is_some() || look.slots[0].is_some())
+    }
+
+    /// `face`번째 면의 한 자리에서 보이는 색(빛의 세기).
+    pub(super) fn at(&self, at: (usize, usize), face: u32, by: V) -> [f32; 4] {
+        let Some((part, look)) = self.parts.get(&at) else {
+            return [1.0; 4];
+        };
+        let ids = part.faces[face as usize];
+        let mut base = look.base;
+        if let Some(slot) = &look.slots[0]
+            && let Some(uv) = part.uv.get(slot.set)
+        {
+            let dot = slot.look(&self.images, mix(uv, ids, by), true);
+            base = std::array::from_fn(|i| base[i] * dot[i]);
+        }
+        if let Some(colors) = &part.colors {
+            let own = mix(colors, ids, by);
+            base = std::array::from_fn(|i| base[i] * own[i]);
+        }
+        base.map(|v| v as f32)
+    }
+}
+
 /// 재질들이 쓰는 그림을 푼다.
 fn pictures(json: &Value, data: &[u8], looks: &[&Look]) -> Result<HashMap<usize, RgbaImage>> {
     let used = looks.iter().flat_map(|l| l.slots.iter().flatten());
@@ -986,19 +1037,8 @@ fn dress(glb: &[u8], sheets: &[Option<(&str, Vec<u8>)>], parts: &[Laid<'_>]) -> 
             let m = &mut json["materials"][*at];
             repaint(m.as_object_mut().ok_or_else(broken)?, &made);
         }
-        // VRM은 재질을 번호로 짝지어 따로 적는다. 구운 그림으로 보이게 하고 번호는 그대로 둔다.
         let vrm = !only_uses(json, &HARMLESS);
-        let toon = json.pointer_mut("/extensions/VRM/materialProperties");
-        let toon = toon.and_then(Value::as_array_mut);
-        for (at, own) in toon.into_iter().flatten().enumerate() {
-            if used.contains(&at) {
-                *own = json!({
-                    "name": own["name"], "shader": "VRM_USE_GLTFSHADER", "renderQueue": 2000,
-                    "floatProperties": {}, "vectorProperties": {}, "textureProperties": {},
-                    "keywordMap": {}, "tagMap": {},
-                });
-            }
-        }
+        plain_vrm(json, &used);
         if !vrm {
             // 이제 똑같아진 재질은 하나만 쓴다. 게임에서 한 번에 그릴 수 있다.
             let same = |json: &Value, a: usize, b: usize| {
@@ -1027,6 +1067,21 @@ fn dress(glb: &[u8], sheets: &[Option<(&str, Vec<u8>)>], parts: &[Laid<'_>]) -> 
         }
         Ok(())
     })
+}
+
+/// VRM은 재질을 번호로 짝지어 따로 적는다. `used`의 재질은 glTF에 적은 대로 보이게 하고 번호는 그대로 둔다.
+pub(super) fn plain_vrm(json: &mut Value, used: &[usize]) {
+    let toon = json.pointer_mut("/extensions/VRM/materialProperties");
+    let toon = toon.and_then(Value::as_array_mut);
+    for (at, own) in toon.into_iter().flatten().enumerate() {
+        if used.contains(&at) {
+            *own = json!({
+                "name": own["name"], "shader": "VRM_USE_GLTFSHADER", "renderQueue": 2000,
+                "floatProperties": {}, "vectorProperties": {}, "textureProperties": {},
+                "keywordMap": {}, "tagMap": {},
+            });
+        }
+    }
 }
 
 /// 재질의 색과 그림을 구운 것으로 바꾼다. 비치는 방식과 양면인지는 그대로 둔다.

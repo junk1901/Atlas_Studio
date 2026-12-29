@@ -55,6 +55,7 @@ import type { SheetMeta } from "./bindings/SheetMeta";
 import type { SheetPack } from "./bindings/SheetPack";
 import type { SheetSplit } from "./bindings/SheetSplit";
 import type { SourceInfo } from "./bindings/SourceInfo";
+import type { Stance } from "./bindings/Stance";
 import type { StylePreset } from "./bindings/StylePreset";
 import type { ToolKind } from "./bindings/ToolKind";
 import type { TurnPick } from "./bindings/TurnPick";
@@ -221,6 +222,10 @@ export const ipc = {
   ) => call<string>("model_normalize", { projectId, revisionId, options }),
   modelReduce: (projectId: string, revisionId: string, triangles: number[]) =>
     call<string>("model_reduce", { projectId, revisionId, triangles }),
+  modelRetopo: (projectId: string, revisionId: string, triangles: number) =>
+    call<string>("model_retopo", { projectId, revisionId, triangles }),
+  modelStances: (revisionId: string) =>
+    call<Stance[]>("model_stances", { revisionId }),
   modelUnwrap: (projectId: string, revisionId: string) =>
     call<string>("model_unwrap", { projectId, revisionId }),
   modelTexture: (projectId: string, revisionId: string, side: number) =>

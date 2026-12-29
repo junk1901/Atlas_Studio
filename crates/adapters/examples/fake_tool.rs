@@ -100,6 +100,24 @@ fn main() {
                 fs::write("result.json", r#"{"mpfb":"2.0.18"}"#).expect("결과");
                 return;
             }
+            // 받은 면을 그대로 돌려준다. 만들 면이 250개면 하나도 짜지 못한 척하고, 251개면 뒤쪽 반을 잃는다.
+            if value("kind") == "retopo" {
+                fs::create_dir_all(value("output")).expect("폴더");
+                for (i, goal) in job["goals"].as_array().expect("목록").iter().enumerate() {
+                    for kind in ["xyz", "tri"].iter().filter(|_| goal != 250) {
+                        let file = |dir| format!("{dir}/{i}.{kind}");
+                        let mut all = fs::read(file(value("input"))).expect("모양");
+                        if goal == 251 && *kind == "tri" {
+                            all.truncate(all.len() / 24 * 12);
+                        }
+                        fs::write(file(value("output")), all).expect("모양");
+                    }
+                }
+                let step = r#"{"step":"면을 다시 짜고 있습니다","done":0,"total":1}"#;
+                fs::write("progress.json", step).expect("소식");
+                fs::write("result.json", "{}").expect("결과");
+                return;
+            }
             let input = fs::read(value("input")).expect("입력");
             let has = |word: &str| input.windows(word.len()).any(|w| w == word.as_bytes());
             if has("broken") {

@@ -685,6 +685,14 @@ pub struct ResourceLimits {
     pub memory_gb: Option<u32>,
 }
 
+/// 모델이 잘 구부러지는지 볼 자세. `turns`는 돌릴 노드와, 부모에 대한 회전(x, y, z, w)이다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Stance {
+    pub name: String,
+    pub turns: Vec<(u32, [f64; 4])>,
+}
+
 /// 외부 프로그램을 찾은 결과. `problem`이 없으면 쓸 수 있다.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
