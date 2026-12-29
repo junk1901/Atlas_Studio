@@ -26,7 +26,7 @@ mod surface;
 mod uv;
 mod xatlas;
 pub use attach::{attach, stances};
-pub use bake::{SIDES, texture};
+pub use bake::{SIDES, special, texture};
 pub use check::validate;
 pub use compare::compare;
 pub use fit::{normalize, only_clip};

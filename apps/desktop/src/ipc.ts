@@ -113,6 +113,8 @@ export const ipc = {
   assetGet: (id: string) => call<AssetDetail>("asset_get", { id }),
   assetRename: (id: string, name: string) =>
     call<null>("asset_rename", { id, name }),
+  assetCategory: (id: string, category: Category) =>
+    call<null>("asset_category", { id, category }),
   assetDelete: (ids: string[], deleted: boolean) =>
     call<null>("asset_delete", { ids, deleted }),
   revisionDelete: (id: string, deleted: boolean) =>

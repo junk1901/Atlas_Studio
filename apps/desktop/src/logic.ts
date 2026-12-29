@@ -67,6 +67,13 @@ export const CATEGORY: Record<Category, string> = {
   base_mesh: "베이스 메시",
   other: "기타",
 };
+/** 가져온 뒤에 바꿀 수 있는 종류. 소리와 팔레트는 파일을 보고 정한 것이라 고르게 하지 않는다. */
+export const categoriesFor = (now: Category): Partial<typeof CATEGORY> =>
+  Object.fromEntries(
+    Object.entries(CATEGORY).filter(
+      ([key]) => key === now || (key !== "audio" && key !== "palette"),
+    ),
+  );
 /** 기본 모델의 종류. */
 export const KIND: Record<BaseKind, string> = {
   body: "몸 전체",

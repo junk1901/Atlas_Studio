@@ -1085,6 +1085,25 @@ pub(super) fn plain_vrm(json: &mut Value, used: &[usize]) {
 }
 
 /// 재질의 색과 그림을 구운 것으로 바꾼다. 비치는 방식과 양면인지는 그대로 둔다.
+/// 텍스처를 만들거나 면을 다시 짜면 단순해지는 재질의 이름. 유리의 두께처럼 자리마다 다르게 그린 표현은 옮길 그림이
+/// 없고, 만화풍 재질은 보통 재질이 된다.
+pub fn special(glb: &[u8]) -> Result<Vec<String>> {
+    let json = parse(glb)?.0;
+    let toons = &json["extensions"]["VRM"]["materialProperties"];
+    let all = json["materials"].as_array().into_iter().flatten();
+    let all = all.enumerate().filter(|(at, m)| {
+        let mut more = m["extensions"].as_object().into_iter().flatten();
+        toons[at]["shader"] == "VRM/MToon"
+            || more.any(|(name, own)| {
+                let mut own = own.as_object().into_iter().flatten();
+                name == "VRMC_materials_mtoon" || own.any(|(name, _)| name.ends_with("Texture"))
+            })
+    });
+    Ok(all
+        .map(|(_, m)| m["name"].as_str().unwrap_or("이름 없는 재질").to_owned())
+        .collect())
+}
+
 fn repaint(m: &mut serde_json::Map<String, Value>, made: &[Option<Value>]) {
     if let Some(more) = m.get_mut("extensions").and_then(Value::as_object_mut) {
         more.remove("VRMC_materials_mtoon");

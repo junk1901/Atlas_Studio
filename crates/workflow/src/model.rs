@@ -806,7 +806,7 @@ pub fn check(lib: &Library, revision_id: &str, project_id: &str) -> Result<Vec<F
     static ONE: Mutex<()> = Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
 
-    let (model, from, category, limit, fit) = lib.read(|c| {
+    let (model, from, category, limit, fit, first) = lib.read(|c| {
         let model = revision::get(c, revision_id)?;
         let from = model.parent_id.as_ref().map(|id| revision::get(c, id));
         let from = from.transpose()?.and_then(|r| r.model);
@@ -821,7 +821,11 @@ pub fn check(lib: &Library, revision_id: &str, project_id: &str) -> Result<Vec<F
             None => asset::label(c, &model.asset_id)?.1,
         };
         let fit = fit_of(c, &model)?;
-        Ok((model, from, category, limit, fit))
+        let first = match first_op(&model) {
+            Some(Op::ModelTexture(_) | Op::ModelRetopo(_)) => Some(look_of(c, &model.id)?.from),
+            _ => None,
+        };
+        Ok((model, from, category, limit, fit, first))
     })?;
     let mut found = with_beside(lib, &model, |bytes, beside| {
         mesh::validate(&model.format, bytes, beside, category, limit)
@@ -898,6 +902,21 @@ pub fn check(lib: &Library, revision_id: &str, project_id: &str) -> Result<Vec<F
             ),
             evidence: serde_json::json!({ "max": d.max }),
         });
+    }
+    if let Some(first) = first.filter(|r| r.format == "glb") {
+        let names = mesh::special(&lib.read_blob(&first.hash)?)?;
+        if !names.is_empty() {
+            found.push(Finding {
+                rule_id: "model.simpler".into(),
+                rule_version: 1,
+                severity: Severity::Warn,
+                message: format!(
+                    "특별한 재질이 단순해졌습니다: {}. 유리, 코팅, 만화풍 그늘이 원래와 다르게 보일 수 있으니 처음 모델과 견주어 보세요",
+                    names.join(", ")
+                ),
+                evidence: serde_json::json!({ "materials": names }),
+            });
+        }
     }
     // 면은 새로 짰고, 맞지 않게 된 그림은 정점의 색으로 바꿨다.
     if let (Some(Op::ModelRetopo(_)), Some((from, to))) = (first_op(&model), &mut both) {
@@ -1336,6 +1355,52 @@ pub(crate) mod tests {
         assert_eq!(rule(600), None);
         // 시험용 도구는 이 수를 받으면 뒤쪽 반을 잃어버린다.
         assert_eq!(rule(501), Some(Severity::Warn));
+    }
+
+    #[test]
+    fn a_special_material_that_became_simple_is_told() {
+        let env = Env::new();
+        let own = || Env::source(SourceOrigin::SelfMade);
+        let said = |id: &str| {
+            let found = check(&env.lib, id, &env.project).unwrap();
+            let one = found.into_iter().find(|f| f.rule_id == "model.simpler");
+            one.map(|f| (f.severity, f.message))
+        };
+        let bake = |id: &str| texture(&env.lib, id, 1024, &env.item()).unwrap();
+        // 어디서나 똑같은 유리는 그대로 남는다.
+        let glass = |more: serde_json::Value| {
+            rewritten(&robot("robot.glb"), |json| {
+                json["extensionsUsed"] = serde_json::json!(["KHR_materials_transmission"]);
+                json["materials"][0]["name"] = "창문".into();
+                json["materials"][0]["extensions"] =
+                    serde_json::json!({ "KHR_materials_transmission": more });
+            })
+        };
+        let even = glass(serde_json::json!({ "transmissionFactor": 1 }));
+        let even = env.import("even.glb", &even, own()).1;
+        assert_eq!(said(&bake(&even)), None);
+
+        // 자리마다 다른 유리는 그림을 잃는다.
+        let map =
+            serde_json::json!({ "transmissionFactor": 1, "transmissionTexture": { "index": 0 } });
+        let map = env.import("map.glb", &glass(map), own()).1;
+        assert_eq!(said(&map), None);
+        let light = reduce(&env.lib, &map, 12, &env.item()).unwrap();
+        assert_eq!(said(&light), None);
+        for id in [bake(&map), bake(&light)] {
+            let (severity, message) = said(&id).unwrap();
+            assert_eq!(severity, Severity::Warn);
+            assert!(message.contains("창문"), "{message}");
+        }
+        let toon = rewritten(&robot("ball.glb"), |json| {
+            json["materials"] = serde_json::json!([
+                { "name": "피부", "extensions": { "VRMC_materials_mtoon": {} } }
+            ]);
+            json["meshes"][0]["primitives"][0]["material"] = 0.into();
+        });
+        let toon = env.import("toon.glb", &toon, own()).1;
+        let woven = retopo(&env.lib, &toon, 600, &blender(&env), &env.item()).unwrap();
+        assert!(said(&woven).is_some());
     }
 
     #[test]
@@ -2346,9 +2411,13 @@ pub(crate) mod tests {
 
     /// 두 번째 동작의 이름을 바꾼 GLB.
     fn renamed(glb: &[u8], name: &str) -> Vec<u8> {
+        rewritten(glb, |json| json["animations"][1]["name"] = name.into())
+    }
+
+    fn rewritten(glb: &[u8], change: impl FnOnce(&mut serde_json::Value)) -> Vec<u8> {
         let len = u32::from_le_bytes(*glb[12..].first_chunk().unwrap()) as usize;
         let mut json: serde_json::Value = serde_json::from_slice(&glb[20..20 + len]).unwrap();
-        json["animations"][1]["name"] = name.into();
+        change(&mut json);
         let mut text = json.to_string();
         text.push_str(&" ".repeat(text.len().next_multiple_of(4) - text.len()));
         let rest = &glb[20 + len..];

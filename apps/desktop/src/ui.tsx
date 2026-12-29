@@ -24,14 +24,18 @@ import { hints, isImage, kindOf, rowStatus, thumbable } from "./logic";
 
 export function ErrorBox({ error }: { error: AppError | null | undefined }) {
   if (!error) return null;
+  // 이 오류는 무엇이 잘못됐는지가 까닭에만 적혀 있다.
+  const why = error.code === "INVALID_INPUT" ? error.detail : null;
   return (
     <div role="alert" className="rounded-lg border border-bad/40 bg-bad/12 p-3">
       <p className="flex gap-2 font-medium text-bad">
         <CircleAlert size={18} aria-hidden className="shrink-0" />
-        {error.message}
+        <span className="select-text wrap-anywhere">
+          {why ?? error.message}
+        </span>
       </p>
-      <p>{hints(error)}</p>
-      {error.detail && (
+      {!why && <p>{hints(error)}</p>}
+      {error.detail && !why && (
         <details
           className="mt-1 text-soft"
           open={error.actions.includes("edit_input")}

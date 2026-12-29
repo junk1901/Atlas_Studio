@@ -240,7 +240,7 @@ pub fn attach(body: &[u8], item: &[u8], to: &ModelAttach) -> Result<(Vec<u8>, Mo
     let lost = rig::missing(&bones.bones);
     if !lost.is_empty() {
         return Err(bad(format!(
-            "이 모델에서 찾지 못한 뼈: {}. 사람 모양의 뼈대가 든 모델에만 붙일 수 있습니다",
+            "사람 모양의 뼈대가 든 모델에만 붙일 수 있습니다. 이 모델에서 찾지 못한 뼈: {}",
             lost.join(", ")
         )));
     }

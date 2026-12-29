@@ -119,6 +119,7 @@ fn main() {
             commands::asset_list,
             commands::asset_get,
             commands::asset_rename,
+            commands::asset_category,
             commands::asset_delete,
             commands::revision_delete,
             commands::base_list,

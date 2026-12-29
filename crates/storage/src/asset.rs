@@ -205,6 +205,16 @@ pub fn rename(db: &Connection, id: &str, name: &str) -> Result<()> {
     )
 }
 
+pub fn set_category(db: &Connection, id: &str, category: Category) -> Result<()> {
+    crate::project::expect_one(
+        db.execute(
+            "UPDATE asset SET category = ?2 WHERE id = ?1",
+            [id, category.as_str()],
+        )?,
+        id,
+    )
+}
+
 /// 목록에서 빼거나 되살린다. 파일은 그대로 남는다.
 pub fn set_deleted(db: &Connection, ids: &[String], deleted: bool) -> Result<()> {
     let at = deleted.then(now_ms);
@@ -436,6 +446,22 @@ pub(crate) mod tests {
             )
         })
         .unwrap()
+    }
+
+    #[test]
+    fn a_wrong_category_can_be_changed_later() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::create(&dir.path().join("lib")).unwrap();
+        let p = lib.write(|tx| project::create(tx, "가", "")).unwrap().id;
+        let [one, other] = [1, 2].map(|n| add(&lib, &p, n, Category::Character));
+        let set = |id: &str| lib.write(|tx| set_category(tx, id, Category::Prop));
+        set(&one).unwrap();
+        let of = |id: &str| lib.read(|c| label(c, id)).unwrap().1;
+        assert_eq!(
+            (of(&one), of(&other)),
+            (Category::Prop, Category::Character)
+        );
+        assert!(set("없는 ID").is_err());
     }
 
     #[test]

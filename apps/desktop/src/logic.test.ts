@@ -26,6 +26,7 @@ import {
   baseNext,
   baseOf,
   bodyShape,
+  categoriesFor,
   cellGuess,
   characterPlan,
   clipOf,
@@ -1598,4 +1599,11 @@ test("오래 걸리는 일은 지금 하는 것과 지난 시간을 보여 준�
   );
   expect(elapsedText(9)).toBe("9초 지남");
   expect(elapsedText(80)).toBe("1분 20초 지남");
+});
+
+test("소리와 팔레트는 이미 그럴 때만 종류로 고를 수 있다", () => {
+  expect(categoriesFor("character")).toMatchObject({ prop: "소품" });
+  expect(categoriesFor("character")).not.toHaveProperty("audio");
+  expect(categoriesFor("character")).not.toHaveProperty("palette");
+  expect(categoriesFor("palette")).toHaveProperty("palette");
 });

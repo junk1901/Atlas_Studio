@@ -263,6 +263,12 @@ pub fn asset_rename(s: S, id: String, name: String) -> Result<()> {
     s.library()?.write(|tx| asset::rename(tx, &id, &name))
 }
 
+#[tauri::command(async)]
+pub fn asset_category(s: S, id: String, category: Category) -> Result<()> {
+    s.library()?
+        .write(|tx| asset::set_category(tx, &id, category))
+}
+
 /// 라이브러리에서 빼거나 되살린다.
 #[tauri::command(async)]
 pub fn asset_delete(s: S, ids: Vec<String>, deleted: bool) -> Result<()> {

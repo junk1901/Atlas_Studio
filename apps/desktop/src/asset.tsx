@@ -31,6 +31,7 @@ import {
   usePresets,
   useRevisionJob,
   useStances,
+  useStrangeBones,
 } from "./data";
 import { ipc, previewUrl, thumbUrl } from "./ipc";
 import {
@@ -39,6 +40,7 @@ import {
   attachedTo,
   baseOf,
   CATEGORY,
+  categoriesFor,
   clipOf,
   comparable,
   deletedText,
@@ -258,6 +260,7 @@ function Detail(
   /** 시트를 움직이는 대신 통째로 본다. */
   const [flat, setFlat] = useState(false);
   const right = revisions.find((r) => r.id === rightId) ?? revisions[0];
+  const strange = useStrangeBones(right);
   const ask =
     asked ?? (right ? firstAsk(right, props.review, detail.base) : "make");
   const showPreview = useCallback((next: PreviewInfo | null) => {
@@ -452,7 +455,7 @@ function Detail(
               onSaved={pick}
             />
           )}
-          {right.format === "glb" && model && model.bones > 0 && (
+          {right.format === "glb" && model && model.bones > 0 && !strange && (
             <>
               <MotionPanel
                 key={`motion${right.id}`}
@@ -676,7 +679,7 @@ function Detail(
             {measured && <p className="py-4">{measured}</p>}
             {(right.model || right.format === "blend") && (
               <BasePanel
-                key={`base${detail.base}`}
+                key={`base${detail.base}${detail.row.category}`}
                 detail={detail}
                 skeleton={readable?.model?.skeleton}
                 go={go}
@@ -862,11 +865,26 @@ function Info(
     queryKey: ["rights", revision.id],
     queryFn: () => ipc.rightsGet(revision.id),
   });
+  const { error, run } = useAction();
   return (
     <>
       <p className="border-b border-line py-3 text-soft">
         {CATEGORY[detail.row.category]}, {rowStatus(detail.row)}
       </p>
+      {(isImage(revision) || revision.model || revision.format === "blend") && (
+        <section className="panel space-y-2">
+          <Choice
+            label="종류"
+            value={detail.row.category}
+            options={categoriesFor(detail.row.category)}
+            hint="종류에 맞춰 크기와 모양을 검사합니다. 잘못 골랐으면 여기서 바꾸세요."
+            onChange={(category) =>
+              run(() => ipc.assetCategory(detail.row.id, category))
+            }
+          />
+          <ErrorBox error={error} />
+        </section>
+      )}
       {props.children}
       <section className="panel space-y-2">
         <h2>출처와 권리</h2>
