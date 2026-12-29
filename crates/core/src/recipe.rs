@@ -76,6 +76,7 @@ pub enum Op {
     VideoFrame(VideoFrame),
     ModelNormalize(ModelNormalize),
     ModelReduce(ModelReduce),
+    ModelMotion(ModelMotion),
     ModelRender(ModelRender),
     BodyMake(BodyMake),
 }
@@ -151,6 +152,8 @@ params! {
     /// 적는다. `outline`은 물체마다 둘레 여덟 방향에서 본
     /// 윤곽이 겹치는 비율(IoU) 가운데 가장 낮은 것이다.
     ModelDrift { mean: f64, p95: f64, max: f64, outline: f64 }
+    /// 둘째 입력에 든 `clip`번째(0부터) 동작을 GLB의 뼈대에 맞춰 `name`으로 더한다.
+    ModelMotion { clip: u32, name: String }
     /// 표준 좌표의 모델을 방향마다 직교 카메라로 그린다. 한 장은 `width`×`height`의 `supersample`배이고,
     /// 1m가 `pixels_per_meter`픽셀이며, 모델의 원점이 `anchor`에 온다(셋 다 배율을 곱하기 전의 값).
     /// 조명은 카메라를 따라 돌므로 어느 방향에서나 같은 쪽에서 비친다. `blender`는 그때 쓴 버전이다.

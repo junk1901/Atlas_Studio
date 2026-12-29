@@ -571,6 +571,26 @@ pub fn model_reduce(
     s.jobs()?.submit(&spec)
 }
 
+/// 이 프로젝트에서 다른 모델에 입힐 수 있는 동작.
+#[tauri::command(async)]
+pub fn motion_list(s: S, project_id: String) -> Result<Vec<Motion>> {
+    s.library()?.read(|c| asset::motions(c, &project_id))
+}
+
+/// `motion_id`에 든 `clip`번째 동작을 GLB에 입힌다.
+#[tauri::command(async)]
+pub fn model_motion(
+    s: S,
+    project_id: String,
+    revision_id: String,
+    motion_id: String,
+    clip: u32,
+) -> Result<String> {
+    let library = s.library()?;
+    let spec = JobSpec::motion(&library, &project_id, &revision_id, &motion_id, clip)?;
+    s.jobs()?.submit(&spec)
+}
+
 /// 체형 값으로 몸을 만들어 기본 모델로 등록한다.
 #[tauri::command(async)]
 pub fn body_make(app: AppHandle, s: S, project_id: String, shape: BodyShape) -> Result<String> {

@@ -5,7 +5,7 @@ import type { ModelInfo } from "./bindings/ModelInfo";
 import type { Project } from "./bindings/Project";
 import type { RenderLook } from "./bindings/RenderLook";
 import type { Revision } from "./bindings/Revision";
-import { useProgress, useRevisionJob } from "./data";
+import { useMotions, useProgress, useRevisionJob } from "./data";
 import { ipc } from "./ipc";
 import {
   AS_IS,
@@ -18,6 +18,7 @@ import {
   LOOK_USE,
   LOOKS,
   type ModelPart,
+  motionPicks,
   quickFit,
   reduceGoals,
   sizeText,
@@ -236,6 +237,84 @@ export function PartsPanel(props: {
   );
 }
 
+/** 프로젝트에 있는 다른 파일의 동작을 뼈대가 든 GLB에 입힌다. */
+export function MotionPanel(props: {
+  project: Project;
+  revision: Revision;
+  onSaved: (revisionId: string) => void;
+}) {
+  const { project, revision } = props;
+  const motions = useMotions(project.id);
+  const [chosen, setChosen] = useState("0");
+  const { working, error, start } = useRevisionJob(props.onSaved);
+  const picks = motionPicks(motions.data ?? [], revision.asset_id);
+  const pick = picks[Number(chosen)];
+  const guide = (
+    <ol className="list-decimal space-y-1 pl-5">
+      <li>
+        인터넷에서 mixamo.com을 열어 로그인하고 Animations에서 동작을 고릅니다.
+        제자리에서 움직이게 하려면 In Place를 켭니다.
+      </li>
+      <li>
+        Download를 누르고 Format은 FBX Binary, Skin은 Without Skin으로 받습니다.
+      </li>
+      <li>받은 파일을 이 프로젝트에 가져오면 여기에 나옵니다.</li>
+    </ol>
+  );
+  return (
+    <section className="panel space-y-3">
+      <h2>동작 입히기</h2>
+      <p>
+        걷기나 뛰기 같은 동작을 이 모델에 더합니다. 사람 모양의 뼈대가 든 모델에
+        쓸 수 있고, 키와 체형이 달라도 됩니다.
+      </p>
+      <ErrorBox error={motions.error} />
+      {motions.data && !pick && (
+        <>
+          <p className="text-ink">
+            입힐 동작이 아직 없습니다. Mixamo에서 받을 수 있습니다.
+          </p>
+          {guide}
+        </>
+      )}
+      {pick && (
+        <>
+          <Choice
+            label="어떤 동작을 입힐까요?"
+            value={chosen}
+            options={Object.fromEntries(
+              picks.map((p, i) => [String(i), p.label]),
+            )}
+            onChange={setChosen}
+          />
+          <ErrorBox error={error} />
+          <button
+            type="button"
+            className="btn btn-go"
+            disabled={working}
+            onClick={() =>
+              start(() =>
+                ipc.modelMotion(
+                  project.id,
+                  revision.id,
+                  pick.motionId,
+                  pick.clip,
+                ),
+              )
+            }
+          >
+            {working ? "입히는 중" : "이 동작 입히기"}
+          </button>
+          <details>
+            <summary>다른 동작을 받으려면</summary>
+            <div className="pt-2">{guide}</div>
+          </details>
+        </>
+      )}
+    </section>
+  );
+}
+
 /** 멀리 보이거나 많이 나오는 모델에 쓰도록 면을 줄인 GLB를 만든다. */
 export function ReducePanel(props: {
   project: Project;
@@ -442,7 +521,7 @@ export function RenderPanel(props: {
                       ? "참고 그림은 멈춘 자세만 그립니다."
                       : clips.length
                         ? "멈춘 자세를 그립니다. 다른 동작은 위에서 고릅니다."
-                        : "파일에 동작이 없어 멈춘 자세만 그릴 수 있습니다."))}
+                        : `파일에 동작이 없어 멈춘 자세만 그릴 수 있습니다.${glb && model.bones ? " 동작은 자세한 설정에서 입힙니다." : ""}`))}
             {hidden.length > 0 &&
               !problem &&
               ` 꺼 둔 물체 ${hidden.length}개는 뺍니다.`}

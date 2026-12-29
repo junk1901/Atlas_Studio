@@ -321,19 +321,25 @@ pub(super) fn broken() -> AppError {
     AppError::new(ErrorCode::FileTruncated)
 }
 
-/// GLB의 정보를 고친다. 모양과 그림이 든 뒷부분은 조각의 머리까지 통째로 준다.
-pub(super) fn edit(
-    glb: &[u8],
-    change: impl FnOnce(&mut Value, &mut Cow<'_, [u8]>) -> Result<()>,
-) -> Result<Vec<u8>> {
+/// GLB의 정보와, 모양과 그림이 든 뒷부분. 뒷부분은 조각의 머리까지 통째로 준다.
+pub(super) fn parse(glb: &[u8]) -> Result<(Value, &[u8])> {
     let len = glb
         .get(12..)
         .and_then(|b| b.first_chunk())
         .ok_or_else(broken)?;
     let end = 20 + u32::from_le_bytes(*len) as usize;
     let text = glb.get(20..end).ok_or_else(broken)?;
-    let mut json: Value = serde_json::from_slice(text).map_err(|e| broken().with_detail(e))?;
-    let mut rest = Cow::Borrowed(&glb[end..]);
+    let json = serde_json::from_slice(text).map_err(|e| broken().with_detail(e))?;
+    Ok((json, &glb[end..]))
+}
+
+/// GLB의 정보를 고친다.
+pub(super) fn edit(
+    glb: &[u8],
+    change: impl FnOnce(&mut Value, &mut Cow<'_, [u8]>) -> Result<()>,
+) -> Result<Vec<u8>> {
+    let (mut json, rest) = parse(glb)?;
+    let mut rest = Cow::Borrowed(rest);
     change(&mut json, &mut rest)?;
 
     let mut text = json.to_string();

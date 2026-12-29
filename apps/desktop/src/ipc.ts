@@ -32,6 +32,7 @@ import type { LibraryInfo } from "./bindings/LibraryInfo";
 import type { License } from "./bindings/License";
 import type { LicenseTerms } from "./bindings/LicenseTerms";
 import type { ModelNormalize } from "./bindings/ModelNormalize";
+import type { Motion } from "./bindings/Motion";
 import type { Picked } from "./bindings/Picked";
 import type { PresetRevision } from "./bindings/PresetRevision";
 import type { PreviewInfo } from "./bindings/PreviewInfo";
@@ -220,6 +221,14 @@ export const ipc = {
   ) => call<string>("model_normalize", { projectId, revisionId, options }),
   modelReduce: (projectId: string, revisionId: string, triangles: number[]) =>
     call<string>("model_reduce", { projectId, revisionId, triangles }),
+  motionList: (projectId: string) =>
+    call<Motion[]>("motion_list", { projectId }),
+  modelMotion: (
+    projectId: string,
+    revisionId: string,
+    motionId: string,
+    clip: number,
+  ) => call<string>("model_motion", { projectId, revisionId, motionId, clip }),
   bodyMake: (projectId: string, shape: BodyShape) =>
     call<string>("body_make", { projectId, shape }),
   modelDrawn: (revision: string, png: ArrayBuffer) =>

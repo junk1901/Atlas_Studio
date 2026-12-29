@@ -22,6 +22,7 @@ import type { LicenseTerms } from "./bindings/LicenseTerms";
 import type { ModelInfo } from "./bindings/ModelInfo";
 import type { ModelNormalize } from "./bindings/ModelNormalize";
 import type { ModelReduced } from "./bindings/ModelReduced";
+import type { Motion } from "./bindings/Motion";
 import type { Node } from "./bindings/Node";
 import type { NodeState } from "./bindings/NodeState";
 import type { Permission } from "./bindings/Permission";
@@ -326,6 +327,27 @@ export function reduceSource(revisions: Revision[], right: Revision): Revision {
     : right;
 }
 
+/** 입힐 동작. `clip`은 그 파일에서의 차례다. */
+export type MotionPick = { motionId: string; clip: number };
+/** 고를 수 있는 동작. 지금 보는 모델에 든 것은 이미 있으므로 뺀다. */
+export function motionPicks(
+  motions: Motion[],
+  assetId: string,
+): (MotionPick & { label: string })[] {
+  return motions
+    .filter((m) => m.asset_id !== assetId)
+    .flatMap((m) =>
+      m.clips.map((c, clip) => ({
+        motionId: m.revision_id,
+        clip,
+        label:
+          m.clips.length > 1
+            ? `${m.name}: ${clipText(c)}`
+            : clipText({ ...c, name: m.name }),
+      })),
+    );
+}
+
 /** 꺼 둔 물체를 뺀 크기로 고친 모델. 남은 것이 없으면 크기도 없다. */
 export function shownModel(
   model: ModelInfo,
@@ -341,7 +363,7 @@ export function shownModel(
 }
 
 /**
- * 표준 좌표로 맞출 때 쓸 파일. 여러 번 맞춰도 쌓이지 않게 맨 처음 파일에서 맞추되, 물체를 빼거나 면을 줄였으면
+ * 표준 좌표로 맞출 때 쓸 파일. 여러 번 맞춰도 쌓이지 않게 맨 처음 파일에서 맞추되, 물체를 빼거나 면을 줄이거나 동작을 입혔으면
  * 그것에서 맞춘다. BLEND는 정보를 읽지 못해 처음 바꾼 GLB를 쓴다.
  */
 export function fitSource(
@@ -351,7 +373,8 @@ export function fitSource(
   let at: Revision | undefined = right;
   while (at) {
     const node = at.recipe?.nodes[0];
-    if (node?.type === "model_reduce") return at;
+    if (node?.type === "model_reduce" || node?.type === "model_motion")
+      return at;
     if (node?.type === "model_normalize" && node.params.without?.length)
       return at;
     const { parent_id }: Revision = at;
@@ -404,7 +427,7 @@ function reducedText(
 }
 
 /**
- * 모델에서 잰 참고 그림이거나 그림에서 짐작한 것이면 그 뜻, 면을 줄인 모델이면 달라진 정도, 앱이 만든 몸이면
+ * 모델에서 잰 참고 그림이거나 그림에서 짐작한 것이면 그 뜻, 면을 줄인 모델이면 달라진 정도, 동작을 입힌 모델이면 그 이름, 앱이 만든 몸이면
  * 그 체형. 다른 것이면 null이다.
  */
 export function measuredText(
@@ -416,6 +439,8 @@ export function measuredText(
     return (
       node.params.made && reducedText(node.params.made, model?.size ?? null)
     );
+  if (node?.type === "model_motion")
+    return `"${node.params.name}" 동작을 입혔습니다.`;
   if (node?.type === "body_make") return bodyText(node.params);
   if (node?.type === "depth_estimate") {
     const what = recipe?.nodes[1] ? FACING : "밝을수록 가깝습니다.";
@@ -432,11 +457,16 @@ export function measuredText(
   return `${what} 실제 모델에서 잰 것이고, AI가 짐작한 것이 아닙니다.`;
 }
 
-/** 보여 줄 동작의 차례. 아직 고르지 않았으면(undefined) 첫 동작, null이면 멈춘 자세다. */
-export const clipOf = (
+/** 보여 줄 동작의 차례. 아직 고르지 않았으면(undefined) 방금 입힌 것이나 첫 동작, null이면 멈춘 자세다. */
+export function clipOf(
   chosen: number | null | undefined,
-  clips: Clip[] | undefined,
-) => (chosen === undefined ? (clips?.length ? 0 : null) : chosen);
+  r: Pick<Revision, "model" | "recipe"> | undefined,
+): number | null {
+  if (chosen !== undefined) return chosen;
+  const count = r?.model?.clips.length ?? 0;
+  if (!count) return null;
+  return r?.recipe?.nodes[0]?.type === "model_motion" ? count - 1 : 0;
+}
 
 export const clipText = (c: Clip) =>
   `${c.name || "이름 없음"} ${Number((c.duration_ms / 1000).toFixed(1))}초`;
@@ -445,6 +475,8 @@ export function revisionName(r: Revision) {
   if (r.origin === "original") return "원본";
   const node = r.recipe?.nodes[0];
   if (node?.type === "reference_align") return `${r.seq}번 맞춘 그림`;
+  if (node?.type === "model_motion")
+    return `${r.seq}번 ${node.params.name} 결과`;
   if (node?.type !== "model_reduce" || !node.params.made)
     return `${r.seq}번 결과`;
   // 목표에 가까우면 고른 비율로 적는다. 절반을 골랐는데 52%라고 하면 헷갈린다.

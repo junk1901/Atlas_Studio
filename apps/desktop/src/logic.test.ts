@@ -52,6 +52,7 @@ import {
   modelFacts,
   money,
   mostUseful,
+  motionPicks,
   moveFocus,
   nextFrame,
   onlyMade,
@@ -966,6 +967,37 @@ describe("필요 없는 물체 빼기", () => {
     expect(fitSource(all, again)).toBe(reduced);
     expect(fitSource(all, reduced)).toBe(reduced);
   });
+  test("입힌 동작은 다시 맞춰도 남고, 다른 파일의 동작만 고른다", () => {
+    const worn = {
+      ...light("3", "2"),
+      origin: "derived",
+      seq: 3,
+      recipe: {
+        nodes: [{ type: "model_motion", params: { clip: 0, name: "걷기" } }],
+      },
+    } as unknown as Revision;
+    const all = [worn, light("2", "1", "model_normalize"), light("1", null)];
+    expect(fitSource(all, worn)).toBe(worn);
+    expect(reduceSource(all, worn)).toBe(worn);
+    expect(revisionName(worn)).toBe("3번 걷기 결과");
+    expect(measuredText(worn.recipe)).toBe('"걷기" 동작을 입혔습니다.');
+
+    const motion = (id: string, ...names: string[]) => ({
+      asset_id: id,
+      revision_id: `${id}-r`,
+      name: `에셋 ${id}`,
+      clips: names.map((name) => ({ name, duration_ms: 1030 })),
+    });
+    const picks = motionPicks(
+      [motion("a", "mixamo.com"), motion("b", "idle", "run"), motion("c", "x")],
+      "c",
+    );
+    expect(picks).toEqual([
+      { motionId: "a-r", clip: 0, label: "에셋 a 1초" },
+      { motionId: "b-r", clip: 0, label: "에셋 b: idle 1초" },
+      { motionId: "b-r", clip: 1, label: "에셋 b: run 1초" },
+    ]);
+  });
   test("줄인 모델은 얼마나 달라졌는지 말해 준다", () => {
     expect(revisionName(reduced)).toBe("3번 25% 결과");
     // 절반을 골랐으면 조금 어긋나도 50%다. 많이 어긋나면 실제로 남은 만큼 적는다.
@@ -1292,12 +1324,19 @@ describe("빙 돌려 찍은 영상", () => {
 });
 
 test("동작을 고르지 않았으면 늦게 온 모델이라도 첫 동작을 보여 준다", () => {
-  const clips = [{ name: "걷기", duration_ms: 1000 }];
+  const clips = ["걷기", "뛰기"].map((name) => ({ name, duration_ms: 1000 }));
+  const moving = (all: typeof clips, type?: string) =>
+    ({
+      model: { clips: all },
+      recipe: type && { nodes: [{ type }] },
+    }) as unknown as Revision;
   expect(clipOf(undefined, undefined)).toBeNull();
-  expect(clipOf(undefined, [])).toBeNull();
-  expect(clipOf(undefined, clips)).toBe(0);
+  expect(clipOf(undefined, moving([]))).toBeNull();
+  expect(clipOf(undefined, moving(clips))).toBe(0);
+  // 방금 입힌 동작은 맨 뒤에 있다.
+  expect(clipOf(undefined, moving(clips, "model_motion"))).toBe(1);
   // 사람이 멈춘 자세를 골랐으면 그대로 둔다.
-  expect(clipOf(null, clips)).toBeNull();
+  expect(clipOf(null, moving(clips))).toBeNull();
 });
 
 test("오래 걸리는 일은 지금 하는 것과 지난 시간을 보여 준다", () => {

@@ -139,6 +139,7 @@ pub fn need<'a>(lib: &Library, hash: &str, ops: impl IntoIterator<Item = &'a Op>
             | Op::VideoFrame(_)
             | Op::ModelNormalize(_)
             | Op::ModelReduce(_)
+            | Op::ModelMotion(_)
             | Op::BodyMake(_)
             | Op::ModelRender(_) => size,
         };
