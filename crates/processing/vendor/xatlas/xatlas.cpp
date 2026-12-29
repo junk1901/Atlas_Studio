@@ -5654,7 +5654,7 @@ private:
 		addFaceToChart(chart, chart->seed);
 		// Grow the chart as much as possible within the given threshold.
 		for (;;) {
-			if (chart->candidates.count() == 0 || chart->candidates.peekCost() > threshold)
+			if (chart->candidates.count() == 0 || chart->candidates.peekCost() > threshold || stopped()) // ATLAS STUDIO: stopped()
 				break;
 			const uint32_t f = chart->candidates.pop();
 			if (m_data.isFaceInChart.get(f))

@@ -306,6 +306,8 @@ fn uneven(faces: &[Face]) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::super::fit::parse;
     use studio_core::{Category, Finding, ModelAttach, Severity, recipe::AttachSlot};
 
@@ -445,19 +447,24 @@ mod tests {
     }
 
     #[test]
-    fn it_stops_soon_while_cutting_one_big_piece() {
-        // 끝까지 하면 십여 초가 걸리는 모델이다.
-        let glb = smooth(110);
-        let cancel = Cancel::default();
-        let start = std::time::Instant::now();
-        let e = std::thread::scope(|s| {
-            let work = s.spawn(|| unwrap(&glb, &cancel).unwrap_err());
-            std::thread::sleep(std::time::Duration::from_millis(700));
-            cancel.cancel();
-            work.join().unwrap()
-        });
-        assert_eq!(e.code, ErrorCode::Cancelled);
-        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+    fn it_stops_while_cutting_one_piece() {
+        // 한 덩어리를 나누는 동안에도 묻는지 센다. 걸린 시간으로 재면 바쁜 PC에서 틀린다.
+        let (points, _, ids) = ball(24);
+        let asks = |stop_at: usize| {
+            let asked = AtomicUsize::new(0);
+            let going = || asked.fetch_add(1, Ordering::Relaxed) + 1 < stop_at;
+            let made = xatlas::lay_out(&[(points.clone(), &ids[..])], SIDE, GAP, &going);
+            (made.map(drop).map_err(|e| e.code), asked.into_inner())
+        };
+        let (made, all) = asks(usize::MAX);
+        assert!(
+            made.is_ok() && all > ids.len() / 6,
+            "{all} {}",
+            ids.len() / 3
+        );
+        let (made, few) = asks(500);
+        assert_eq!(made, Err(ErrorCode::Cancelled));
+        assert!(few < 600, "{few}");
         // 너무 크면 시작하기 전에 알린다.
         let e = unwrap(&smooth(200), &Cancel::default()).unwrap_err();
         assert_eq!(e.code, ErrorCode::LimitExceeded);
