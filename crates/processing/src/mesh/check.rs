@@ -263,6 +263,9 @@ pub fn validate(
     }
     if person && let (Some(size), Some((lo, _))) = (model.info.size, model.span.0) {
         let height = size[1];
+        // 가져올 때 처음 골라져 있는 종류라, 소품을 캐릭터로 넣는 일이 많다.
+        let mut other = (category == Category::Character)
+            .then_some(". 사람이 아니라면 “정보와 출처”에서 종류를 바꿔 주세요");
         if !model.info.in_meters {
             add(
                 "mesh.scale",
@@ -275,7 +278,10 @@ pub fn validate(
             add(
                 "mesh.scale",
                 Error,
-                format!("높이가 {height:.2}m입니다. 캐릭터는 {min}~{max}m여야 합니다"),
+                format!(
+                    "높이가 {height:.2}m입니다. 캐릭터는 {min}~{max}m여야 합니다{}",
+                    other.take().unwrap_or_default()
+                ),
                 json!({ "expected": [min, max], "actual": height }),
             );
         }
@@ -290,7 +296,8 @@ pub fn validate(
         };
         if let Some(message) = message {
             let evidence = json!({ "size": size, "bottom": lo[1] });
-            add("mesh.axis", Error, message.into(), evidence);
+            let message = format!("{message}{}", other.unwrap_or_default());
+            add("mesh.axis", Error, message, evidence);
         }
     }
     Ok(found)
@@ -841,6 +848,27 @@ mod tests {
             .iter()
             .map(|f| (f.rule_id.as_str(), f.severity))
             .collect()
+    }
+
+    #[test]
+    fn a_thing_taken_for_a_person_is_told_once_how_to_change_it() {
+        // 10cm로 줄인 공. 사람이라면 키도 발의 자리도 틀렸다.
+        let glb = fit::edit(&file("ball.glb"), |json, _| {
+            for node in json["nodes"].as_array_mut().unwrap() {
+                node["scale"] = json!([0.1, 0.1, 0.1]);
+            }
+            Ok(())
+        });
+        let glb = glb.unwrap();
+        let told = |category| {
+            let found = validate("glb", &glb, &|_| None, category, None).unwrap();
+            let told = found.iter().filter(|f| f.message.contains("종류"));
+            (told.count(), rules(&found).contains(&("mesh.scale", Error)))
+        };
+        assert_eq!(told(Category::Character), (1, true));
+        // 몸으로 등록한 것은 사람이 맞다.
+        assert_eq!(told(Category::BaseMesh), (0, true));
+        assert_eq!(told(Category::Prop), (0, false));
     }
 
     type Cube = (Vec<[f64; 3]>, Vec<Vec<usize>>);

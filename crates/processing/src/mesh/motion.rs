@@ -61,7 +61,7 @@ pub fn wear(
         let lost = rig::missing(bones);
         if !lost.is_empty() {
             return Err(bad(format!(
-                "{what}에서 찾지 못한 뼈: {}. 사람 모양의 뼈대만 동작을 옮길 수 있습니다",
+                "사람 모양의 뼈대만 동작을 옮길 수 있습니다. {what}에서 찾지 못한 뼈: {}",
                 lost.join(", ")
             )));
         }

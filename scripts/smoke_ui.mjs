@@ -273,9 +273,9 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   pick(broken);
   await run(`await press("가져오기"); await tick("읽지 못한 파일도 보관하기"); await press("파일 고르기"); await press("1개 가져오기"); await see("보관만"); await tick("읽지 못한 파일도 보관하기"); await press("모든 에셋 보기"); await openTile("tiles"); await heading("tiles"); await see("Aseprite로 펼치기")`);
   pick(join(process.cwd(), "Cargo.toml"));
-  await run(`await press("설정"); await press("Aseprite 고르기"); await see("입력값이 올바르지 않습니다")`);
+  await run(`await press("설정"); await press("Aseprite 고르기"); await see("exe 파일이 아닙니다")`);
   pick(join(process.cwd(), "target/debug/examples/fake_tool.exe"));
-  await run(`await press("Aseprite 고르기"); await see("버전 1.3.0-시험"); await fill("동시에 쓸 코어 수", "0"); await press("저장"); await see("1부터"); await see("입력값이 올바르지 않습니다"); await fill("동시에 쓸 코어 수", "2"); await press("저장"); await see("설정을 저장했습니다")`);
+  await run(`await press("Aseprite 고르기"); await see("버전 1.3.0-시험"); await fill("동시에 쓸 코어 수", "0"); await press("저장"); await see("1부터"); await fill("동시에 쓸 코어 수", "2"); await press("저장"); await see("설정을 저장했습니다")`);
   await shot("settings");
   const saved = JSON.parse(readFileSync(join(temp, "settings.json"), "utf8"));
   check("프로그램과 자원 상한을 확인하고 저장한다", saved.limits.threads === 2 && saved.tools.aseprite.endsWith("fake_tool.exe"));
@@ -580,6 +580,14 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   check("면의 모서리만 볼 수 있다", wires.lines > 100 && wires.lines < wires.full * 0.9, wires);
   const ready = await run(`if (document.body.innerText.includes('"삼각형이')) await tick('"삼각형이'); await tick('"발이 바닥'); await fill("사유", "공이라 떠 있습니다"); await press("이 모델 쓰기"); await see("이 모델을 쓰기로 했습니다"); await see("원래 모델의 그림이 옮겨집니다"); await press("그림 만들기"); await openSide("자세한 설정"); await see("UV 펼치기"); return ["텍스처 만들기", "UV 펼치기"].filter((b) => button(b))`);
   check("TC-M07-05 쓰기로 하면 다음 일을 할 수 있다", ready.length === 2, ready);
+  // 가져올 때 잘못 고른 종류는 나중에 바꾼다. 사람이 아니면 발이 뜬 것은 잘못이 아니다.
+  const kind = await run(`await openSide("정보와 출처"); await see("발이 바닥(높이 0)에 있지 않습니다. 사람이 아니라면"); await fill("종류", "소품"); await wait("다시 검사함", () => !document.body.innerText.includes("발이 바닥(높이 0)")); return { now: document.querySelector(".side").innerText.includes("소품,"), names: [...all("select").find((s) => s.labels[0]?.innerText.includes("종류")).options].map((o) => o.text) }`);
+  await shot("category");
+  check("가져온 뒤에 종류를 바꾸면 그 종류로 다시 검사한다", kind.now && !kind.names.includes("소리"), kind);
+  // 뼈대를 알아보지 못하면 눌러 보기 전에 알린다.
+  const strange = await run(`await press("모든 에셋"); await fill("이름이나 태그 찾기", ""); await openTile("robot glb"); await heading("robot glb"); await openSide("자세한 설정"); await see("뼈의 이름을 알아볼 수 없어"); return all("h2").map((h) => h.textContent)`);
+  await shot("strange-bones");
+  check("뼈대를 알아보지 못한 모델에는 동작과 옷 칸이 없다", !strange.includes("동작 입히기") && !strange.includes("머리카락, 옷, 장비 붙이기") && strange.includes("여러 일을 한 번에 하기"), strange);
   // 동작 입히기 (REQ-M09-03). 받은 동작이 없으면 받는 법을 알리고, 있으면 골라 입힌다.
   pick(join(models, "person.glb"));
   await run(`await press("모든 에셋"); await fill("이름이나 태그 찾기", ""); await press("가져오기"); await press("파일 고르기"); await see("person"); await press("1개 가져오기"); await heading("person"); await see("동작은 자세한 설정에서 입힙니다."); await openSide("자세한 설정"); await see("동작 입히기"); await see("Without Skin")`);

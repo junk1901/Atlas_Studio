@@ -146,14 +146,19 @@ export function useAction() {
 }
 
 const NO_STANCES: Stance[] = [];
-/** 사람 모양의 뼈대가 잘 구부러지는지 볼 자세. 볼 수 없으면 비어 있다. */
-export const useStances = (r: Revision | undefined) =>
+const useBends = (r: Revision | undefined) =>
   useQuery({
     queryKey: ["stances", r?.id],
     queryFn: () => ipc.modelStances(r?.id ?? ""),
     enabled: r?.format === "glb" && Boolean(r.model?.bones),
     staleTime: Number.POSITIVE_INFINITY,
-  }).data ?? NO_STANCES;
+  }).data;
+/** 사람 모양의 뼈대가 잘 구부러지는지 볼 자세. 볼 수 없으면 비어 있다. */
+export const useStances = (r: Revision | undefined) =>
+  useBends(r) ?? NO_STANCES;
+/** 뼈는 있지만 어느 것이 팔이고 다리인지 몰라 동작을 입히거나 물건을 붙일 수 없는가. */
+export const useStrangeBones = (r: Revision | undefined) =>
+  useBends(r)?.length === 0;
 
 type Made = Extract<JobOutput, { kind: "revision" }>;
 /** 결과를 만드는 작업을 시작하고, 모두 저장되면 `onSaved`에 첫 결과의 리비전과 모든 결과를 한 번 알린다. */

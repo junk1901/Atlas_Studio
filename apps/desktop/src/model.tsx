@@ -5,7 +5,13 @@ import type { ModelInfo } from "./bindings/ModelInfo";
 import type { Project } from "./bindings/Project";
 import type { RenderLook } from "./bindings/RenderLook";
 import type { Revision } from "./bindings/Revision";
-import { useBases, useMotions, useProgress, useRevisionJob } from "./data";
+import {
+  useBases,
+  useMotions,
+  useProgress,
+  useRevisionJob,
+  useStrangeBones,
+} from "./data";
 import { ipc } from "./ipc";
 import {
   ADJUST,
@@ -532,6 +538,7 @@ export function CharacterPanel(props: {
   );
   const moving = props.clip !== null || order?.plan.motions.length;
   const heavy = texture && props.model.triangles / Number(part) > UNWRAP_LIMIT;
+  const strange = useStrangeBones(revision);
   // GLB가 아니면 Blender로 먼저 바꿔야 한다.
   const stuck = !how || (revision.format !== "glb" && !blender);
   return (
@@ -553,20 +560,30 @@ export function CharacterPanel(props: {
       ) : (
         <>
           <ErrorBox error={bases.error ?? motions.error} />
-          <fieldset className="max-h-40 space-y-2 overflow-y-auto wrap-anywhere">
-            <legend className="font-semibold">붙일 것</legend>
-            {items.map((i) => box(i.item, `${i.name}: ${SLOTS[i.slot]}`))}
-            {!items.length && (
-              <p>옷이나 장비를 기본 모델로 등록하면 여기에 나옵니다.</p>
-            )}
-          </fieldset>
-          <fieldset className="max-h-40 space-y-2 overflow-y-auto wrap-anywhere">
-            <legend className="font-semibold">입힐 동작</legend>
-            {moves.map((m) => box(m.key, m.label))}
-            {!moves.length && (
-              <p>동작 파일을 이 프로젝트에 가져오면 여기에 나옵니다.</p>
-            )}
-          </fieldset>
+          {strange ? (
+            <p className="text-warn">
+              이 모델은 뼈의 이름을 알아볼 수 없어 동작을 입히거나 머리카락, 옷,
+              장비를 붙일 수 없습니다. 사람 모양이고 뼈 이름이 Mixamo나 VRM
+              방식이어야 합니다. “몸 만들기”로 만든 몸에는 쓸 수 있습니다.
+            </p>
+          ) : (
+            <>
+              <fieldset className="max-h-40 space-y-2 overflow-y-auto wrap-anywhere">
+                <legend className="font-semibold">붙일 것</legend>
+                {items.map((i) => box(i.item, `${i.name}: ${SLOTS[i.slot]}`))}
+                {!items.length && (
+                  <p>옷이나 장비를 기본 모델로 등록하면 여기에 나옵니다.</p>
+                )}
+              </fieldset>
+              <fieldset className="max-h-40 space-y-2 overflow-y-auto wrap-anywhere">
+                <legend className="font-semibold">입힐 동작</legend>
+                {moves.map((m) => box(m.key, m.label))}
+                {!moves.length && (
+                  <p>동작 파일을 이 프로젝트에 가져오면 여기에 나옵니다.</p>
+                )}
+              </fieldset>
+            </>
+          )}
           <Choice
             label="모델을 가볍게 할까요?"
             value={part}
