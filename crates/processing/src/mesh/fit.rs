@@ -361,6 +361,18 @@ pub(super) fn parse(glb: &[u8]) -> Result<(Value, &[u8])> {
     Ok((json, &glb[end..]))
 }
 
+/// 빈 값을 뺀다. 없는 칸을 고치려고 들여다보면 빈 값이 생기는데, glTF에는 빈 값을 쓸 수 없어 읽지 못하는 프로그램이 있다.
+fn drop_null(value: &mut Value) {
+    match value {
+        Value::Object(all) => {
+            all.retain(|_, v| !v.is_null());
+            all.values_mut().for_each(drop_null);
+        }
+        Value::Array(all) => all.iter_mut().for_each(drop_null),
+        _ => {}
+    }
+}
+
 /// GLB의 정보를 고친다.
 pub(super) fn edit(
     glb: &[u8],
@@ -369,6 +381,7 @@ pub(super) fn edit(
     let (mut json, rest) = parse(glb)?;
     let mut rest = Cow::Borrowed(rest);
     change(&mut json, &mut rest)?;
+    drop_null(&mut json);
 
     let mut text = json.to_string();
     text.extend(std::iter::repeat_n(

@@ -25,7 +25,13 @@ import type { Recipe } from "./bindings/Recipe";
 import type { Revision } from "./bindings/Revision";
 import type { SheetMeta } from "./bindings/SheetMeta";
 import { Compare, type Shown, type Spot } from "./compare";
-import { useAction, useAsset, usePresets, useRevisionJob } from "./data";
+import {
+  useAction,
+  useAsset,
+  usePresets,
+  useRevisionJob,
+  useStances,
+} from "./data";
 import { ipc, previewUrl, thumbUrl } from "./ipc";
 import {
   type Ask,
@@ -59,6 +65,7 @@ import {
   RIGHTS,
   receivedText,
   reduceSource,
+  retopoSource,
   revisionName,
   rowStatus,
   SEVERITY,
@@ -66,6 +73,7 @@ import {
   shownModel,
   suggestDot,
   tagNames,
+  unseen,
   wholeOf,
   wholeSize,
   withOutline,
@@ -81,6 +89,7 @@ import {
   PartsPanel,
   ReducePanel,
   RenderPanel,
+  RetopoPanel,
   TexturePanel,
   UnwrapPanel,
 } from "./model";
@@ -257,11 +266,11 @@ function Detail(
   }, []);
   const { onAsk } = props;
   useEffect(() => onAsk(ask), [onAsk, ask]);
-  // 모델은 면을 줄인 것만 처음부터 줄이기 전과 나란히 보여 준다.
+  // 모델은 면을 줄이거나 다시 짠 것만 처음부터 그 전과 나란히 보여 준다.
   const leftId =
     chosenLeft ??
     (right?.model
-      ? right !== reduceSource(revisions, right) && right.parent_id
+      ? right !== retopoSource(revisions, right) && right.parent_id
       : original?.id);
   const left = revisions.find(
     (r) =>
@@ -355,6 +364,9 @@ function Detail(
     rightShown.height === spec.canvas.height;
   const measured = measuredText(right.recipe, right.model);
   const light = reduceSource(revisions, right);
+  const firm = retopoSource(revisions, right);
+  const woven = right.recipe?.nodes[0]?.type === "model_retopo";
+  const waiting = unseen(right);
   const whole = !preview && right.recipe ? wholeOf(right.recipe) : null;
   const found = preview?.findings ?? findings.data ?? [];
   const moving = image && !preview && sheet && sheet.frames.length > 1;
@@ -364,7 +376,8 @@ function Detail(
     image ||
     (sound && right.format === "ogg") ||
     (right.model !== null && findings.data !== undefined);
-  const makeable = (image && !measured) || right.model !== null || sound;
+  const makeable =
+    (image && !measured) || (right.model !== null && !waiting) || sound;
   const FilePanel = right.format === "svg" ? VectorPanel : SheetPanel;
   const toggle = (which: "info" | "more") =>
     setSide(side === which ? null : which);
@@ -400,142 +413,156 @@ function Detail(
   );
   // 붙인 직후에는 자리를 고치거나 하나 더 붙이는 일이 많다.
   const justPut = right.recipe?.nodes[0]?.type === "model_attach";
-  const panels = !preview && (
-    <>
-      {justPut && attachPanel}
-      {model && model.bones > 0 && (
-        <CharacterPanel
-          key={`chain${right.id}`}
-          project={project}
-          revision={right}
-          model={model}
-          clip={clip}
-          hidden={hidden}
-          attached={attachedTo(revisions, right)}
-          job={chain}
-        />
-      )}
-      {parts.length > 1 && (
-        <PartsPanel
-          key={`parts${right.id}`}
-          project={project}
-          revision={right}
-          parts={parts}
-          hidden={hidden}
-          onHide={setOff}
-          onSaved={pick}
-        />
-      )}
-      {right.format === "glb" && model && model.bones > 0 && (
-        <>
-          <MotionPanel
-            key={`motion${right.id}`}
-            project={project}
-            revision={right}
-            onSaved={pick}
-          />
-          {!justPut && attachPanel}
-        </>
-      )}
-      {light.format === "glb" && light.model && (
-        <ReducePanel
-          key={`light${right.id}`}
-          project={project}
-          source={light}
-          model={light.model}
-          report={light === right ? null : measured}
-          onSaved={pick}
-        />
-      )}
-      {right.format === "glb" && model && (
-        <TexturePanel
-          key={`texture${right.id}`}
-          project={project}
-          revision={right}
-          model={model}
-          onSaved={pick}
-        />
-      )}
-      {right.format === "glb" && model && (
-        <UnwrapPanel
-          key={`uv${right.id}`}
-          project={project}
-          revision={right}
-          model={model}
-          onSaved={pick}
-        />
-      )}
-      {source?.model && (
-        <NormalizePanel
-          key={`fit${right.id}`}
-          project={project}
-          original={source}
-          model={(source === right && model) || source.model}
-          hidden={hidden}
-          onSaved={pick}
-        />
-      )}
-      {isAse(right.format) && (
-        <AsepritePanel
-          key={`ase${right.id}`}
-          project={project}
-          revision={right}
-          onSaved={pick}
-        />
-      )}
-      {image && right.format !== "svg" && (
-        <BackgroundPanel
-          key={`matte${right.id}`}
-          project={project}
-          revision={right}
-          onSaved={pick}
-        />
-      )}
-      {image && right.format !== "svg" && (
-        <StartPanel
-          key={`start${base.id}`}
-          project={project}
-          go={go}
-          name={row.name}
-          revisionId={base.id}
-        />
-      )}
-      {image && right.format !== "svg" && (
-        <DepthPanel
-          key={`depth${right.id}`}
-          project={project}
-          revision={right}
-          onMade={(id) =>
-            go({ at: "asset", ids: [id], index: 0, review: false })
-          }
-        />
-      )}
-      {image && (
-        <FilePanel
-          key={`sheet${right.id}`}
-          project={project}
-          revision={right}
-          onSaved={pick}
-        />
-      )}
-      {decidable && ask === "make" && !back && (
-        <section className="panel space-y-2">
-          <h2>바꾸지 않고 쓰기</h2>
-          <p>이 파일을 그대로 게임에 넣을 때만 고르세요.</p>
-          <button
-            type="button"
-            className="btn"
-            onClick={() => {
-              setAsked("decide");
-              closeSide();
-            }}
-          >
-            그대로 쓸지 정하기
-          </button>
-        </section>
-      )}
-    </>
+  const retopoPanel = firm.format === "glb" && firm.model && (
+    <RetopoPanel
+      key={`retopo${right.id}`}
+      project={project}
+      source={firm}
+      model={firm.model}
+      waiting={waiting}
+      onSaved={pick}
+    />
   );
+  // 살펴보기 전에는 다시 짜는 것 말고 이어서 할 수 있는 일이 없다.
+  const panels = waiting
+    ? retopoPanel
+    : !preview && (
+        <>
+          {justPut && attachPanel}
+          {model && model.bones > 0 && (
+            <CharacterPanel
+              key={`chain${right.id}`}
+              project={project}
+              revision={right}
+              model={model}
+              clip={clip}
+              hidden={hidden}
+              attached={attachedTo(revisions, right)}
+              job={chain}
+            />
+          )}
+          {parts.length > 1 && (
+            <PartsPanel
+              key={`parts${right.id}`}
+              project={project}
+              revision={right}
+              parts={parts}
+              hidden={hidden}
+              onHide={setOff}
+              onSaved={pick}
+            />
+          )}
+          {right.format === "glb" && model && model.bones > 0 && (
+            <>
+              <MotionPanel
+                key={`motion${right.id}`}
+                project={project}
+                revision={right}
+                onSaved={pick}
+              />
+              {!justPut && attachPanel}
+            </>
+          )}
+          {light.format === "glb" && light.model && (
+            <ReducePanel
+              key={`light${right.id}`}
+              project={project}
+              source={light}
+              model={light.model}
+              report={light === right ? null : measured}
+              onSaved={pick}
+            />
+          )}
+          {retopoPanel}
+          {right.format === "glb" && model && (
+            <TexturePanel
+              key={`texture${right.id}`}
+              project={project}
+              revision={right}
+              model={model}
+              onSaved={pick}
+            />
+          )}
+          {right.format === "glb" && model && (
+            <UnwrapPanel
+              key={`uv${right.id}`}
+              project={project}
+              revision={right}
+              model={model}
+              onSaved={pick}
+            />
+          )}
+          {source?.model && (
+            <NormalizePanel
+              key={`fit${right.id}`}
+              project={project}
+              original={source}
+              model={(source === right && model) || source.model}
+              hidden={hidden}
+              onSaved={pick}
+            />
+          )}
+          {isAse(right.format) && (
+            <AsepritePanel
+              key={`ase${right.id}`}
+              project={project}
+              revision={right}
+              onSaved={pick}
+            />
+          )}
+          {image && right.format !== "svg" && (
+            <BackgroundPanel
+              key={`matte${right.id}`}
+              project={project}
+              revision={right}
+              onSaved={pick}
+            />
+          )}
+          {image && right.format !== "svg" && (
+            <StartPanel
+              key={`start${base.id}`}
+              project={project}
+              go={go}
+              name={row.name}
+              revisionId={base.id}
+            />
+          )}
+          {image && right.format !== "svg" && (
+            <DepthPanel
+              key={`depth${right.id}`}
+              project={project}
+              revision={right}
+              onMade={(id) =>
+                go({ at: "asset", ids: [id], index: 0, review: false })
+              }
+            />
+          )}
+          {image && (
+            <FilePanel
+              key={`sheet${right.id}`}
+              project={project}
+              revision={right}
+              onSaved={pick}
+            />
+          )}
+          {decidable && ask === "make" && !back && (
+            <section className="panel space-y-2">
+              <h2>바꾸지 않고 쓰기</h2>
+              <p>이 파일을 그대로 게임에 넣을 때만 고르세요.</p>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setAsked("decide");
+                  closeSide();
+                }}
+              >
+                그대로 쓸지 정하기
+              </button>
+            </section>
+          )}
+        </>
+      );
   const view = moving && (
     <button type="button" className="btn" onClick={() => setFlat(!flat)}>
       {flat ? "움직임 보기" : "시트 전체 보기"}
@@ -706,8 +733,11 @@ function Detail(
               ? () => setAsked("make")
               : undefined
           }
-          more={image && !makeable ? more : undefined}
+          more={(image && !makeable) || waiting ? more : undefined}
         >
+          {woven && (
+            <WovenGuide revision={right} waiting={waiting} report={measured} />
+          )}
           {moving && sheet.tags.length > 1 && (
             <Parts
               revision={right}
@@ -1194,6 +1224,30 @@ function Findings(
   );
 }
 
+/** 면을 다시 짠 모델에서 살펴볼 것. 쓰기로 했으면 다음에 할 일. */
+function WovenGuide(props: {
+  revision: Revision;
+  waiting: boolean;
+  report: string | null;
+}) {
+  const bends = useStances(props.revision).length > 0;
+  if (!props.waiting)
+    return (
+      <p>
+        게임에 넣기 전에 “그림 만들기”의 자세한 설정에서 “텍스처 만들기”를 하면
+        원래 모델의 그림이 옮겨집니다.
+      </p>
+    );
+  return (
+    <p>
+      {props.report} 왼쪽의 원래 모델과 견주어 손, 얼굴, 이빨처럼 작은 곳과
+      구멍을 살펴보세요.
+      {bends && " 화면 위의 “동작”에서 앉기 같은 자세로 바꿔 관절도 보세요."}
+    </p>
+  );
+}
+
+/** 결과를 쓸지 정한다. */
 function Decide(props: {
   project: Project;
   revision: Revision;
@@ -1255,7 +1309,7 @@ function Decide(props: {
             className={
               errors.length
                 ? "text-bad"
-                : props.unchecked && !approved
+                : (props.unchecked && !approved) || unseen(revision)
                   ? "text-soft"
                   : "text-good"
             }
@@ -1264,9 +1318,11 @@ function Decide(props: {
               ? findingSummary(findings)
               : approved
                 ? "이제 내보낼 수 있습니다."
-                : props.unchecked
-                  ? "규격에 맞는지는 “이 그림 쓰기”를 누르면 검사합니다."
-                  : "바로 쓸 수 있습니다. 걸린 것이 없습니다."}
+                : unseen(revision)
+                  ? "검사에 걸린 것은 없습니다. 모양은 직접 보고 정하세요."
+                  : props.unchecked
+                    ? "규격에 맞는지는 “이 그림 쓰기”를 누르면 검사합니다."
+                    : "바로 쓸 수 있습니다. 걸린 것이 없습니다."}
           </p>
           {findings.length > 0 && (
             <button type="button" className="link" onClick={props.onInfo}>

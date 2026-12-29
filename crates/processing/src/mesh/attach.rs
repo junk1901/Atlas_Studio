@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use rayon::prelude::*;
 use serde_json::{Value, json};
 use studio_core::{
-    AppError, ErrorCode, ModelAttach, ModelAttached, Result,
+    AppError, ErrorCode, ModelAttach, ModelAttached, Result, Stance,
     recipe::AttachSlot::{self, Back, Body, Head, LeftHand, RightHand, Waist},
 };
 use ufbx::{Quat, Transform, Vec3, matrix_invert, matrix_mul, quat_mul, quat_rotate_vec3};
@@ -909,6 +909,33 @@ pub(super) fn fitting(glb: &[u8]) -> Result<Vec<Worn>> {
     Ok(out)
 }
 
+/// 사람 모양의 뼈대를 검사할 자세로 돌리는 방법. 처음 자세는 뺀다. 사람 모양이 아니면 비어 있다.
+pub fn stances(glb: &[u8]) -> Result<Vec<Stance>> {
+    let bones = Bones::read(glb)?;
+    if !rig::missing(&bones.bones).is_empty() {
+        return Ok(vec![]);
+    }
+    let rest = bones.world(&bones.local);
+    let each = POSES[1..].iter().map(|(name, to)| {
+        let now = posed(&bones, &rest, to);
+        let turned = to.iter().filter_map(|(bone, ..)| bones.bones.get(*bone));
+        let turn = |node: &usize| {
+            let parent = bones.order.iter().find(|o| o.0 == *node).and_then(|o| o.1);
+            let local = match parent {
+                Some(p) => matrix_mul(&matrix_invert(&now[p]), &now[*node]),
+                None => now[*node],
+            };
+            let Quat { x, y, z, w } = ufbx::matrix_to_transform(&local).rotation;
+            (*node as u32, [x, y, z, w])
+        };
+        Stance {
+            name: (*name).into(),
+            turns: turned.map(turn).collect(),
+        }
+    });
+    Ok(each.collect())
+}
+
 /// 뼈마다 정한 쪽을 보게 돌렸을 때 모든 노드의 자리. 나머지는 부모를 따라간다.
 fn posed(bones: &Bones, rest: &[ufbx::Matrix], to: &[(&str, &str, [f64; 3])]) -> Vec<ufbx::Matrix> {
     let at = |m: &ufbx::Matrix| vec3([m.m03, m.m13, m.m23]);
@@ -952,6 +979,39 @@ mod tests {
     use super::*;
     use crate::mesh::{probe, validate};
     use studio_core::{Category, Severity};
+
+    #[test]
+    fn stances_turn_only_the_bones_of_a_person() {
+        let robot = std::fs::read("../../tests/fixtures/model/robot.glb").unwrap();
+        assert_eq!(stances(&robot).unwrap(), []);
+        let glb = person();
+        let all = stances(&glb).unwrap();
+        let names: Vec<_> = all.iter().map(|s| &*s.name).collect();
+        assert_eq!(names, ["팔 위로", "앉기", "달리기", "웅크리기"]);
+        // 적힌 대로 노드를 돌리면 검사할 때 쓰는 자세와 같은 곳에 놓인다.
+        let bones = Bones::read(&glb).unwrap();
+        let rest = bones.world(&bones.local);
+        for (stance, (_, to)) in all.iter().zip(&POSES[1..]) {
+            let mut local = bones.local.clone();
+            for (node, [x, y, z, w]) in &stance.turns {
+                local[*node as usize].rotation = Quat {
+                    x: *x,
+                    y: *y,
+                    z: *z,
+                    w: *w,
+                };
+            }
+            let (made, want) = (bones.world(&local), posed(&bones, &rest, to));
+            for (i, _) in &bones.order {
+                let off = [
+                    made[*i].m03 - want[*i].m03,
+                    made[*i].m13 - want[*i].m13,
+                    made[*i].m23 - want[*i].m23,
+                ];
+                assert!(length(off) < 1e-4, "{} {i} {off:?}", stance.name);
+            }
+        }
+    }
 
     fn person() -> Vec<u8> {
         std::fs::read("../../tests/fixtures/model/person.glb").unwrap()

@@ -13,9 +13,9 @@ use studio_adapters::{
 };
 use studio_core::{
     AppError, BaseKind, Cancel, Category, Clip, ErrorCode, Finding, MediaKind, ModelAttach,
-    ModelInfo, ModelMotion, ModelNormalize, ModelReduce, ModelReduced, ModelRender, ModelTexture,
-    ModelUnwrap, Recipe, RenderLook, Result, Revision, Severity, SheetTag, TagDirection, ToolKind,
-    new_id, recipe::Op,
+    ModelInfo, ModelMotion, ModelNormalize, ModelReduce, ModelReduced, ModelRender, ModelRetopo,
+    ModelTexture, ModelUnwrap, Recipe, RenderLook, Result, Revision, RevisionState, Severity,
+    SheetTag, Stance, TagDirection, ToolKind, new_id, recipe::Op,
 };
 use studio_processing::{
     Limits,
@@ -40,6 +40,8 @@ const SLACK_MS: u32 = 20;
 
 /// 텍스처에서 색이 틀릴 수 있는 넓이가 이보다 많으면 알린다.
 const MISSED: f64 = 0.01;
+/// 면을 다시 짜서 모델 대각선의 이만큼보다 멀어진 곳이 있으면 알린다. 사람의 손가락 반 마디쯤이다.
+const LOST: f64 = 0.02;
 
 /// Blender가 쓰는 메모리. 삼각형 98만 개인 19MB FBX에서 약 600MB를 썼다. 한 번에 하나만 실행한다.
 pub fn need(lib: &Library, revision_id: &str) -> Amounts {
@@ -50,6 +52,13 @@ pub fn need(lib: &Library, revision_id: &str) -> Amounts {
         gpu: 1,
         ..Amounts::memory((512 << 20) + size * 32)
     }
+}
+
+/// 면을 다시 짜는 데 쓰는 메모리. 만들 면이 많을수록 잘게 쪼개서 짠다.
+pub fn retopo_need(lib: &Library, revision_id: &str, triangles: u32) -> Amounts {
+    let mut need = need(lib, revision_id);
+    need.memory += u64::from(triangles) * (24 << 10);
+    need
 }
 
 /// 앱 안에서 GLB를 고치는 데 쓰는 메모리.
@@ -142,6 +151,51 @@ pub fn reduce(lib: &Library, revision_id: &str, triangles: u32, item: &Item) -> 
     keep(lib, &[&from], made, op, true, item)
 }
 
+/// GLB의 면을 Blender로 새로 짜서 `triangles`개쯤인 새 리비전으로 만든다. 사람이 승인하기 전에는 다음 처리에 쓸 수 없다.
+pub fn retopo(
+    lib: &Library,
+    revision_id: &str,
+    triangles: u32,
+    blender: &Blender,
+    item: &Item,
+) -> Result<String> {
+    let from = lib.read(|c| revision::get(c, revision_id))?;
+    let before = lib.read_blob(&from.hash)?;
+    let version = tool::probe(ToolKind::Blender, &blender.exe)?;
+    let nets = mesh::nets(&before, triangles)?;
+    let max = Limits::default().max_file_bytes;
+    let dir = lib.root().join("work").join(new_id());
+    let woven = blender::retopo(blender, &dir, &nets, max, &item.cancel, &tell(item));
+    let _ = fs::remove_dir_all(&dir);
+    let glb = mesh::retopo(&before, &woven?, &item.cancel)?;
+    let model = mesh::probe("glb", &glb, &|_| None)?;
+    let made = ModelReduced {
+        before: from.model.as_ref().map_or(0, |m| m.triangles),
+        after: model.triangles,
+        drift: mesh::compare(&before, &glb)?,
+    };
+    item.cancel.check()?;
+    let op = Op::ModelRetopo(ModelRetopo {
+        triangles,
+        version,
+        made: Some(made),
+    });
+    let made = (&glb[..], &model, &*from.file_name);
+    keep(lib, &[&from], made, op, true, item)
+}
+
+/// 면을 다시 짠 결과는 사람이 쓰기로 한 뒤에만 다음 처리에 쓴다.
+pub(crate) fn reviewed(r: &Revision) -> Result<()> {
+    use RevisionState::{Approved, Superseded};
+    let waits = matches!(first_op(r), Some(Op::ModelRetopo(_)))
+        && !matches!(r.state, Approved | Superseded);
+    if !waits {
+        return Ok(());
+    }
+    Err(AppError::new(ErrorCode::InvalidInput)
+        .with_detail("면을 다시 짠 모델은 모양을 살펴보고 쓰기로 한 뒤에 다음 일을 할 수 있습니다"))
+}
+
 /// GLB의 겉면을 텍스처 한 장에 펼쳐(UV) 새 리비전으로 만든다.
 pub fn unwrap(lib: &Library, revision_id: &str, item: &Item) -> Result<String> {
     let from = lib.read(|c| revision::get(c, revision_id))?;
@@ -153,7 +207,7 @@ pub fn unwrap(lib: &Library, revision_id: &str, item: &Item) -> Result<String> {
     keep(lib, &[&from], made, op, true, item)
 }
 
-/// 색과 굴곡을 가져올 모델과, 구울 모델. 면을 줄이거나 펼치거나 동작을 입혀도 메시의 차례는 그대로라 그 앞의 것에서 가져온다.
+/// 색과 굴곡을 가져올 모델과, 구울 모델. 면을 줄이거나 다시 짜거나 펼치거나 동작을 입혀도 메시의 차례는 그대로라 그 앞의 것에서 가져온다.
 fn look_of(c: &Connection, revision_id: &str) -> Result<(Revision, Revision)> {
     let mut to = revision::get(c, revision_id)?;
     // 다시 구울 때는 굽기 전의 모델에서 한다. 그래서 모양은 같은 리비전으로 남는다.
@@ -161,8 +215,10 @@ fn look_of(c: &Connection, revision_id: &str) -> Result<(Revision, Revision)> {
         to = revision::get(c, id)?;
     }
     let mut from = to.clone();
-    while let (Some(Op::ModelReduce(_) | Op::ModelUnwrap(_) | Op::ModelMotion(_)), Some(id)) =
-        (first_op(&from), &from.parent_id)
+    while let (
+        Some(Op::ModelReduce(_) | Op::ModelRetopo(_) | Op::ModelUnwrap(_) | Op::ModelMotion(_)),
+        Some(id),
+    ) = (first_op(&from), &from.parent_id)
     {
         from = revision::get(c, id)?;
     }
@@ -290,6 +346,7 @@ fn keep(
 ) -> Result<String> {
     let name = match op {
         Op::ModelReduce(_) => "reduce",
+        Op::ModelRetopo(_) => "retopo",
         Op::ModelUnwrap(_) => "unwrap",
         Op::ModelTexture(_) => "texture",
         Op::ModelMotion(_) => "motion",
@@ -327,7 +384,7 @@ fn keep(
     )
 }
 
-/// 모델을 맞춘 처리. 맞춘 뒤에 면을 줄이거나, UV를 펼치거나, 텍스처를 굽거나, 동작을 입히거나, 물건을 붙였으면 거슬러 올라가 찾는다.
+/// 모델을 맞춘 처리. 맞춘 뒤에 면을 줄이거나, 다시 짜거나, UV를 펼치거나, 텍스처를 굽거나, 동작을 입히거나, 물건을 붙였으면 거슬러 올라가 찾는다.
 fn fit_of(c: &Connection, r: &Revision) -> Result<Option<ModelNormalize>> {
     let mut at = r.clone();
     loop {
@@ -336,6 +393,7 @@ fn fit_of(c: &Connection, r: &Revision) -> Result<Option<ModelNormalize>> {
             (
                 Some(
                     Op::ModelReduce(_)
+                    | Op::ModelRetopo(_)
                     | Op::ModelUnwrap(_)
                     | Op::ModelTexture(_)
                     | Op::ModelMotion(_)
@@ -807,12 +865,40 @@ pub fn check(lib: &Library, revision_id: &str, project_id: &str) -> Result<Vec<F
             (from.materials, from.textures) = (to.materials.clone(), to.textures);
         }
     }
+    if let Some(Op::ModelRetopo(ModelRetopo { made: Some(m), .. })) = first_op(&model)
+        && let Some(d) = m.drift.as_ref().filter(|d| d.max > LOST)
+    {
+        found.push(Finding {
+            rule_id: "model.retopo_apart".into(),
+            rule_version: 1,
+            severity: Severity::Warn,
+            message: format!(
+                "원래 모양에서 모델 크기의 {:.1}%만큼 벗어난 곳이 있습니다. 손가락처럼 가는 곳이 사라졌는지 보고, 그렇다면 면을 더 많이 해서 다시 짜 보세요",
+                d.max * 100.0
+            ),
+            evidence: serde_json::json!({ "max": d.max }),
+        });
+    }
+    // 면은 새로 짰고, 맞지 않게 된 그림은 정점의 색으로 바꿨다.
+    if let (Some(Op::ModelRetopo(_)), Some((from, to))) = (first_op(&model), &mut both) {
+        from.triangles = to.triangles;
+        (from.materials, from.textures) = (to.materials.clone(), to.textures);
+    }
     // 동작은 일부러 더했다.
     if let (Some(Op::ModelMotion(_)), Some((from, to))) = (first_op(&model), &mut both) {
         from.clips = to.clips.clone();
     }
     found.extend(both.and_then(|(from, to)| changed(&from, &to)));
     Ok(found)
+}
+
+/// 잘 구부러지는지 볼 자세. GLB가 아니거나 사람 모양이 아니면 비어 있다.
+pub fn stances(lib: &Library, revision_id: &str) -> Result<Vec<Stance>> {
+    let r = lib.read(|c| revision::get(c, revision_id))?;
+    if r.format != "glb" {
+        return Ok(vec![]);
+    }
+    mesh::stances(&lib.read_blob(&r.hash)?)
 }
 
 /// 모델의 내용과, 함께 보관한 파일을 이름으로 찾아 주는 함수를 `work`에 준다.
@@ -869,6 +955,7 @@ fn lost(names: &[String]) -> Option<Finding> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::character;
     use crate::{
         bundle,
         import::import_file,
@@ -878,11 +965,12 @@ pub(crate) mod tests {
         testing::{Env, export_one},
     };
     use std::{path::PathBuf, sync::mpsc, time::Duration};
+    use studio_core::CharacterPlan;
     use studio_core::recipe::AttachSlot;
     use studio_core::{
         Canvas, Category, ClipChoice, Decision, DecisionRequest, Direction, ImportOptions, JobItem,
-        JobOutput, JobState, NodeState, Projection, RenderChoice, RevisionState, SourceInfo,
-        SourceOrigin, StylePreset, ToolInfo, recipe::UpAxis,
+        JobOutput, JobState, NodeState, Projection, RenderChoice, SourceInfo, SourceOrigin,
+        StylePreset, ToolInfo, recipe::UpAxis,
     };
 
     use studio_storage::rusqlite::Connection;
@@ -1095,6 +1183,153 @@ pub(crate) mod tests {
         let old = rules(&first.id);
         assert!(rules(&id).iter().all(|r| old.contains(r)), "{old:?}");
         assert_eq!(get(&env, &first.id).state, RevisionState::Draft);
+    }
+
+    fn decide(env: &Env, id: &str, decision: Decision) {
+        let request = DecisionRequest {
+            revision_id: id.into(),
+            project_id: env.project.clone(),
+            decision,
+            note: "공이라 떠 있습니다".into(),
+            waived_rules: vec!["mesh.axis".into()],
+        };
+        review::decide(&env.lib, &request).unwrap();
+    }
+
+    #[test]
+    fn tc_m07_05_a_rewoven_model_waits_for_a_person() {
+        let env = Env::new();
+        let first = ball(&env);
+        let Blender { exe, script } = blender(&env);
+        let tool = || ToolInfo {
+            kind: ToolKind::Blender,
+            path: Some(exe.to_string_lossy().into_owned()),
+            version: None,
+            problem: None,
+        };
+        let spec = JobSpec::retopo(&env.lib, &env.project, &first.id, 600, tool(), &script);
+        let (tx, rx) = mpsc::channel();
+        let jobs = Jobs::start(env.lib.clone(), move |e| drop(tx.send(e))).unwrap();
+        jobs.submit(&spec.unwrap()).unwrap();
+        while rx.recv_timeout(Duration::from_secs(30)).unwrap().state == JobState::Running {}
+        let all = env
+            .lib
+            .read(|c| revision::list(c, &first.asset_id))
+            .unwrap();
+        let made = all.into_iter().find(|r| r.id != first.id).unwrap();
+        assert_eq!(made.state, RevisionState::InReview);
+        assert_eq!(made.parent_id.as_ref(), Some(&first.id));
+        let Some(Op::ModelRetopo(op)) = first_op(&made) else {
+            panic!("다른 처리다");
+        };
+        assert_eq!((op.triangles, &*op.version), (600, "5.2.6 LTS"));
+        assert!(op.made.as_ref().unwrap().drift.is_some());
+        let found = check(&env.lib, &made.id, &env.project).unwrap();
+        assert!(
+            found.iter().all(|f| f.rule_id != "model.changed"),
+            "{found:?}"
+        );
+        assert!(work_is_empty(&env));
+
+        // 살펴보고 쓰기로 하기 전에는 어떤 일도 이어서 하지 못한다.
+        let (lib, project) = (&env.lib, &*env.project);
+        let id = &*made.id;
+        let to = |item: &str| ModelAttach {
+            item: item.into(),
+            name: String::new(),
+            slot: AttachSlot::Head,
+            nudge_m: [0.0; 3],
+            turn_deg: [0.0; 3],
+            size: 1.0,
+            hide: false,
+            made: None,
+        };
+        let source = Env::source(SourceOrigin::SelfMade);
+        let other = env.import("robot.glb", &robot("robot.glb"), source).1;
+        let next = || {
+            let plan = CharacterPlan {
+                part: Some(2),
+                ..Default::default()
+            };
+            let choice = RenderChoice {
+                clip: None,
+                fit: Some(KEEP),
+                look: RenderLook::Clay,
+            };
+            [
+                (
+                    "맞추기",
+                    JobSpec::model(lib, project, id, KEEP, tool, &script),
+                ),
+                ("줄이기", JobSpec::reduce(lib, project, id, vec![100])),
+                (
+                    "다시 짜기",
+                    JobSpec::retopo(lib, project, id, 600, tool(), &script),
+                ),
+                ("펼치기", JobSpec::unwrap(lib, project, id)),
+                ("텍스처", JobSpec::texture(lib, project, id, 1024)),
+                ("붙이기", JobSpec::attach(lib, project, &other, to(id))),
+                (
+                    "이어서",
+                    character::from_model(lib, project, id, plan, tool, &script),
+                ),
+                (
+                    "그리기",
+                    JobSpec::render(lib, project, id, choice, tool(), &script),
+                ),
+            ]
+        };
+        let waiting = |when: &str| {
+            for (what, spec) in next() {
+                let why = spec.err().and_then(|e| e.detail).unwrap_or_default();
+                assert!(why.contains("살펴보고"), "{when} {what}: {why}");
+            }
+        };
+        waiting("확인 전");
+        decide(&env, id, Decision::Rejected);
+        waiting("쓰지 않기로 한 것");
+        decide(&env, id, Decision::Approved);
+        for (what, spec) in next() {
+            let why = spec.err().and_then(|e| e.detail).unwrap_or_default();
+            assert!(!why.contains("살펴보고"), "{what}: {why}");
+        }
+        // 색은 다시 짜기 전의 모델에서 가져온다.
+        let made = texture(lib, id, 1024, &env.item()).unwrap();
+        let Some(Op::ModelTexture(op)) = first_op(&get(&env, &made)).cloned() else {
+            panic!("다른 처리다");
+        };
+        assert_eq!(op.made.unwrap().from, first.model.unwrap().triangles);
+    }
+
+    #[test]
+    fn a_rewoven_model_tells_what_it_lost() {
+        let env = Env::new();
+        let first = ball(&env);
+        let rule = |goal| {
+            let id = retopo(&env.lib, &first.id, goal, &blender(&env), &env.item()).unwrap();
+            let found = check(&env.lib, &id, &env.project).unwrap();
+            let one = found
+                .into_iter()
+                .find(|f| f.rule_id == "model.retopo_apart");
+            one.map(|f| f.severity)
+        };
+        assert_eq!(rule(600), None);
+        // 시험용 도구는 이 수를 받으면 뒤쪽 반을 잃어버린다.
+        assert_eq!(rule(501), Some(Severity::Warn));
+    }
+
+    #[test]
+    fn a_model_that_could_not_be_rewoven_leaves_nothing() {
+        let env = Env::new();
+        let first = ball(&env);
+        let e = retopo(&env.lib, &first.id, 499, &blender(&env), &env.item()).unwrap_err();
+        assert!(e.detail.unwrap().contains("다시 짜지 못했습니다"));
+        let all = env
+            .lib
+            .read(|c| revision::list(c, &first.asset_id))
+            .unwrap();
+        assert_eq!(all.len(), 1);
+        assert!(work_is_empty(&env));
     }
 
     #[test]

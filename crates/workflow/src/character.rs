@@ -79,6 +79,7 @@ pub fn from_model(
     if model.bones == 0 && !(plan.items.is_empty() && plan.motions.is_empty()) {
         return bad("뼈대가 든 모델에만 물건을 붙이고 동작을 입힐 수 있습니다");
     }
+    model::reviewed(&file)?;
     let mut steps = vec![];
     if let Some(fit) = plan.fit {
         let fitted = JobSpec::model(lib, project_id, revision_id, fit, &tool, script)?;

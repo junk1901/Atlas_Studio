@@ -22,6 +22,7 @@ import {
   PMREMGenerator,
   Points,
   PointsMaterial,
+  type Quaternion,
   RepeatWrapping,
   Scene,
   Sphere,
@@ -42,6 +43,8 @@ import { OBJLoader } from "three/examples/jsm/loaders/OBJLoader.js";
 import { TGALoader } from "three/examples/jsm/loaders/TGALoader.js";
 import type { Clip } from "./bindings/Clip";
 import type { Revision } from "./bindings/Revision";
+import type { Stance } from "./bindings/Stance";
+import { useStances } from "./data";
 import { ipc, modelUrl } from "./ipc";
 import { clipText, type ModelPart, type Place, revisionName } from "./logic";
 import { Choice, StageChips } from "./ui";
@@ -223,6 +226,10 @@ function open(box: HTMLElement, id: string, format: string) {
   let clips: AnimationClip[] = [];
   let parts: ReturnType<typeof objectsIn> = [];
   let mixer: AnimationMixer | undefined;
+  /** 파일에 적힌 차례로 찾는 노드. */
+  const nodes = new Map<number, Object3D>();
+  /** 자세를 보려고 돌려 둔 노드와 원래 회전. */
+  let bent: { node: Object3D; was: Quaternion }[] = [];
   let grid: LineSegments | undefined;
   /** 바둑판으로 바꿔 둔 조각의 원래 재질. */
   const own = new Map<Mesh, Mesh["material"]>();
@@ -280,6 +287,8 @@ function open(box: HTMLElement, id: string, format: string) {
       scene.add(model);
       const around = new Box3().setFromObject(model);
       if (format === "glb" && read.made) parts = objectsIn(read.made);
+      for (const [at, ref] of read.made?.associations ?? [])
+        if (ref?.nodes !== undefined) nodes.set(ref.nodes, at as Object3D);
       if (around.isEmpty()) return null;
       around.getBoundingSphere(whole);
       if (!Number.isFinite(whole.radius)) throw new Error("잘못된 좌표");
@@ -323,6 +332,14 @@ function open(box: HTMLElement, id: string, format: string) {
         });
       render();
     },
+    /** 면의 모서리만 그린다. */
+    wire(on: boolean) {
+      model?.traverse((o) => {
+        for (const m of [(o as Mesh).material ?? []].flat())
+          if ("wireframe" in m) m.wireframe = on;
+      });
+      render();
+    },
     /** 같은 쪽을 같은 거리에서 본다. */
     look(from: Vector3, to: Vector3) {
       led = true;
@@ -342,9 +359,17 @@ function open(box: HTMLElement, id: string, format: string) {
     },
     /** 1보다 작으면 다가간다. */
     zoom: (by: number) => controls.dollyIn(by),
-    /** 동작의 처음으로 간다. 동작을 주지 않으면 멈춘 자세로 돌아간다. */
-    pose(clip: Clip | null, index: number) {
+    /** 동작의 처음으로 간다. 동작을 주지 않으면 멈춘 자세로 돌아가 `turns`의 노드를 돌린다. */
+    pose(clip: Clip | null, index: number, turns: Stance["turns"]) {
       mixer?.stopAllAction();
+      for (const { node, was } of bent) node.quaternion.copy(was);
+      bent = turns.flatMap(([at, to]) => {
+        const node = nodes.get(at);
+        if (!node) return [];
+        const was = node.quaternion.clone();
+        node.quaternion.set(...to);
+        return [{ node, was }];
+      });
       // 앱과 three.js가 FBX의 동작을 읽는 차례는 다를 수 있다.
       const at = clips[index];
       const found =
@@ -462,7 +487,7 @@ function useStage(
 
 /** 나란히 볼 때 어느 모델인지 적는다. */
 const Tag = ({ revision }: { revision: Revision }) => (
-  <p className="float pointer-events-none absolute top-16 left-3">
+  <p className="float pointer-events-none absolute top-16 left-3 max-w-40">
     {revisionName(revision)}, 면 {revision.model?.triangles.toLocaleString()}개
   </p>
 );
@@ -496,19 +521,32 @@ export default function Viewer(props: {
   );
   // 검사가 짚어 주는 자리는 멈춘 자세의 것이다.
   const shown = places.length || clip === null ? null : (clips[clip] ?? null);
+  const [wired, setWired] = useState(false);
+  const stances = useStances(revision);
+  const others = useStances(beside);
+  /** 멈춘 채로 볼 자세의 이름. */
+  const [stance, setStance] = useState<string | null>(null);
+  const still = clip === null && !places.length ? stance : null;
 
   useEffect(() => stage?.mark(places), [stage, places]);
   useEffect(() => stage?.hide(hidden), [stage, hidden]);
   useEffect(() => {
-    for (const s of [stage, left.stage]) s?.check(checked);
-  }, [stage, left.stage, checked]);
+    for (const s of [stage, left.stage]) {
+      s?.check(checked);
+      // 바둑판으로 바꾸면 재질도 바뀐다.
+      s?.wire(wired && left.stage !== null);
+    }
+  }, [stage, left.stage, checked, wired]);
   useEffect(() => {
     if (stage) onParts(stage.parts());
   }, [stage, onParts]);
   // 나란히 볼 때는 둘을 함께 처음으로 돌려야 같은 자세가 된다.
   useEffect(() => {
-    for (const s of [stage, left.stage]) s?.pose(shown, clip ?? 0);
-  }, [stage, left.stage, shown, clip]);
+    const turns = (from: Stance[]) =>
+      from.find((s) => s.name === still)?.turns ?? [];
+    stage?.pose(shown, clip ?? 0, turns(stances));
+    left.stage?.pose(shown, clip ?? 0, turns(others));
+  }, [stage, left.stage, shown, clip, still, stances, others]);
   useEffect(() => {
     for (const s of [stage, left.stage]) s?.run(playing && shown !== null);
   }, [stage, left.stage, playing, shown]);
@@ -560,22 +598,30 @@ export default function Viewer(props: {
         </>
       )}
       <div className="pointer-events-none absolute inset-x-3 top-3 flex flex-wrap items-center gap-2 text-ink *:pointer-events-auto">
+        {(clips.length > 0 || stances.length > 0) && (
+          <Choice
+            inline
+            label="동작"
+            value={clip !== null ? `c${clip}` : stance ? `s${stance}` : "still"}
+            options={{
+              ...Object.fromEntries(
+                clips.map((c, i) => [`c${i}`, clipText(c)]),
+              ),
+              still: "멈춘 자세",
+              ...Object.fromEntries(
+                stances.map((s) => [`s${s.name}`, `${s.name} 자세`]),
+              ),
+            }}
+            onChange={(key) => {
+              const name = key.slice(1);
+              const moving = key.startsWith("c");
+              setStance(moving || key === "still" ? null : name);
+              props.onClip(moving ? Number(name) : null);
+            }}
+          />
+        )}
         {clips.length > 0 && (
           <>
-            <Choice
-              inline
-              label="동작"
-              value={clip === null ? "still" : `c${clip}`}
-              options={{
-                ...Object.fromEntries(
-                  clips.map((c, i) => [`c${i}`, clipText(c)]),
-                ),
-                still: "멈춘 자세",
-              }}
-              onChange={(key) =>
-                props.onClip(key === "still" ? null : Number(key.slice(1)))
-              }
-            />
             <button
               type="button"
               className="btn"
@@ -599,6 +645,16 @@ export default function Viewer(props: {
             onClick={() => setChecked(!checked)}
           >
             바둑판
+          </button>
+        )}
+        {left.stage && (
+          <button
+            type="button"
+            className={`btn ${wired ? "btn-on" : ""}`}
+            aria-pressed={wired}
+            onClick={() => setWired(!wired)}
+          >
+            면 보기
           </button>
         )}
         <span className="mr-auto" />

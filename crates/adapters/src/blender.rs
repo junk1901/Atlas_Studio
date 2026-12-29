@@ -137,6 +137,66 @@ pub fn make_body(
     Ok((take(&dir.join(output), max)?, version))
 }
 
+/// 점과, 점의 번호 셋으로 적은 면.
+pub type Net = (Vec<[f32; 3]>, Vec<[u32; 3]>);
+
+/// 모양마다 면을 새로 짠다. 함께 주는 수는 만들 삼각형의 수다. 짜지 못한 모양은 없다.
+pub fn retopo(
+    blender: &Blender,
+    dir: &Path,
+    nets: &[(Net, u32)],
+    max: u64,
+    cancel: &Cancel,
+    tell: &dyn Fn(Progress),
+) -> Result<Vec<Option<Net>>> {
+    let (input, output) = ("in", "out");
+    fs::create_dir_all(dir.join(input))?;
+    for (i, ((points, faces), _)) in nets.iter().enumerate() {
+        let points: Vec<u8> = points
+            .iter()
+            .flatten()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+        let faces: Vec<u8> = faces
+            .iter()
+            .flatten()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+        fs::write(dir.join(input).join(format!("{i}.xyz")), points)?;
+        fs::write(dir.join(input).join(format!("{i}.tri")), faces)?;
+    }
+    let goals: Vec<_> = nets.iter().map(|(_, n)| n.div_ceil(2)).collect();
+    let job = serde_json::json!({
+        "schema": "asset-studio/blender-job@1",
+        "kind": "retopo",
+        "input": input,
+        "output": output,
+        "goals": goals,
+    });
+    ask_and_tell(blender, dir, &job.to_string(), cancel, tell)?;
+    let read = |i: usize| {
+        let file = |kind: &str| dir.join(output).join(format!("{i}.{kind}"));
+        if !file("tri").exists() {
+            return Ok(None);
+        }
+        let (points, faces) = (take(&file("xyz"), max)?, take(&file("tri"), max)?);
+        let three = |bytes: &[u8]| -> Vec<[[u8; 4]; 3]> {
+            bytes.as_chunks::<4>().0.as_chunks::<3>().0.to_vec()
+        };
+        Ok(Some((
+            three(&points)
+                .iter()
+                .map(|p| p.map(f32::from_le_bytes))
+                .collect(),
+            three(&faces)
+                .iter()
+                .map(|f| f.map(u32::from_le_bytes))
+                .collect(),
+        )))
+    };
+    (0..nets.len()).map(read).collect()
+}
+
 /// 일을 시키고, 하는 일이 바뀔 때마다 `tell`에 알린다.
 fn ask_and_tell(
     blender: &Blender,
@@ -425,6 +485,104 @@ mod tests {
         assert_eq!(told.into_inner(), [1, 2]);
     }
 
+    #[test]
+    fn every_net_comes_back_or_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let blender = fake(&tool(), &dir.path().join("bin"));
+        let net: Net = (
+            vec![[0.0; 3], [1.5, 0.0, 0.0], [0.0, 2.0, 0.0]],
+            vec![[0, 1, 2]],
+        );
+        let weave = |goals: [u32; 2], max| {
+            let work = tempfile::tempdir().unwrap();
+            let nets = goals.map(|n| (net.clone(), n));
+            retopo(
+                &blender,
+                work.path(),
+                &nets,
+                max,
+                &Cancel::default(),
+                &|_| {},
+            )
+        };
+        let made = weave([400, 499], MAX).unwrap();
+        assert_eq!(made, [Some(net.clone()), None]);
+        assert_eq!(
+            weave([400, 400], 10).unwrap_err().code,
+            ErrorCode::LimitExceeded
+        );
+    }
+
+    #[test]
+    #[ignore = "Blender가 깔린 PC에서만 실행한다"]
+    fn a_real_blender_weaves_closed_and_open_shapes() {
+        let blender = real();
+        let grid = |n: u32, at: &dyn Fn(f32, f32) -> [f32; 3], round: bool| -> Net {
+            let points =
+                (0..=n).flat_map(|y| (0..=n).map(move |x| [x, y].map(|v| v as f32 / n as f32)));
+            let i = |x: u32, y: u32| y * (n + 1) + if round { x % n } else { x };
+            let faces = (0..n).flat_map(|y| (0..n).map(move |x| (x, y)));
+            let faces = faces.flat_map(|(x, y)| {
+                let [a, b, c, d] = [i(x, y), i(x + 1, y), i(x, y + 1), i(x + 1, y + 1)];
+                [[a, b, c], [b, d, c]]
+            });
+            (points.map(|[x, y]| at(x, y)).collect(), faces.collect())
+        };
+        // 아주 작은 물결 천과, 양 끝이 열린 관.
+        let cloth = grid(
+            40,
+            &|x, y| [x, (x * 9.0).sin() * 0.05, y].map(|v| v * 0.001),
+            false,
+        );
+        let tube = |x: f32, y: f32| {
+            let (sin, cos) = (x * std::f32::consts::TAU).sin_cos();
+            [cos, y * 5.0, sin]
+        };
+        let tube = grid(40, &tube, true);
+        let dir = tempfile::tempdir().unwrap();
+        let nets = [(cloth, 800), (tube, 800)];
+        let made = retopo(
+            &blender,
+            dir.path(),
+            &nets,
+            MAX,
+            &Cancel::default(),
+            &|_| {},
+        )
+        .unwrap();
+        for (made, (was, goal)) in made.into_iter().zip(&nets) {
+            let (points, faces) = made.unwrap();
+            assert!(
+                (goal / 2..goal * 2).contains(&(faces.len() as u32)),
+                "{}",
+                faces.len()
+            );
+            for k in [0, 2] {
+                let ends = |all: &[[f32; 3]]| {
+                    let each = || all.iter().map(|p| p[k]);
+                    [
+                        each().fold(f32::MAX, f32::min),
+                        each().fold(f32::MIN, f32::max),
+                    ]
+                };
+                let ([a, b], [low, high]) = (ends(&points), ends(&was.0));
+                let near = (high - low) * 0.05;
+                assert!(
+                    (a - low).abs() < near && (b - high).abs() < near,
+                    "{a} {b} {low} {high}"
+                );
+            }
+        }
+    }
+
+    fn real() -> Blender {
+        let exe = std::env::var_os("STUDIO_BLENDER").expect("STUDIO_BLENDER가 필요합니다");
+        Blender {
+            exe: exe.into(),
+            script: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/blender/run.py"),
+        }
+    }
+
     fn views() -> ModelRender {
         ModelRender {
             directions: vec![Direction::S, Direction::E],
@@ -458,11 +616,7 @@ mod tests {
     #[test]
     #[ignore = "Blender가 깔린 PC에서만 실행한다"]
     fn tc_m10_01_real_blender_refuses_what_is_not_on_the_list() {
-        let exe = std::env::var_os("STUDIO_BLENDER").expect("STUDIO_BLENDER가 필요합니다");
-        let blender = Blender {
-            exe: exe.into(),
-            script: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/blender/run.py"),
-        };
+        let blender = real();
         println!("{}", probe(ToolKind::Blender, &blender.exe).unwrap());
         let good = r#""schema":"asset-studio/blender-job@1","kind":"convert","input":"in/a.obj","output":"a.glb""#;
         let ask = |job: String| {

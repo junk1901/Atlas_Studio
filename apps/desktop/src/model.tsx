@@ -28,7 +28,10 @@ import {
   motionPicks,
   orderText,
   quickFit,
+  RETOPO,
+  RETOPO_RANGE,
   reduceGoals,
+  retopoGoal,
   SLOTS,
   sizeText,
   stepText,
@@ -702,6 +705,97 @@ export function ReducePanel(props: {
         }
       >
         {working ? "줄이는 중" : "가벼운 모델 만들기"}
+      </button>
+    </section>
+  );
+}
+
+/** Blender로 면을 고르게 새로 짠다. 결과는 사람이 살펴보고 쓰기로 해야 다음 일에 쓸 수 있다. */
+export function RetopoPanel(props: {
+  project: Project;
+  /** 줄이거나 다시 짜기 전의 GLB. */
+  source: Revision;
+  model: ModelInfo;
+  /** 살펴보고 쓰기로 해야 하는가. */
+  waiting: boolean;
+  onSaved: (revisionId: string) => void;
+}) {
+  const { project, source, model } = props;
+  const limit = useProjectPreset(project)?.spec.max_triangles ?? null;
+  // 손가락까지 살리려면 많이 필요하다.
+  const fine = model.bones > 0 && model.triangles >= 10_000;
+  const [how, setHow] = useState(fine ? "50000" : "20000");
+  const [own, setOwn] = useState("");
+  const { jobId, working, error, start } = useRevisionJob(props.onSaved);
+  const blender = useBlender();
+  const goal = retopoGoal(how, own, limit);
+  const [low, high] = RETOPO_RANGE;
+  return (
+    <section className="panel space-y-3">
+      <h2>면 다시 짜기</h2>
+      <p>
+        겉모양은 두고 면을 고른 크기의 그물로 새로 짭니다. AI가 만들었거나
+        스캔한 모델처럼 면이 뒤죽박죽일 때 씁니다. 움직일 때 덜 찌그러집니다.
+      </p>
+      {props.waiting && (
+        <p>
+          살펴보고 “이 모델 쓰기”를 눌러야 텍스처 만들기 같은 다음 일을 할 수
+          있습니다. 마음에 들지 않으면 면의 수를 바꿔 다시 짜세요.
+        </p>
+      )}
+      {model.triangles < 10_000 && (
+        <p className="text-warn">
+          면이 {model.triangles.toLocaleString()}개로 이미 가벼운 모델입니다.
+          각진 곳과 작은 부품이 뭉개질 수 있어 권하지 않습니다.
+        </p>
+      )}
+      <Choice
+        label="면을 몇 개쯤으로 할까요?"
+        value={how}
+        options={{
+          ...(limit && {
+            limit: `규격에 맞게 (${limit.toLocaleString()}개)`,
+          }),
+          ...RETOPO,
+        }}
+        onChange={setHow}
+      />
+      {how === "own" && (
+        <TextField
+          label="면의 수"
+          type="number"
+          value={own}
+          onChange={setOwn}
+        />
+      )}
+      {goal === null && (how !== "own" || own !== "") && (
+        <p className="text-bad">
+          {low}부터 {high.toLocaleString()} 사이만 할 수 있습니다.
+        </p>
+      )}
+      <p>
+        손가락, 이빨, 얼굴처럼 작은 곳은 뭉개질 수 있습니다. 그림은 빠지고 색만
+        대략 남으니, 쓰기로 한 뒤 “텍스처 만들기”로 원래 그림을 옮기세요.
+      </p>
+      {blender === false && (
+        <p className="text-bad">설정에서 Blender를 먼저 골라 주세요.</p>
+      )}
+      <ErrorBox error={error} />
+      {working ? (
+        <Converting jobId={jobId} />
+      ) : (
+        <p>보통 1분 안에 끝나고, 복잡한 모델은 몇 분 걸립니다.</p>
+      )}
+      <button
+        type="button"
+        className="btn btn-go"
+        disabled={working || goal === null || !blender}
+        onClick={() =>
+          goal !== null &&
+          start(() => ipc.modelRetopo(project.id, source.id, goal))
+        }
+      >
+        {working ? "다시 짜는 중" : "면 다시 짜기"}
       </button>
     </section>
   );

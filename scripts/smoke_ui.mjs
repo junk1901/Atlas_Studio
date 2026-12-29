@@ -570,10 +570,22 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await run(`await press("1개 내보내기"); await see("폴더로 내보냈습니다")`);
   const sent = readdirSync(game, { recursive: true }).map((f) => basename(String(f)));
   check("TC-M08-06 모델과 Unity가 읽는 텍스처가 함께 나간다", ["ball.glb", "ball_BaseMap.png", "ball_MetallicSmoothness.png", "ball_Occlusion.png"].every((f) => sent.includes(f)), sent);
+  // 면 다시 짜기 (REQ-M07-05). 결과는 원래 모델과 나란히 열리고, 쓰기로 하기 전에는 다음 일을 고를 수 없다.
+  // 이름이 같은 그림(ball.psd)이 있어 3D인 것을 골라 연다.
+  const woven = await run(`await press("모든 에셋"); await fill("이름이나 태그 찾기", "ball"); const solid = await wait("3D인 ball", () => all('[role="option"]').find((t) => /^3D$/m.test(t.innerText) && /^ball$/m.test(t.innerText))); solid.click(); await heading("ball"); await press("원본"); await openSide("자세한 설정"); await see("이미 가벼운 모델입니다"); await fill("면을 몇 개쯤으로 할까요?", "직접 적기"); await fill("면의 수", "100"); await see("200부터 100,000 사이만"); if (button("면 다시 짜기")) throw new Error("너무 적은데 누를 수 있다"); await fill("면의 수", "2000"); await press("면 다시 짜기"); await wait("다시 짠 결과가 열림", () => all('[aria-pressed="true"]').some((b) => b.innerText.includes("면 다시 짠 결과"))); await wait("두 모양", () => all("[data-size]").length === 2 && all("[data-size]").every((v) => v.dataset.size)); await see("이 모델을 쓸까요?"); await see("왼쪽의 원래 모델과 견주어"); await openSide("자세한 설정"); await see("살펴보고 “이 모델 쓰기”를 눌러야"); return { next: ["그림 만들기", "텍스처 만들기", "UV 펼치기", "가벼운 모델 만들기", "맞춘 GLB 만들기"].filter((b) => button(b)), again: all("h2").some((h) => h.textContent === "면 다시 짜기") }`);
+  await shot("model-retopo");
+  check("TC-M07-05 면을 다시 짠 결과는 사람이 보기 전에 다음 일을 할 수 없다", woven.next.length === 0 && woven.again, woven);
+  const wires = await run(`const dark = () => { const c = document.querySelector("[data-size] canvas"), to = new OffscreenCanvas(c.width, c.height).getContext("2d"); to.drawImage(c, 0, 0); const d = to.getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) n += d[i] > 200; return n; }; const full = dark(); await press("면 보기"); await new Promise((r) => setTimeout(r, 300)); const lines = dark(); return { full, lines }`);
+  await shot("model-wires");
+  check("면의 모서리만 볼 수 있다", wires.lines > 100 && wires.lines < wires.full * 0.9, wires);
+  const ready = await run(`if (document.body.innerText.includes('"삼각형이')) await tick('"삼각형이'); await tick('"발이 바닥'); await fill("사유", "공이라 떠 있습니다"); await press("이 모델 쓰기"); await see("이 모델을 쓰기로 했습니다"); await see("원래 모델의 그림이 옮겨집니다"); await press("그림 만들기"); await openSide("자세한 설정"); await see("UV 펼치기"); return ["텍스처 만들기", "UV 펼치기"].filter((b) => button(b))`);
+  check("TC-M07-05 쓰기로 하면 다음 일을 할 수 있다", ready.length === 2, ready);
   // 동작 입히기 (REQ-M09-03). 받은 동작이 없으면 받는 법을 알리고, 있으면 골라 입힌다.
   pick(join(models, "person.glb"));
-  await run(`await press("모든 에셋"); await press("가져오기"); await press("파일 고르기"); await see("person"); await press("1개 가져오기"); await heading("person"); await see("동작은 자세한 설정에서 입힙니다."); await openSide("자세한 설정"); await see("동작 입히기"); await see("Without Skin")`);
+  await run(`await press("모든 에셋"); await fill("이름이나 태그 찾기", ""); await press("가져오기"); await press("파일 고르기"); await see("person"); await press("1개 가져오기"); await heading("person"); await see("동작은 자세한 설정에서 입힙니다."); await openSide("자세한 설정"); await see("동작 입히기"); await see("Without Skin")`);
   await shot("motion-guide");
+  const bent = await run(`${drawn} const before = look(); const names = [...document.querySelector('[aria-label="동작"]').options].map((o) => o.text); await fill("동작", "앉기 자세"); await new Promise((r) => setTimeout(r, 300)); const now = look(); await fill("동작", "멈춘 자세"); await new Promise((r) => setTimeout(r, 300)); return { names, bent: apart(before, now), back: apart(before, look()) }`);
+  check("사람 모양의 모델을 자세마다 구부려 보고 되돌린다", bent.names.length === 5 && bent.bent > 0.01 && bent.back < 0.002, bent);
   pick(join(models, "motion.fbx"));
   await run(`await press("모든 에셋"); await press("가져오기"); await press("파일 고르기"); await see("motion"); await press("1개 가져오기"); await heading("motion"); await see("모양 없이 동작만 든 파일입니다."); await see("다른 모델에 입히는 동작입니다")`);
   await shot("motion-only");

@@ -165,12 +165,12 @@ T3B-10은 비워 둔 번호다. Rodin 어댑터가 필요하다고 벤치마크�
 | T3C-01 | 베이스 메시 라이브러리, 필요 없는 물체 빼기 | T3A-02 | base_mesh 테이블과 화면 | M | REQ-M07-06, REQ-M07-13 |
 | T3C-02 | 신체 생성기 연결(MPFB2 우선) | T3C-01, 라이선스 승인 | scripts/blender/run.py의 make_body, workflow::body | L | REQ-M07-07 |
 | T3C-03 | 네이티브 감소·LOD·고저 비교 | T3A-02 | processing::mesh::reduce, compare | M | REQ-M07-04, REQ-M07-10 |
-| T3C-04 | 리토폴로지·정리(Blender) | T3A-03 | scripts/blender/retopo.py | M | REQ-M07-05 |
+| T3C-04 | 리토폴로지·정리(Blender) | T3A-03 | scripts/blender/run.py의 retopo, processing::mesh의 retopo(판단 255) | M | REQ-M07-05 |
 | T3C-05 | UV 전개·검사 | T3A-02 | processing::mesh의 uv, xatlas(C++ 원본을 함께 빌드, 판단 243) | M | REQ-M08-03 |
 | T3C-06 | 베이크·텍스처 세트·재질 export | T3A-03, T3C-05 | processing::mesh의 bake, pack(Blender 없이, 판단 248), workflow::export | L | REQ-M08-01, REQ-M08-02, REQ-M08-04, REQ-M08-05, REQ-M08-06 |
 | T3C-07 | 골격 검사·대응표·리타깃 | T3A-03 | processing::mesh의 rig, motion, check(Blender 없이, 판단 228) | L | REQ-M09-01, REQ-M09-02, REQ-M09-03 |
 | T3C-08 | 머리·의상·장비 부착 | T3C-02, T3C-07 | processing::mesh의 attach와 관통 검사(판단 233) | M | REQ-M07-08 |
-| T3C-09 | 파이프라인 C·E 템플릿 | T3C-07, T3C-08 | workflow::character(판단 240). 리토폴로지 단계는 T3C-04를 만들 때 더한다 | S | REQ-M07-11 |
+| T3C-09 | 파이프라인 C·E 템플릿 | T3C-07, T3C-08 | workflow::character(판단 240). 리토폴로지는 사람의 확인이 필요해 넣지 않는다(판단 257) | S | REQ-M07-11 |
 
 **종료 조건**: AC-30~AC-34, AC-37(C·E) 통과.
 

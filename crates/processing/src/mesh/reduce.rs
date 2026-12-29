@@ -20,7 +20,7 @@ use super::{
 /// 목표보다 이만큼까지 많으면 맞춘 것으로 본다.
 pub const NEAR: f64 = 0.05;
 /// 이보다 단순한 물체는 되도록 줄이지 않는다.
-const SIMPLE: usize = 64;
+pub(super) const SIMPLE: usize = 64;
 /// 아주 작은 물체도 이만큼은 남긴다.
 const LEAST: usize = 4;
 /// 새 결함의 둘레를 남기며 다시 하는 횟수.
@@ -48,7 +48,7 @@ pub(super) struct Piece {
 }
 
 impl Piece {
-    fn count(&self) -> usize {
+    pub(super) fn count(&self) -> usize {
         self.rows.len() / self.width
     }
 
@@ -76,6 +76,17 @@ pub(super) struct Whole {
 }
 
 impl Whole {
+    /// 파일에 적기만 할 메시. 줄일 때만 보는 것은 비워 둔다.
+    pub(super) fn of(at: usize, pieces: Vec<Piece>, ids: Vec<u32>) -> Self {
+        Self {
+            at,
+            pieces,
+            points: vec![],
+            looks: vec![],
+            ids,
+        }
+    }
+
     /// 자리가 같은지 견주는 값.
     fn place(&self, i: u32) -> [u32; 3] {
         self.points[i as usize].map(f32::to_bits)

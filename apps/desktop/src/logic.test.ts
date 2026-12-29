@@ -75,6 +75,8 @@ import {
   reduceGoals,
   reduceSource,
   resized,
+  retopoGoal,
+  retopoSource,
   retryLabel,
   revisionName,
   rowStatus,
@@ -93,6 +95,7 @@ import {
   tripoTerms,
   turnSummary,
   turnViews,
+  unseen,
   uploadText,
   videoText,
   wholeOf,
@@ -943,6 +946,11 @@ describe("필요 없는 물체 빼기", () => {
       model: {},
       recipe: type && { nodes: [{ type, params: {} }] },
     }) as unknown as Revision;
+  const reducedMade = {
+    before: 10000,
+    after: 2510,
+    drift: { mean: 0.0005, p95: 0.001, max: 0.002, outline: 0.9912 },
+  };
   const reduced = {
     ...light("3", "2", "model_reduce"),
     origin: "derived",
@@ -953,11 +961,7 @@ describe("필요 없는 물체 빼기", () => {
           type: "model_reduce",
           params: {
             triangles: 2500,
-            made: {
-              before: 10000,
-              after: 2510,
-              drift: { mean: 0.0005, p95: 0.001, max: 0.002, outline: 0.9912 },
-            },
+            made: reducedMade,
           },
         },
       ],
@@ -975,6 +979,54 @@ describe("필요 없는 물체 빼기", () => {
     // 줄인 것을 버리고 처음 것에서 맞추면 도로 무거워진다.
     expect(fitSource(all, again)).toBe(reduced);
     expect(fitSource(all, reduced)).toBe(reduced);
+  });
+  test("TC-M07-05 면을 다시 짠 것은 사람이 쓰기로 해야 다음 일을 한다", () => {
+    const woven = (state: string) =>
+      ({
+        ...reduced,
+        id: "6",
+        parent_id: "2",
+        seq: 6,
+        state,
+        recipe: {
+          nodes: [
+            {
+              type: "model_retopo",
+              params: { triangles: 2500, made: reducedMade },
+            },
+          ],
+        },
+      }) as unknown as Revision;
+    const first = light("1", null);
+    const fitted = light("2", "1", "model_normalize");
+    const now = woven("in_review");
+    for (const [state, waits] of [
+      ["in_review", true],
+      ["rejected", true],
+      ["approved", false],
+      ["superseded", false],
+    ] as const) {
+      expect(unseen(woven(state)), state).toBe(waits);
+      expect(firstAsk(woven(state), false)).toBe("decide");
+    }
+    expect(unseen(fitted)).toBe(false);
+    // 다시 짤 때는 온전한 모양에서 짜고, 짠 것을 줄일 때는 짠 것에서 줄인다.
+    const all = [now, fitted, first];
+    expect(retopoSource(all, now)).toBe(fitted);
+    expect(reduceSource(all, now)).toBe(now);
+    expect(fitSource(all, now)).toBe(now);
+    expect(revisionName(now)).toBe("6번 면 다시 짠 결과");
+    expect(measuredText(now.recipe, now.model)).toContain(
+      "면을 10,000개에서 2,510개로 다시 짰습니다.",
+    );
+  });
+  test("다시 짤 면의 수는 엔진이 받는 만큼만 고른다", () => {
+    expect(retopoGoal("20000", "", null)).toBe(20000);
+    expect(retopoGoal("limit", "", 12000)).toBe(12000);
+    expect(retopoGoal("limit", "", null)).toBe(null);
+    expect(retopoGoal("own", "200", null)).toBe(200);
+    for (const bad of ["", "199", "100001", "1.5", "많이"])
+      expect(retopoGoal("own", bad, null), bad).toBe(null);
   });
   test("입힌 동작은 다시 맞춰도 남고, 다른 파일의 동작만 고른다", () => {
     const worn = {

@@ -571,6 +571,28 @@ pub fn model_reduce(
     s.jobs()?.submit(&spec)
 }
 
+/// GLB의 면을 새로 짜서 `triangles`개쯤으로 만든다.
+#[tauri::command(async)]
+pub fn model_retopo(
+    app: AppHandle,
+    s: S,
+    project_id: String,
+    revision_id: String,
+    triangles: u32,
+) -> Result<String> {
+    let tool = s.settings().tool(ToolKind::Blender);
+    let (library, script) = (s.library()?, script(&app)?);
+    let spec = JobSpec::retopo(
+        &library,
+        &project_id,
+        &revision_id,
+        triangles,
+        tool,
+        &script,
+    )?;
+    s.jobs()?.submit(&spec)
+}
+
 /// GLB의 겉면을 텍스처 한 장에 펼친다.
 #[tauri::command(async)]
 pub fn model_unwrap(s: S, project_id: String, revision_id: String) -> Result<String> {
@@ -715,6 +737,12 @@ pub fn revision_findings(s: S, revision_id: String) -> Result<Vec<Finding>> {
 #[tauri::command(async)]
 pub fn model_check(s: S, revision_id: String, project_id: String) -> Result<Vec<Finding>> {
     model::check(&*s.library()?, &revision_id, &project_id)
+}
+
+/// 사람 모양의 뼈대가 든 GLB가 잘 구부러지는지 볼 자세.
+#[tauri::command(async)]
+pub fn model_stances(s: S, revision_id: String) -> Result<Vec<Stance>> {
+    model::stances(&*s.library()?, &revision_id)
 }
 
 #[tauri::command(async)]

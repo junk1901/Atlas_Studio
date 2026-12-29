@@ -324,12 +324,53 @@ export function reduceGoals(
   return goals.every(fits) ? goals : null;
 }
 
-/** 면을 줄일 때 쓸 파일. 여러 번 줄여도 쌓이지 않게 줄이기 전의 것에서 줄인다. */
-export function reduceSource(revisions: Revision[], right: Revision): Revision {
+/** `types`의 처리를 하기 전의 것. 바로 앞의 것도 그런 처리면 더 앞의 것을 찾는다. */
+function beforeAll(
+  revisions: Revision[],
+  right: Revision,
+  types: string[],
+): Revision {
   const parent = revisions.find((r) => r.id === right.parent_id);
-  return right.recipe?.nodes[0]?.type === "model_reduce" && parent
-    ? reduceSource(revisions, parent)
+  return types.includes(right.recipe?.nodes[0]?.type ?? "") && parent
+    ? beforeAll(revisions, parent, types)
     : right;
+}
+
+/** 면을 줄일 때 쓸 파일. 여러 번 줄여도 쌓이지 않게 줄이기 전의 것에서 줄인다. */
+export const reduceSource = (revisions: Revision[], right: Revision) =>
+  beforeAll(revisions, right, ["model_reduce"]);
+
+/** 면을 다시 짤 때 쓸 파일. 모양이 가장 온전한, 줄이거나 다시 짜기 전의 것이다. */
+export const retopoSource = (revisions: Revision[], right: Revision) =>
+  beforeAll(revisions, right, ["model_reduce", "model_retopo"]);
+
+/** 면을 다시 짰고 아직 쓰기로 하지 않은 것인가. 엔진도 이것으로는 다음 일을 시작하지 않는다. */
+export const unseen = (r: Pick<Revision, "recipe" | "state">) =>
+  r.recipe?.nodes[0]?.type === "model_retopo" &&
+  r.state !== "approved" &&
+  r.state !== "superseded";
+
+/** 다시 짤 때 고르는 면의 수. */
+export const RETOPO = {
+  "5000": "적게 (5,000개): 작게 보이거나 많이 나오는 것",
+  "20000": "보통 (20,000개)",
+  "50000": "많이 (50,000개): 손가락까지 살릴 때",
+  own: "직접 적기",
+};
+/** 엔진이 받는 면의 수의 끝값. */
+export const RETOPO_RANGE = [200, 100_000] as const;
+
+/** 고른 것의 면의 수. 쓸 수 없는 수면 null이다. */
+export function retopoGoal(
+  how: string,
+  own: string,
+  limit: number | null,
+): number | null {
+  const goal = how === "limit" ? limit : Number(how === "own" ? own : how);
+  const [low, high] = RETOPO_RANGE;
+  return goal !== null && Number.isInteger(goal) && goal >= low && goal <= high
+    ? goal
+    : null;
 }
 
 /** 입힐 동작. `clip`은 그 파일에서의 차례다. */
@@ -370,7 +411,7 @@ export function shownModel(
 }
 
 /**
- * 표준 좌표로 맞출 때 쓸 파일. 여러 번 맞춰도 쌓이지 않게 맨 처음 파일에서 맞추되, 물체를 빼거나 붙이거나, 면을 줄이거나, UV를 펼치거나,
+ * 표준 좌표로 맞출 때 쓸 파일. 여러 번 맞춰도 쌓이지 않게 맨 처음 파일에서 맞추되, 물체를 빼거나 붙이거나, 면을 줄이거나, 다시 짜거나, UV를 펼치거나,
  * 텍스처를 만들거나, 동작을 입혔으면 그것에서 맞춘다. BLEND는 정보를 읽지 못해 처음 바꾼 GLB를 쓴다.
  */
 export function fitSource(
@@ -382,6 +423,7 @@ export function fitSource(
     const node = at.recipe?.nodes[0];
     if (
       node?.type === "model_reduce" ||
+      node?.type === "model_retopo" ||
       node?.type === "model_unwrap" ||
       node?.type === "model_texture" ||
       node?.type === "model_motion" ||
@@ -425,8 +467,9 @@ const short = (m: number) =>
 function reducedText(
   { before, after, drift }: ModelReduced,
   size: Size | null,
+  did = "줄였습니다",
 ): string {
-  const said = [`면을 ${count(before)}에서 ${count(after)}로 줄였습니다.`];
+  const said = [`면을 ${count(before)}에서 ${count(after)}로 ${did}.`];
   if (drift && size) {
     const whole = Math.hypot(...size);
     const same = Math.floor(drift.outline * 100);
@@ -465,7 +508,7 @@ const texturedText = (side: number, { from, missed, bumps }: ModelTextured) =>
   }`;
 
 /**
- * 모델에서 잰 참고 그림이거나 그림에서 짐작한 것이면 그 뜻, 면을 줄인 모델이면 달라진 정도, UV를 펼치거나 텍스처를 만든 모델이면 그 결과, 동작을 입힌 모델이면 그 이름, 앱이 만든 몸이면
+ * 모델에서 잰 참고 그림이거나 그림에서 짐작한 것이면 그 뜻, 면을 줄이거나 다시 짠 모델이면 달라진 정도, UV를 펼치거나 텍스처를 만든 모델이면 그 결과, 동작을 입힌 모델이면 그 이름, 앱이 만든 몸이면
  * 그 체형. 다른 것이면 null이다.
  */
 export function measuredText(
@@ -476,6 +519,11 @@ export function measuredText(
   if (node?.type === "model_reduce")
     return (
       node.params.made && reducedText(node.params.made, model?.size ?? null)
+    );
+  if (node?.type === "model_retopo")
+    return (
+      node.params.made &&
+      reducedText(node.params.made, model?.size ?? null, "다시 짰습니다")
     );
   if (node?.type === "model_unwrap")
     return node.params.made && unwrappedText(node.params.made);
@@ -520,6 +568,7 @@ export function revisionName(r: Revision) {
   if (node?.type === "reference_align") return `${r.seq}번 맞춘 그림`;
   if (node?.type === "model_motion")
     return `${r.seq}번 ${node.params.name} 결과`;
+  if (node?.type === "model_retopo") return `${r.seq}번 면 다시 짠 결과`;
   if (node?.type === "model_unwrap") return `${r.seq}번 UV 펼친 결과`;
   if (node?.type === "model_texture") return `${r.seq}번 텍스처 결과`;
   if (node?.type === "model_attach")
@@ -1221,8 +1270,8 @@ export function firstAsk(
   if (r.state !== "draft" && (review || r.state !== "in_review"))
     return "decide";
   const type = r.recipe?.nodes[0]?.type ?? "";
-  // 텍스처까지 만든 모델은 모델째 게임에 넣으려는 것이다.
-  if (type === "model_texture") return "decide";
+  // 텍스처까지 만든 모델은 모델째 게임에 넣으려는 것이고, 면을 다시 짠 것은 사람이 먼저 보아야 한다.
+  if (type === "model_texture" || type === "model_retopo") return "decide";
   return r.origin === "original" || isModel(r.format) || PREPARED.includes(type)
     ? "make"
     : "decide";
