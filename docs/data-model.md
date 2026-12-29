@@ -344,12 +344,6 @@ CREATE TABLE base_mesh_params (
   revision_id TEXT PRIMARY KEY REFERENCES revision(id),
   params_json TEXT NOT NULL CHECK (json_valid(params_json)), seed INTEGER
 ) STRICT;
-CREATE TABLE attachment (
-  id TEXT PRIMARY KEY, host_revision_id TEXT NOT NULL REFERENCES revision(id),
-  item_revision_id TEXT NOT NULL REFERENCES revision(id), slot TEXT NOT NULL, bone TEXT NOT NULL,
-  transform_json TEXT NOT NULL CHECK (json_valid(transform_json)),
-  fit_mode TEXT NOT NULL CHECK (fit_mode IN ('rigid','skinned'))
-) STRICT;
 CREATE TABLE material_binding (              -- 메시와 텍스처를 분리해 두고 여기서 묶는다
   id TEXT PRIMARY KEY, mesh_revision_id TEXT NOT NULL REFERENCES revision(id),
   texture_revision_id TEXT NOT NULL REFERENCES revision(id),
@@ -436,7 +430,7 @@ CREATE TABLE base_mesh (
 PRAGMA user_version = 7;
 ```
 
-처음 설계에서는 `topology_id`와 골격 프로필을 이 표에 두려 했다. 위상은 에셋이 아니라 리비전마다 다르고 파일 내용만으로 정해지므로, 뼈대의 종류와 함께 `media_meta`의 `model.topology`, `model.skeleton`에 둔다. 뼈 이름의 대응표(`rig_profile`)는 T3C-07에서 표가 아니라 코드에 두었다(판단 229). 만든 프로그램과 매개변수는 레시피에 적는다.
+처음 설계에서는 `topology_id`와 골격 프로필을 이 표에 두려 했다. 위상은 에셋이 아니라 리비전마다 다르고 파일 내용만으로 정해지므로, 뼈대의 종류와 함께 `media_meta`의 `model.topology`, `model.skeleton`에 둔다. 뼈 이름의 대응표(`rig_profile`)는 T3C-07에서 표가 아니라 코드에 두었다(판단 229). 붙인 물건(`attachment`)도 표가 아니라 레시피의 `model_attach`에 자리, 부모 본, 위치·회전·크기를 적고, 물건은 `revision_input`으로 잇는다(판단 233). 만든 프로그램과 매개변수는 레시피에 적는다.
 
 ## 6. 장애 복구와 정리
 
