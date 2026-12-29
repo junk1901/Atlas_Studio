@@ -12,9 +12,9 @@ use studio_adapters::{
     tool,
 };
 use studio_core::{
-    AppError, BaseKind, Cancel, Category, Clip, ErrorCode, Finding, MediaKind, ModelInfo,
-    ModelMotion, ModelNormalize, ModelReduce, ModelReduced, ModelRender, Recipe, RenderLook,
-    Result, Revision, Severity, SheetTag, TagDirection, ToolKind, new_id, recipe::Op,
+    AppError, BaseKind, Cancel, Category, Clip, ErrorCode, Finding, MediaKind, ModelAttach,
+    ModelInfo, ModelMotion, ModelNormalize, ModelReduce, ModelReduced, ModelRender, Recipe,
+    RenderLook, Result, Revision, Severity, SheetTag, TagDirection, ToolKind, new_id, recipe::Op,
 };
 use studio_processing::{
     Limits,
@@ -167,6 +167,22 @@ pub fn dress(
     keep(lib, &[&from, &motion], made, op, true, item)
 }
 
+/// `to.item`의 물건을 GLB의 몸에 붙여 새 리비전으로 만든다.
+pub fn attach(lib: &Library, revision_id: &str, to: &ModelAttach, item: &Item) -> Result<String> {
+    let (from, thing) =
+        lib.read(|c| Ok((revision::get(c, revision_id)?, revision::get(c, &to.item)?)))?;
+    let (body, bytes) = (lib.read_blob(&from.hash)?, lib.read_blob(&thing.hash)?);
+    let (glb, made) = mesh::attach(&body, &bytes, to)?;
+    let model = mesh::probe("glb", &glb, &|_| None)?;
+    item.cancel.check()?;
+    let op = Op::ModelAttach(ModelAttach {
+        made: Some(made),
+        ..to.clone()
+    });
+    let made = (&glb[..], &model, &*from.file_name);
+    keep(lib, &[&from, &thing], made, op, true, item)
+}
+
 /// 파일을 만든 프로그램이 늘 똑같이 붙이는 이름은 쓸모가 없어, 에셋의 이름을 쓴다.
 fn motion_name<'a>(own: &'a str, title: &'a str) -> &'a str {
     let same = own.trim().is_empty() || own.contains("mixamo.com") || own.starts_with("Take 0");
@@ -193,6 +209,7 @@ fn keep(
     let name = match op {
         Op::ModelReduce(_) => "reduce",
         Op::ModelMotion(_) => "motion",
+        Op::ModelAttach(_) => "attach",
         _ => "normalize",
     };
     let recipe = Recipe::single(name, op, None);
@@ -226,13 +243,15 @@ fn keep(
     )
 }
 
-/// 모델을 맞춘 처리. 맞춘 뒤에 면을 줄이거나 동작을 입혔으면 거슬러 올라가 찾는다.
+/// 모델을 맞춘 처리. 맞춘 뒤에 면을 줄이거나, 동작을 입히거나, 물건을 붙였으면 거슬러 올라가 찾는다.
 fn fit_of(c: &Connection, r: &Revision) -> Result<Option<ModelNormalize>> {
     let mut at = r.clone();
     loop {
         match (first_op(&at), &at.parent_id) {
             (Some(Op::ModelNormalize(made)), _) => return Ok(Some(made.clone())),
-            (Some(Op::ModelReduce(_) | Op::ModelMotion(_)), Some(id)) => at = revision::get(c, id)?,
+            (Some(Op::ModelReduce(_) | Op::ModelMotion(_) | Op::ModelAttach(_)), Some(id)) => {
+                at = revision::get(c, id)?;
+            }
             _ => return Ok(None),
         }
     }
@@ -627,8 +646,11 @@ pub fn check(lib: &Library, revision_id: &str, project_id: &str) -> Result<Vec<F
             });
         }
     }
-    // 일부러 물체를 뺐으면 수가 다른 것이 당연하다.
-    let mut both = from.zip(model.model.clone()).filter(|_| !chosen);
+    // 일부러 물체를 빼거나 붙였으면 수가 다른 것이 당연하다.
+    let attached = matches!(first_op(&model), Some(Op::ModelAttach(_)));
+    let mut both = from
+        .zip(model.model.clone())
+        .filter(|_| !chosen && !attached);
     if let Some(Op::ModelReduce(op)) = first_op(&model) {
         let after = op.made.as_ref().map_or(0, |m| m.after);
         if f64::from(after) > f64::from(op.triangles) * (1.0 + mesh::NEAR) {
@@ -718,6 +740,7 @@ pub(crate) mod tests {
         testing::{Env, export_one},
     };
     use std::{path::PathBuf, sync::mpsc, time::Duration};
+    use studio_core::recipe::AttachSlot;
     use studio_core::{
         Canvas, Category, ClipChoice, Decision, DecisionRequest, Direction, ImportOptions, JobItem,
         JobOutput, JobState, NodeState, Projection, RenderChoice, RevisionState, SourceInfo,
@@ -1025,6 +1048,58 @@ pub(crate) mod tests {
         // 사람이 아닌 뼈대에는 입힐 수 없다.
         let e = dress(&env.lib, &two, &walk, 0, &env.item()).unwrap_err();
         assert_eq!(e.code, ErrorCode::InvalidInput);
+    }
+
+    #[test]
+    fn tc_m07_08_a_thing_is_put_on_and_its_place_is_kept() {
+        let env = Env::new();
+        let own = || Env::source(SourceOrigin::SelfMade);
+        let body = env.import("person.glb", &robot("person.glb"), own()).1;
+        let unknown = Env::source(SourceOrigin::Unknown);
+        let hat = env.import("hat.glb", &robot("hat.glb"), unknown).1;
+        let to = |revision: &str, thing: &str| {
+            let to = ModelAttach {
+                item: thing.into(),
+                name: "화면에서 온 이름".into(),
+                slot: AttachSlot::Head,
+                nudge_m: [0.0, 0.01, 0.0],
+                turn_deg: [0.0; 3],
+                size: 1.0,
+                hide: false,
+                made: None,
+            };
+            JobSpec::attach(&env.lib, &env.project, revision, to)
+        };
+        let JobSpec::Attach { to: op, .. } = to(&body, &hat).unwrap() else {
+            panic!("붙이는 작업이 아님");
+        };
+        let id = attach(&env.lib, &body, &op, &env.item()).unwrap();
+        let made = get(&env, &id);
+        assert_eq!(made.parent_id.as_ref(), Some(&body));
+        assert_eq!((&*made.format, &*made.file_name), ("glb", "person.glb"));
+        let Op::ModelAttach(op) = &made.recipe.unwrap().nodes[0].op else {
+            panic!("다른 처리로 남음");
+        };
+        // 이름은 화면이 아니라 에셋의 것이다.
+        assert_eq!((&*op.name, &op.item), ("hat", &hat));
+        let place = op.made.as_ref().unwrap();
+        assert_eq!(place.bone.as_deref(), Some("Head"));
+        assert!((place.translation[1] - 0.14).abs() < 1e-3, "{place:?}");
+
+        // 모자의 출처도 따라온다.
+        let rights = crate::license::rights(&env.lib, &id).unwrap();
+        assert!(rights.problems.iter().any(|p| p.asset_name == "hat"));
+        // 여러 자세로 본 결과가 나오고, 일부러 더한 것이라 원본과 다르다고 하지 않는다.
+        let found = check(&env.lib, &id, &env.project).unwrap();
+        let rules: Vec<_> = found.iter().map(|f| &*f.rule_id).collect();
+        assert!(rules.iter().any(|r| r.starts_with("attach.")), "{rules:?}");
+        assert!(!rules.contains(&"model.changed"), "{rules:?}");
+
+        let why = |e: AppError| e.detail.unwrap_or_default();
+        let fbx = env.import("Walking.fbx", &robot("motion.fbx"), own()).1;
+        assert!(why(to(&body, &fbx).unwrap_err()).contains("GLB"));
+        assert!(why(to(&fbx, &hat).unwrap_err()).contains("GLB"));
+        assert!(why(to(&body, &body).unwrap_err()).contains("자신"));
     }
 
     #[test]

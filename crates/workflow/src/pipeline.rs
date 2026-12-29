@@ -140,6 +140,7 @@ pub fn need<'a>(lib: &Library, hash: &str, ops: impl IntoIterator<Item = &'a Op>
             | Op::ModelNormalize(_)
             | Op::ModelReduce(_)
             | Op::ModelMotion(_)
+            | Op::ModelAttach(_)
             | Op::BodyMake(_)
             | Op::ModelRender(_) => size,
         };

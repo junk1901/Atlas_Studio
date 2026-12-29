@@ -591,6 +591,19 @@ pub fn model_motion(
     s.jobs()?.submit(&spec)
 }
 
+/// `to.item`의 물건을 GLB의 몸에 붙인다.
+#[tauri::command(async)]
+pub fn model_attach(
+    s: S,
+    project_id: String,
+    revision_id: String,
+    to: ModelAttach,
+) -> Result<String> {
+    let library = s.library()?;
+    let spec = JobSpec::attach(&library, &project_id, &revision_id, to)?;
+    s.jobs()?.submit(&spec)
+}
+
 /// 체형 값으로 몸을 만들어 기본 모델로 등록한다.
 #[tauri::command(async)]
 pub fn body_make(app: AppHandle, s: S, project_id: String, shape: BodyShape) -> Result<String> {

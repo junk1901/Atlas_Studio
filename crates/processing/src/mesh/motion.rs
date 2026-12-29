@@ -14,7 +14,7 @@ use ufbx::{
 use super::{
     fit::{broken, edit, inside, parse},
     limited, open,
-    reduce::push,
+    reduce::{push, put_back},
     rig::{self, Bones},
 };
 
@@ -220,26 +220,26 @@ fn from_glb(bytes: &[u8], clip: usize, cancel: &Cancel) -> Result<Moves> {
     })
 }
 
-fn document(glb: &[u8]) -> Result<gltf::Document> {
+pub(super) fn document(glb: &[u8]) -> Result<gltf::Document> {
     let read = gltf::Gltf::from_slice_without_validation(glb);
     Ok(read.map_err(|e| broken().with_detail(e))?.document)
 }
 
-fn outside() -> AppError {
+pub(super) fn outside() -> AppError {
     AppError::new(ErrorCode::InvalidInput)
         .with_detail("자료가 파일 밖에 있거나 나뉘어 있는 GLB에는 쓸 수 없습니다")
 }
 
 /// GLB에 적힌 노드의 부모와 처음 자세.
-struct Tree {
+pub(super) struct Tree {
     /// 부모가 먼저 오는 차례와 그 부모.
-    order: Vec<(usize, Option<usize>)>,
-    local: Vec<Transform>,
-    bones: Bones,
+    pub(super) order: Vec<(usize, Option<usize>)>,
+    pub(super) local: Vec<Transform>,
+    pub(super) bones: Bones,
 }
 
 impl Tree {
-    fn read(glb: &[u8]) -> Result<Self> {
+    pub(super) fn read(glb: &[u8]) -> Result<Self> {
         let doc = document(glb)?;
         let local = doc.nodes().map(|n| {
             let (t, [x, y, z, w], s) = n.transform().decomposed();
@@ -290,7 +290,7 @@ impl Tree {
         })
     }
 
-    fn world(&self, local: &[Transform]) -> Vec<Matrix> {
+    pub(super) fn world(&self, local: &[Transform]) -> Vec<Matrix> {
         let mut world: Vec<_> = local.iter().map(transform_to_matrix).collect();
         for (i, parent) in &self.order {
             if let Some(parent) = parent {
@@ -428,17 +428,17 @@ const STILL: Quat = Quat {
     w: 1.0,
 };
 
-fn add(a: Vec3, b: Vec3) -> Vec3 {
+pub(super) fn add(a: Vec3, b: Vec3) -> Vec3 {
     Vec3 {
         x: a.x + b.x,
         y: a.y + b.y,
         z: a.z + b.z,
     }
 }
-fn sub(a: Vec3, b: Vec3) -> Vec3 {
+pub(super) fn sub(a: Vec3, b: Vec3) -> Vec3 {
     add(a, times_by(b, -1.0))
 }
-fn times_by(a: Vec3, k: f64) -> Vec3 {
+pub(super) fn times_by(a: Vec3, k: f64) -> Vec3 {
     Vec3 {
         x: a.x * k,
         y: a.y * k,
@@ -448,10 +448,10 @@ fn times_by(a: Vec3, k: f64) -> Vec3 {
 fn dot(a: Vec3, b: Vec3) -> f64 {
     a.x * b.x + a.y * b.y + a.z * b.z
 }
-fn long(a: Vec3) -> f64 {
+pub(super) fn long(a: Vec3) -> f64 {
     dot(a, a).sqrt()
 }
-fn back(q: Quat) -> Quat {
+pub(super) fn back(q: Quat) -> Quat {
     Quat {
         x: -q.x,
         y: -q.y,
@@ -461,7 +461,7 @@ fn back(q: Quat) -> Quat {
 }
 
 /// `a`를 `b` 쪽으로 가장 조금 돌리는 회전.
-fn between(a: Vec3, b: Vec3) -> Quat {
+pub(super) fn between(a: Vec3, b: Vec3) -> Quat {
     let (la, lb) = (long(a), long(b));
     if la < 1e-9 || lb < 1e-9 {
         return STILL;
@@ -633,10 +633,7 @@ fn write(
     let clips = all.entry("animations").or_insert_with(|| json!([]));
     clips.as_array_mut().ok_or_else(broken)?.push(clip);
 
-    data.resize(data.len().next_multiple_of(4), 0);
-    let len = u32::try_from(data.len()).map_err(|_| AppError::new(ErrorCode::LimitExceeded))?;
-    json["buffers"][0]["byteLength"] = json!(len);
-    *rest = Cow::Owned([&len.to_le_bytes()[..], b"BIN\0", &data].concat());
+    *rest = put_back(json, data)?;
     Ok(())
 }
 

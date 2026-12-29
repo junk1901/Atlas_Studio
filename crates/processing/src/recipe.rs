@@ -159,6 +159,7 @@ pub fn run_op(
         | Op::ModelNormalize(_)
         | Op::ModelReduce(_)
         | Op::ModelMotion(_)
+        | Op::ModelAttach(_)
         | Op::BodyMake(_)
         | Op::ModelRender(_) => {
             return Err(AppError::new(ErrorCode::InvalidInput).with_detail(

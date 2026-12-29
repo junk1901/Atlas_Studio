@@ -7,13 +7,14 @@ use std::collections::HashMap;
 
 use gltf::{Semantic, mesh::Mode};
 use serde_json::json;
+use studio_core::recipe::AttachSlot;
 use studio_core::{
     AppError, Category, ErrorCode, Finding, Result,
     Severity::{self, Error, Info, Warn},
     Skeleton,
 };
 
-use super::{Read, Span, fit, open, rig};
+use super::{Read, Span, attach, fit, open, rig};
 use crate::guard;
 
 /// 정점이 이만큼 가까우면 같은 자리로 본다. 메시 대각선에 대한 비율이고 키 2m인 사람에서 0.02mm다.
@@ -191,6 +192,12 @@ pub fn validate(
         let message = format!("뼈대에 있어야 할 뼈가 없습니다: {}", lost.join(", "));
         add("rig.missing_bone", Error, message, json!({ "bones": lost }));
     }
+    if format == "glb" {
+        for worn in attach::fitting(bytes)? {
+            let (rule, severity, message, evidence) = fits(&worn);
+            add(rule, severity, message, evidence);
+        }
+    }
     let still = model.info.clips.iter().filter(|c| c.duration_ms == 0);
     let still: Vec<_> = still.map(|c| &*c.name).collect();
     if !still.is_empty() {
@@ -242,6 +249,49 @@ pub fn validate(
     Ok(found)
 }
 
+/// 붙인 물건을 여러 자세로 본 결과. 괜찮아도 보았다는 것을 알린다.
+fn fits(worn: &attach::Worn) -> (&'static str, Severity, String, serde_json::Value) {
+    let name = &worn.name;
+    let cloth = worn.slot == AttachSlot::Body;
+    // 이보다 좁게 겹친 것은 눈에 띄지 않는다.
+    let least = if cloth { 0.001 } else { 0.01 };
+    let bad: Vec<_> = worn.poses.iter().filter(|p| p.1 > least).collect();
+    let mut evidence = json!({
+        "name": name,
+        "poses": worn.poses.map(|(pose, share)| json!({ "pose": pose, "share": share })),
+    });
+    if worn.loose {
+        let message = format!("\"{name}\"에 덮인 몸이 없습니다. 자리와 크기를 고쳐 주세요");
+        return ("attach.loose", Warn, message, evidence);
+    }
+    if bad.is_empty() {
+        let message = format!("\"{name}\": 다섯 자세에서 모두 몸이 뚫고 나오지 않습니다");
+        return ("attach.fits", Info, message, evidence);
+    }
+    // 앞에서부터 자르면 한쪽만 짚는다.
+    let step = worn.spots.len().div_ceil(MAX_SPOTS).max(1);
+    evidence["spots"] = json!(worn.spots.iter().step_by(step).collect::<Vec<_>>());
+    let said = bad.iter().map(|(pose, share)| match share * 100.0 {
+        // 작은 물건은 겹친 비율을 말해도 뜻이 없다.
+        _ if !cloth => (*pose).to_owned(),
+        ..1.0 => format!("{pose} 1% 미만"),
+        share => format!("{pose} {share:.0}%"),
+    });
+    let said = said.collect::<Vec<_>>().join(", ");
+    let message = match cloth {
+        true => {
+            // 가만히 서 있을 때도 크게 나오면 자세가 아니라 크기의 문제다.
+            let small = match worn.poses[0].1 > 0.1 {
+                true => ". 이 몸에 비해 작거나 자리가 어긋났으니 크기나 자리를 고쳐 보세요",
+                false => "",
+            };
+            format!("\"{name}\" 밖으로 몸이 나옵니다. 옷 넓이에 견주면 {said}입니다{small}")
+        }
+        false => format!("\"{name}\"와(과) 몸이 겹치는 자세: {said}"),
+    };
+    ("attach.pierced", Warn, message, evidence)
+}
+
 pub(super) fn ufbx_shapes(scene: &ufbx::Scene) -> Vec<Shape> {
     let shape = |mesh: &ufbx::Mesh| {
         let mut shape = Shape {
@@ -284,6 +334,25 @@ pub(super) fn ufbx_shapes(scene: &ufbx::Scene) -> Vec<Shape> {
 /// 소수점 오차로 0이나 1을 살짝 넘는 것은 봐준다.
 fn outside(uv: [f32; 2]) -> bool {
     uv.iter().any(|v| !(-0.001..=1.001).contains(v))
+}
+
+/// 정점의 번호를 삼각형으로 나눈다.
+pub(super) fn faces(mode: Mode, ids: &[u32]) -> impl Iterator<Item = [u32; 3]> {
+    let step = if mode == Mode::Triangles { 3 } else { 1 };
+    (0..ids.len().saturating_sub(2))
+        .step_by(step)
+        .filter_map(move |i| {
+            let [a, b, c] = [ids[i], ids[i + 1], ids[i + 2]];
+            // 띠는 멀리 떨어진 면을 이으려고 일부러 겹친 정점을 넣는다.
+            if step == 1 && (a == b || b == c || a == c) {
+                return None;
+            }
+            Some(match mode {
+                Mode::TriangleStrip if i % 2 == 1 => [b, a, c],
+                Mode::TriangleFan => [ids[0], b, c],
+                _ => [a, b, c],
+            })
+        })
 }
 
 pub(super) fn has_faces(mode: Mode) -> bool {
@@ -338,17 +407,7 @@ pub(super) fn gltf_shapes(doc: &gltf::Document, buffers: &[Vec<u8>]) -> Result<V
                     .collect(),
                 None => (first..shape.points.len() as u32).collect(),
             };
-            for i in (0..ids.len().saturating_sub(2)).step_by(step) {
-                let [a, b, c] = [ids[i], ids[i + 1], ids[i + 2]];
-                let face = match p.mode() {
-                    Mode::TriangleStrip if i % 2 == 1 => [b, a, c],
-                    Mode::TriangleFan => [ids[0], b, c],
-                    _ => [a, b, c],
-                };
-                // 띠는 멀리 떨어진 면을 이으려고 일부러 겹친 정점을 넣는다.
-                if step == 1 && (a == b || b == c || a == c) {
-                    continue;
-                }
+            for face in faces(p.mode(), &ids) {
                 shape.corners.extend(face);
                 shape.ends.push(shape.corners.len());
             }

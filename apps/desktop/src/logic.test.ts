@@ -14,7 +14,10 @@ import type { SheetTag } from "./bindings/SheetTag";
 import type { TurnFrame } from "./bindings/TurnFrame";
 import { modelUrl } from "./ipc";
 import {
+  adjusted,
+  adjustOf,
   approvalProblem,
+  attachPicks,
   audioText,
   azimuthOf,
   BODY,
@@ -1002,6 +1005,59 @@ describe("필요 없는 물체 빼기", () => {
         label: "에셋 b: run 1초",
       },
     ]);
+  });
+  test("붙일 것을 고르고, 붙인 자리를 고친다", () => {
+    const put = {
+      ...light("3", "2"),
+      origin: "derived",
+      seq: 3,
+      recipe: { nodes: [{ type: "model_attach", params: { name: "모자" } }] },
+    } as unknown as Revision;
+    const all = [put, light("2", "1", "model_normalize"), light("1", null)];
+    expect(fitSource(all, put)).toBe(put);
+    expect(reduceSource(all, put)).toBe(put);
+    expect(revisionName(put)).toBe("3번 모자 붙인 결과");
+    expect(measuredText(put.recipe)).toBe("붙인 것: 모자");
+
+    const thing = (id: string, kind: string, more = {}) =>
+      ({
+        asset_id: id,
+        name: id,
+        kind,
+        ready: null,
+        latest: { ...light(`${id}-2`, null), format: "glb" },
+        ...more,
+      }) as unknown as BaseMesh;
+    const picks = attachPicks(
+      [
+        thing("몸", "body"),
+        thing("나", "object"),
+        thing("모자", "equipment", {
+          ready: { ...light("모자-1", null), format: "glb" },
+        }),
+        thing("셔츠", "garment"),
+        thing("가발", "hair"),
+        thing("원본", "hair", { latest: { format: "blend" } }),
+      ],
+      "나",
+    );
+    expect(picks).toEqual([
+      { assetId: "모자", item: "모자-1", name: "모자", slot: "right_hand" },
+      { assetId: "셔츠", item: "셔츠-2", name: "셔츠", slot: "body" },
+      { assetId: "가발", item: "가발-2", name: "가발", slot: "head" },
+    ]);
+
+    const place = {
+      nudge_m: [0.015, -0.2, 0],
+      turn_deg: [10, 0, -90],
+      size: 1.1,
+    } as Parameters<typeof adjustOf>[0];
+    const text = adjustOf(place);
+    expect(text).toMatchObject({ left: "1.5", up: "-20", size: "110" });
+    expect(adjusted(text)).toEqual(place);
+    expect(adjustOf()).toMatchObject({ left: "0", size: "100", tilt: "0" });
+    for (const wrong of [{ size: "0" }, { up: "" }, { spin: "720" }])
+      expect(adjusted({ ...text, ...wrong })).toBeNull();
   });
   test("줄인 모델은 얼마나 달라졌는지 말해 준다", () => {
     expect(revisionName(reduced)).toBe("3번 25% 결과");

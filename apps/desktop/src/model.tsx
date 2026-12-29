@@ -5,10 +5,15 @@ import type { ModelInfo } from "./bindings/ModelInfo";
 import type { Project } from "./bindings/Project";
 import type { RenderLook } from "./bindings/RenderLook";
 import type { Revision } from "./bindings/Revision";
-import { useMotions, useProgress, useRevisionJob } from "./data";
+import { useBases, useMotions, useProgress, useRevisionJob } from "./data";
 import { ipc } from "./ipc";
 import {
+  ADJUST,
+  type Adjust,
   AS_IS,
+  adjusted,
+  adjustOf,
+  attachPicks,
   clipText,
   elapsedText,
   type Fitting,
@@ -21,6 +26,7 @@ import {
   motionPicks,
   quickFit,
   reduceGoals,
+  SLOTS,
   sizeText,
   stepText,
 } from "./logic";
@@ -307,6 +313,155 @@ export function MotionPanel(props: {
             <summary>다른 동작을 받으려면</summary>
             <div className="pt-2">{guide}</div>
           </details>
+        </>
+      )}
+    </section>
+  );
+}
+
+/** 기본 모델로 등록한 머리카락, 옷, 장비를 뼈대가 든 GLB에 붙인다. */
+export function AttachPanel(props: {
+  project: Project;
+  revision: Revision;
+  onSaved: (revisionId: string) => void;
+  /** 붙어 있는 것을 여러 자세에서 검사한 결과. */
+  children: ReactNode;
+}) {
+  const { project, revision } = props;
+  const bases = useBases(project.id);
+  const node = revision.recipe?.nodes[0];
+  const last = node?.type === "model_attach" ? node.params : null;
+  /** 방금 붙인 것을 고치는 중인가. */
+  const [again, setAgain] = useState(last !== null);
+  const was = again ? last : null;
+  const [chosen, setChosen] = useState<string>();
+  const [chosenSlot, setSlot] = useState(last?.slot);
+  const [hide, setHide] = useState(last?.hide ?? false);
+  const [to, setTo] = useState(() => adjustOf(last ?? undefined));
+  const { working, error, start } = useRevisionJob(props.onSaved);
+  const picks = attachPicks(bases.data ?? [], revision.asset_id);
+  const pick = picks.find((p) => p.assetId === chosen) ?? picks[0];
+  // 그사이 그 물건의 다른 결과를 쓰기로 했어도, 고칠 때는 붙인 것을 그대로 쓴다.
+  const item = was?.item ?? pick?.item;
+  const slot = chosenSlot ?? pick?.slot ?? "body";
+  const place = adjusted(to);
+  const from = was ? revision.parent_id : revision.id;
+  const reset = () => {
+    setSlot(undefined);
+    setHide(false);
+    setTo(adjustOf());
+  };
+  return (
+    <section className="panel space-y-3">
+      <h2>머리카락, 옷, 장비 붙이기</h2>
+      <p>
+        기본 모델로 등록한 것을 이 몸에 붙입니다. 붙인 뒤에는 앉기나 달리기 같은
+        다섯 자세를 취하게 해서 몸이 뚫고 나오는지 검사합니다.
+      </p>
+      {props.children}
+      <ErrorBox error={bases.error} />
+      {last && (
+        <Choice
+          label="무엇을 할까요?"
+          value={again ? "again" : "more"}
+          options={{
+            again: `방금 붙인 것 고치기 (${last.name})`,
+            more: "다른 것 더 붙이기",
+          }}
+          onChange={(key) => {
+            setAgain(key === "again");
+            reset();
+            if (key === "again") {
+              setSlot(last.slot);
+              setHide(last.hide);
+              setTo(adjustOf(last));
+            }
+          }}
+        />
+      )}
+      {bases.data && !item && (
+        <ol className="list-decimal space-y-1 pl-5">
+          <li>머리카락, 옷, 장비의 3D 파일을 이 프로젝트에 가져옵니다.</li>
+          <li>
+            기본 모델 화면에서 등록하고 종류를 고릅니다. GLB가 아니면 GLB로
+            바꿉니다.
+          </li>
+          <li>그러면 여기에 나옵니다.</li>
+        </ol>
+      )}
+      {item && (
+        <>
+          {!was && pick && (
+            <Choice
+              label="무엇을 붙일까요?"
+              value={pick.assetId}
+              options={Object.fromEntries(
+                picks.map((p) => [p.assetId, p.name]),
+              )}
+              onChange={(id) => {
+                setChosen(id);
+                reset();
+              }}
+            />
+          )}
+          <Choice
+            label="어디에 붙일까요?"
+            value={slot}
+            options={SLOTS}
+            onChange={setSlot}
+          />
+          {slot === "body" && (
+            <>
+              <p>
+                옷은 이 몸에 맞는 자리에 만든 것이어야 합니다. 뼈를 따르는
+                정도는 몸에서 옮겨 옵니다.
+              </p>
+              <CheckBox checked={hide} onChange={setHide}>
+                옷 속의 몸 숨기기 (움직일 때 덜 뚫고 나옵니다)
+              </CheckBox>
+            </>
+          )}
+          <details open={was !== null}>
+            <summary>자리와 크기 고치기</summary>
+            <div className="grid grid-cols-2 gap-2 pt-2">
+              {(Object.keys(ADJUST) as (keyof Adjust)[]).map((key) => (
+                <TextField
+                  key={key}
+                  label={ADJUST[key]}
+                  type="number"
+                  value={to[key]}
+                  onChange={(value) => setTo({ ...to, [key]: value })}
+                />
+              ))}
+            </div>
+          </details>
+          {!place && (
+            <p className="text-bad">
+              3m까지 옮기고, 360도까지 돌리고, 크기는 1~10000%로 적어 주세요.
+            </p>
+          )}
+          <ErrorBox error={error} />
+          <button
+            type="button"
+            className="btn btn-go"
+            disabled={working || !place || !from}
+            onClick={() =>
+              place &&
+              from &&
+              start(() =>
+                ipc.modelAttach(project.id, from, {
+                  ...place,
+                  item,
+                  name: "",
+                  slot,
+                  hide: hide && slot === "body",
+                  made: null,
+                }),
+              )
+            }
+          >
+            {working ? "붙이는 중" : was ? "고쳐서 다시 붙이기" : "붙이기"}
+          </button>
         </>
       )}
     </section>

@@ -31,6 +31,7 @@ import type { JobItem } from "./bindings/JobItem";
 import type { LibraryInfo } from "./bindings/LibraryInfo";
 import type { License } from "./bindings/License";
 import type { LicenseTerms } from "./bindings/LicenseTerms";
+import type { ModelAttach } from "./bindings/ModelAttach";
 import type { ModelNormalize } from "./bindings/ModelNormalize";
 import type { Motion } from "./bindings/Motion";
 import type { Picked } from "./bindings/Picked";
@@ -229,6 +230,8 @@ export const ipc = {
     motionId: string,
     clip: number,
   ) => call<string>("model_motion", { projectId, revisionId, motionId, clip }),
+  modelAttach: (projectId: string, revisionId: string, to: ModelAttach) =>
+    call<string>("model_attach", { projectId, revisionId, to }),
   bodyMake: (projectId: string, shape: BodyShape) =>
     call<string>("body_make", { projectId, shape }),
   modelDrawn: (revision: string, png: ArrayBuffer) =>
