@@ -759,6 +759,19 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   const pierced = await run(`await fill("무엇을 할까요?", "다른 것 더 붙이기"); await fill("무엇을 붙일까요?", "shirt"); await press("붙이기"); await wait("옷 입은 결과가 열림", () => all('[aria-pressed="true"]').some((b) => b.innerText.includes("shirt 붙인 결과"))); await openSide("자세한 설정"); await see("밖으로 몸이 나옵니다"); await press("모양에서 보기"); await see("표시 지우기"); return { text: all("li").find((l) => l.innerText.includes("밖으로 몸이")).innerText, over: document.documentElement.scrollHeight - innerHeight }`);
   await shot("attach-pierced");
   check("TC-M07-08 여러 자세에서 몸이 옷을 뚫고 나온 곳을 알린다", ["기본", "앉기", "웅크리기"].every((p) => pierced.text.includes(p)) && pierced.over <= 0, pierced);
+  // 여러 일을 한 번에 (REQ-M07-11). 원본에서 옷, 동작, 면 줄이기, 그림까지 이어서 하고 그린 시트를 연다.
+  await run(`await press("원본"); await openSide("자세한 설정"); await see("여러 일을 한 번에 하기"); await wait("고를 것", () => all("label").some((l) => l.innerText.startsWith("shirt: "))); await tick("shirt: "); await tick("motion: mixamo.com"); await fill("모델을 가볍게 할까요?", "면을 절반으로"); await see("할 일: shirt 붙이기 → 동작 1개 입히기 → 2분의 1로 가볍게 하기 → 검사하기 → 그림 그리기")`);
+  await shot("chain-ready");
+  const steps5 = await run(`await press("한 번에 하기"); const seen = new Set(); const look5 = setInterval(() => { const t = document.querySelector(".side")?.innerText.match(/5단계 중 (\\d)단계/); if (t) seen.add(t[1]); }, 20); await wait("그린 시트", () => document.querySelector("h1")?.innerText.startsWith("person motion")); clearInterval(look5); await see('그림 1개를 만들었습니다. 모델은 "person"에 있습니다'); return [...seen]`);
+  await shot("chain-sheet");
+  check("TC-M07-11 옷부터 그림까지 한 번에 이어서 하고 몇 번째 단계인지 보인다", steps5.length > 1, steps5);
+  const chained = await run(`await press("모든 에셋"); await openTile("person"); await heading("person"); return all('section[aria-label="만든 결과"] button[aria-pressed]').map((b) => b.innerText.trim())`);
+  check("TC-M07-11 단계마다 결과가 남는다", ["shirt 붙인 결과", "motion 결과", "50% 결과"].every((n, i) => chained.at(i - 3)?.includes(n)), chained);
+  await shot("chain-model");
+  // 사람 모양이 아닌 뼈대에는 동작을 입힐 수 없다. 앞 단계의 결과는 남고, 까닭과 할 일이 나온다.
+  const halted = await run(`await press("모든 에셋"); await openTile("robot fbx"); await heading("robot fbx"); if (button("원본")) await press("원본"); await openSide("자세한 설정"); await wait("고를 것", () => all("label").some((l) => l.innerText.startsWith("motion: "))); const last = () => all('section[aria-label="만든 결과"] button[aria-pressed]').at(-1)?.innerText; const had = last(); await tick("motion: mixamo.com"); await press("한 번에 하기"); await see("끝낸 단계의 결과는 남아 있습니다"); const side = document.querySelector(".side").innerText; await wait("남은 결과", () => last() !== had && last()?.includes("번 결과")); return side`);
+  await shot("chain-halted");
+  check("TC-M07-11 중간에 멈추면 까닭을 알리고 앞 단계의 결과를 남긴다", halted.includes("뼈"), halted.slice(0, 600));
   const unknown = problems.filter((p) => p !== known);
   check("화면 오류와 막힌 요청이 없다", unknown.length === 0, unknown);
 }, { testServer: `http://127.0.0.1:${fake.address().port}` });

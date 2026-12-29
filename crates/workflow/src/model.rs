@@ -184,7 +184,7 @@ pub fn attach(lib: &Library, revision_id: &str, to: &ModelAttach, item: &Item) -
 }
 
 /// 파일을 만든 프로그램이 늘 똑같이 붙이는 이름은 쓸모가 없어, 에셋의 이름을 쓴다.
-fn motion_name<'a>(own: &'a str, title: &'a str) -> &'a str {
+pub(crate) fn motion_name<'a>(own: &'a str, title: &'a str) -> &'a str {
     let same = own.trim().is_empty() || own.contains("mixamo.com") || own.starts_with("Take 0");
     if same { title } else { own }
 }
@@ -293,23 +293,42 @@ pub fn fit_and_render(
             normalize(lib, revision_id, fit, blender, &first)?
         }
     };
+    let recipe = aim(lib, &model, recipe, None)?;
+    render(lib, project_id, &model, &recipe, blender, item)
+}
+
+/// 그릴 동작을 `model`에서 다시 찾아 적는다. 새로 입힌 동작이면 `back`이 뒤에서 몇 번째인지다.
+pub(crate) fn aim(
+    lib: &Library,
+    model: &str,
+    recipe: &Recipe,
+    back: Option<usize>,
+) -> Result<Recipe> {
     let mut recipe = recipe.clone();
     if let Some(Op::ModelRender(ModelRender {
         clip: Some(clip), ..
     })) = recipe.nodes.first_mut().map(|n| &mut n.op)
     {
-        let info = lib.read(|c| revision::get(c, &model))?.model;
+        let info = lib.read(|c| revision::get(c, model))?.model;
         let clips = info.map(|m| m.clips).unwrap_or_default();
-        let (index, found) = same_clip(&clips, clip.index, &clip.name).ok_or_else(|| {
+        let found = match back {
+            Some(back) => clips
+                .len()
+                .checked_sub(back + 1)
+                .and_then(|at| (0..).zip(&clips).nth(at)),
+            None => same_clip(&clips, clip.index, &clip.name),
+        };
+        let (index, found) = found.ok_or_else(|| {
             AppError::new(ErrorCode::NoAnimation).with_detail(format!(
                 "GLB로 맞춘 모델에서 동작 '{}'을 찾지 못했습니다. 맞춘 모델을 열어 동작을 골라 주세요",
                 clip.name
             ))
         })?;
         clip.index = index;
+        clip.name = found.name.clone();
         clip.seconds = f64::from(found.duration_ms) / 1000.0;
     }
-    render(lib, project_id, &model, &recipe, blender, item)
+    Ok(recipe)
 }
 
 /// 형식을 바꾸면 동작의 차례가 달라지기도 해서 이름으로 찾는다. 하나뿐이면 이름이 달라도 그것이다.
@@ -760,11 +779,11 @@ pub(crate) mod tests {
         without: vec![],
     };
 
-    fn robot(name: &str) -> Vec<u8> {
+    pub(crate) fn robot(name: &str) -> Vec<u8> {
         fs::read(format!("../../tests/fixtures/model/{name}")).unwrap()
     }
 
-    fn blender(env: &Env) -> Blender {
+    pub(crate) fn blender(env: &Env) -> Blender {
         let bin = env.dir.path().join("bin");
         studio_adapters::blender::fake(&crate::testing::fake_tool(), &bin)
     }
@@ -785,7 +804,7 @@ pub(crate) mod tests {
         env.lib.read(|c| revision::list(c, &id)).unwrap().remove(0)
     }
 
-    fn get(env: &Env, id: &str) -> Revision {
+    pub(crate) fn get(env: &Env, id: &str) -> Revision {
         env.lib.read(|c| revision::get(c, id)).unwrap()
     }
 
@@ -1396,7 +1415,7 @@ pub(crate) mod tests {
     }
 
     /// 빨리 끝나도록 작은 그림을 두 방향만 그리는 규격. 팔레트를 돌려준다.
-    fn small(env: &Env) -> Option<String> {
+    pub(crate) fn small(env: &Env) -> Option<String> {
         change_preset(env, |p| {
             p.canvas = Canvas {
                 width: 32,
@@ -1455,7 +1474,7 @@ pub(crate) mod tests {
     }
 
     /// 시트를 그리는 데 쓴 모델.
-    fn model_of(env: &Env, sheet: &Revision) -> String {
+    pub(crate) fn model_of(env: &Env, sheet: &Revision) -> String {
         let sql = "SELECT input_revision_id FROM revision_input WHERE revision_id = ?1 LIMIT 1";
         let one = |c: &Connection| Ok(c.query_row(sql, [&sheet.id], |r| r.get(0))?);
         env.lib.read(one).unwrap()

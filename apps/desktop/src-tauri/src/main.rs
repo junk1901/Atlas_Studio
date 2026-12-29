@@ -157,6 +157,7 @@ fn main() {
             commands::motion_list,
             commands::model_motion,
             commands::model_attach,
+            commands::character_make,
             commands::body_make,
             commands::model_drawn,
             commands::model_render,

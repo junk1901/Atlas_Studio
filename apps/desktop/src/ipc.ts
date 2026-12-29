@@ -14,6 +14,7 @@ import type { BaseKind } from "./bindings/BaseKind";
 import type { BaseMesh } from "./bindings/BaseMesh";
 import type { BodyShape } from "./bindings/BodyShape";
 import type { Category } from "./bindings/Category";
+import type { CharacterPlan } from "./bindings/CharacterPlan";
 import type { Comparison } from "./bindings/Comparison";
 import type { DecisionRequest } from "./bindings/DecisionRequest";
 import type { ExportItemRequest } from "./bindings/ExportItemRequest";
@@ -232,6 +233,8 @@ export const ipc = {
   ) => call<string>("model_motion", { projectId, revisionId, motionId, clip }),
   modelAttach: (projectId: string, revisionId: string, to: ModelAttach) =>
     call<string>("model_attach", { projectId, revisionId, to }),
+  characterMake: (projectId: string, revisionId: string, plan: CharacterPlan) =>
+    call<string>("character_make", { projectId, revisionId, plan }),
   bodyMake: (projectId: string, shape: BodyShape) =>
     call<string>("body_make", { projectId, shape }),
   modelDrawn: (revision: string, png: ArrayBuffer) =>

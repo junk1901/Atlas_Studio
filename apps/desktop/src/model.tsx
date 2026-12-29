@@ -14,6 +14,7 @@ import {
   adjusted,
   adjustOf,
   attachPicks,
+  characterPlan,
   clipText,
   elapsedText,
   type Fitting,
@@ -24,6 +25,7 @@ import {
   LOOKS,
   type ModelPart,
   motionPicks,
+  orderText,
   quickFit,
   reduceGoals,
   SLOTS,
@@ -464,6 +466,155 @@ export function AttachPanel(props: {
           </button>
         </>
       )}
+    </section>
+  );
+}
+
+/** 물건을 붙이고 동작을 입혀 그리는 일까지, 고른 것을 한 번에 이어서 한다. */
+export function CharacterPanel(props: {
+  project: Project;
+  revision: Revision;
+  model: ModelInfo;
+  /** 지금 보이는 동작의 차례. 없으면 멈춘 자세다. */
+  clip: number | null;
+  hidden: number[];
+  /** 이미 붙인 물건. */
+  attached: string[];
+  /** 단계마다 새 결과가 생겨 이 칸이 새로 열려도 이어지게, 작업은 바깥에서 맡는다. */
+  job: ReturnType<typeof useRevisionJob>;
+}) {
+  const { project, revision, attached, job } = props;
+  const bases = useBases(project.id);
+  const motions = useMotions(project.id);
+  const heard = useProgress();
+  const progress = heard?.job_id === job.jobId ? heard : null;
+  const [chosen, setChosen] = useState<string[]>([]);
+  const [part, setPart] = useState("1");
+  const [wantsDraw, setDraw] = useState(true);
+  const [looped, setLooped] = useState(true);
+  const blender = useBlender();
+  const preset = useProjectPreset(project);
+  const drawable = Boolean(blender && preset);
+  const draw = wantsDraw && drawable;
+  const items = attachPicks(bases.data ?? [], revision.asset_id).filter(
+    (i) => !attached.includes(i.item),
+  );
+  const moves = motionPicks(motions.data ?? [], revision.asset_id);
+  const how = quickFit(props.model, revision.format, null, props.hidden);
+  const order = characterPlan({
+    fit: how?.fit ?? null,
+    items: items.filter((i) => chosen.includes(i.item)),
+    motions: moves.filter((m) => chosen.includes(m.key)),
+    part,
+    draw,
+    clip: props.clip,
+    looped,
+  });
+  const box = (key: string, text: string) => (
+    <CheckBox
+      key={key}
+      checked={chosen.includes(key)}
+      onChange={(on) =>
+        setChosen(on ? [...chosen, key] : chosen.filter((k) => k !== key))
+      }
+    >
+      {text}
+    </CheckBox>
+  );
+  const moving = props.clip !== null || order?.plan.motions.length;
+  // GLB가 아니면 Blender로 먼저 바꿔야 한다.
+  const stuck = !how || (revision.format !== "glb" && !blender);
+  return (
+    <section className="panel space-y-3">
+      <h2>여러 일을 한 번에 하기</h2>
+      <p>
+        고른 것을 차례로 이어서 하고, 단계마다 결과를 따로 남깁니다. 붙일 자리나
+        크기를 바꾸려면 아래의 다른 칸에서 하나씩 하세요.
+      </p>
+      {job.working ? (
+        <div className="space-y-1">
+          <p>{orderText(progress)}</p>
+          <Progress
+            done={progress?.done ?? 0}
+            total={progress?.total ?? 1}
+            label="이어서 하는 중"
+          />
+        </div>
+      ) : (
+        <>
+          <ErrorBox error={bases.error ?? motions.error} />
+          <fieldset className="max-h-40 space-y-2 overflow-y-auto wrap-anywhere">
+            <legend className="font-semibold">붙일 것</legend>
+            {items.map((i) => box(i.item, `${i.name}: ${SLOTS[i.slot]}`))}
+            {!items.length && (
+              <p>옷이나 장비를 기본 모델로 등록하면 여기에 나옵니다.</p>
+            )}
+          </fieldset>
+          <fieldset className="max-h-40 space-y-2 overflow-y-auto wrap-anywhere">
+            <legend className="font-semibold">입힐 동작</legend>
+            {moves.map((m) => box(m.key, m.label))}
+            {!moves.length && (
+              <p>동작 파일을 이 프로젝트에 가져오면 여기에 나옵니다.</p>
+            )}
+          </fieldset>
+          <Choice
+            label="모델을 가볍게 할까요?"
+            value={part}
+            options={{
+              "1": "그대로 두기",
+              "2": "면을 절반으로",
+              "4": "면을 4분의 1로",
+              "10": "면을 10분의 1로",
+            }}
+            onChange={setPart}
+          />
+          {drawable ? (
+            <CheckBox checked={wantsDraw} onChange={setDraw}>
+              도트 그림까지 그리기
+            </CheckBox>
+          ) : (
+            <p>
+              그림까지 그리려면 프로젝트 규격을 정하고 설정에서 Blender를 골라
+              주세요.
+            </p>
+          )}
+          {draw && moving && (
+            <CheckBox checked={looped} onChange={setLooped}>
+              걷기처럼 끝과 처음이 이어지는 동작입니다
+            </CheckBox>
+          )}
+          {stuck && (
+            <p className="text-bad">
+              {how
+                ? "GLB로 바꾸려면 설정에서 Blender를 먼저 골라 주세요."
+                : "크기를 잴 수 없어 이어서 할 수 없습니다."}
+            </p>
+          )}
+        </>
+      )}
+      <ErrorBox error={job.error} />
+      {job.error && job.jobId && (
+        <p>
+          끝낸 단계의 결과는 남아 있습니다. 까닭을 고친 뒤 “작업” 화면에서 멈춘
+          단계부터 이어서 할 수 있습니다.
+        </p>
+      )}
+      {!job.working && order && (
+        <p className="text-ink">할 일: {order.todo.join(" → ")}</p>
+      )}
+      <button
+        type="button"
+        className="btn btn-go"
+        disabled={job.working || stuck || !order}
+        onClick={() =>
+          order &&
+          job.start(() =>
+            ipc.characterMake(project.id, revision.id, order.plan),
+          )
+        }
+      >
+        {job.working ? "이어서 하는 중" : "한 번에 하기"}
+      </button>
     </section>
   );
 }

@@ -7,9 +7,9 @@ use ts_rs::TS;
 
 use crate::{
     AppError, BaseKind, Category, Decision, ExportUsage, ImportOutcome, JobKind, JobState, License,
-    ModelNormalize, NodeState, PortType, Recipe, RenderLook, RevisionOrigin, RevisionState, Rights,
-    RightsState, Service, ServicePlan, Severity, Skeleton, SourceOrigin, StylePreset, SupportGrade,
-    ToolKind, TurnVerdict,
+    ModelAttach, ModelNormalize, NodeState, PortType, Recipe, RenderLook, RevisionOrigin,
+    RevisionState, Rights, RightsState, Service, ServicePlan, Severity, Skeleton, SourceOrigin,
+    StylePreset, SupportGrade, ToolKind, TurnVerdict,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -403,6 +403,39 @@ pub struct RenderChoice {
     pub clip: Option<ClipChoice>,
     pub fit: Option<ModelNormalize>,
     pub look: RenderLook,
+}
+
+/// 모델에 이어서 할 일. 적힌 차례대로 하고, 없는 것은 건너뛴다.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct CharacterPlan {
+    /// GLB가 아니거나 뺄 물체가 있으면 먼저 이렇게 맞춘다.
+    pub fit: Option<ModelNormalize>,
+    pub items: Vec<ModelAttach>,
+    pub motions: Vec<MotionChoice>,
+    /// 면을 몇 분의 1로 줄일지.
+    pub part: Option<u32>,
+    /// 있으면 마지막에 규격의 방향마다 그린다.
+    pub draw: Option<DrawChoice>,
+}
+
+/// `motion_id`에 든 `clip`번째 동작.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct MotionChoice {
+    pub motion_id: String,
+    pub clip: u32,
+}
+
+/// 입힌 동작마다 시트를 하나씩 그린다. 입힌 것이 없으면 모델에 든 `clip`번째 동작이나 멈춘 자세를 그린다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct DrawChoice {
+    pub clip: Option<u32>,
+    pub looped: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

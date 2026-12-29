@@ -162,7 +162,7 @@ impl Template {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::{fs, sync::mpsc, time::Duration};
 
     use studio_adapters::ffmpeg;
@@ -194,14 +194,14 @@ mod tests {
         .unwrap()
     }
 
-    type End = (JobState, Vec<NodeState>, Option<AppError>);
+    pub(crate) type End = (JobState, Vec<NodeState>, Option<AppError>);
 
     /// 작업을 끝까지 돌리고 상태와 단계마다의 상태를 돌려준다.
-    fn finish(env: &Env, spec: &JobSpec) -> End {
+    pub(crate) fn finish(env: &Env, spec: &JobSpec) -> End {
         run(env, |jobs| jobs.submit(spec).unwrap())
     }
 
-    fn run(env: &Env, start: impl FnOnce(&Jobs) -> String) -> End {
+    pub(crate) fn run(env: &Env, start: impl FnOnce(&Jobs) -> String) -> End {
         let (tx, rx) = mpsc::channel::<JobEvent>();
         let jobs = Jobs::start(env.lib.clone(), move |e| drop(tx.send(e))).unwrap();
         let id = start(&jobs);
