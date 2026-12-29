@@ -154,6 +154,7 @@ fn main() -> Result<()> {
         let request = ExportRequest {
             project_id: project_id.clone(),
             target_dir: out.to_string_lossy().into_owned(),
+            engine: studio_core::ExportEngine::Generic,
             usage: ExportUsage::Commercial,
             items: vec![],
         };

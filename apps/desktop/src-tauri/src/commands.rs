@@ -579,6 +579,14 @@ pub fn model_unwrap(s: S, project_id: String, revision_id: String) -> Result<Str
     s.jobs()?.submit(&spec)
 }
 
+/// 원래 모델의 색과 굴곡을 가로세로 `side`인 텍스처 한 벌로 굽는다.
+#[tauri::command(async)]
+pub fn model_texture(s: S, project_id: String, revision_id: String, side: u32) -> Result<String> {
+    let library = s.library()?;
+    let spec = JobSpec::texture(&library, &project_id, &revision_id, side)?;
+    s.jobs()?.submit(&spec)
+}
+
 /// 이 프로젝트에서 다른 모델에 입힐 수 있는 동작.
 #[tauri::command(async)]
 pub fn motion_list(s: S, project_id: String) -> Result<Vec<Motion>> {
@@ -760,16 +768,16 @@ fn export_request(
     s: &App,
     project_id: String,
     folder: &str,
-    usage: ExportUsage,
-    items: Vec<ExportItemRequest>,
+    choice: ExportChoice,
 ) -> Result<ExportRequest> {
     let target_dir = s.path(folder)?.into_os_string().into_string();
     let target_dir = target_dir.map_err(|_| AppError::new(ErrorCode::ExportPathInvalid))?;
     Ok(ExportRequest {
         project_id,
         target_dir,
-        usage,
-        items,
+        usage: choice.usage,
+        engine: choice.engine,
+        items: choice.items,
     })
 }
 
@@ -778,12 +786,11 @@ pub fn export_plan(
     s: S,
     project_id: String,
     folder: String,
-    usage: ExportUsage,
-    items: Vec<ExportItemRequest>,
+    choice: ExportChoice,
 ) -> Result<ExportPlan> {
     export::plan(
         &*s.library()?,
-        &export_request(&s, project_id, &folder, usage, items)?,
+        &export_request(&s, project_id, &folder, choice)?,
     )
 }
 
@@ -792,12 +799,11 @@ pub fn export_run(
     s: S,
     project_id: String,
     folder: String,
-    usage: ExportUsage,
-    items: Vec<ExportItemRequest>,
+    choice: ExportChoice,
     plan_hash: String,
     overwrite: bool,
 ) -> Result<String> {
-    let request = export_request(&s, project_id, &folder, usage, items)?;
+    let request = export_request(&s, project_id, &folder, choice)?;
     s.jobs()?.submit(&JobSpec::Export {
         request,
         plan_hash,

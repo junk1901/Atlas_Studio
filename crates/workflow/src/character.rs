@@ -44,6 +44,10 @@ pub enum Step {
     Reduce {
         part: u32,
     },
+    Unwrap,
+    Texture {
+        side: u32,
+    },
     /// 잘못된 모델을 오래 그리지 않게 먼저 본다.
     Check,
     Draw {
@@ -111,6 +115,10 @@ pub fn from_model(
         }
         steps.push(Step::Reduce { part });
     }
+    if let Some(side) = plan.texture {
+        jobs::texture_side(side)?;
+        steps.extend([Step::Unwrap, Step::Texture { side }]);
+    }
     if let Some(draw) = plan.draw {
         steps.push(Step::Check);
         let picture = |clip| jobs::picture(lib, project_id, clip, RenderLook::Color);
@@ -154,6 +162,8 @@ impl Character {
             Step::Attach { to } => format!("{} 붙이기", to.name),
             Step::Motion { name, .. } => format!("{name} 동작 입히기"),
             Step::Reduce { part } => format!("면을 {part}분의 1로 줄이기"),
+            Step::Unwrap => "UV 펼치기".to_owned(),
+            Step::Texture { .. } => "텍스처 만들기".to_owned(),
             Step::Check => "모델 검사하기".to_owned(),
             Step::Draw { recipe, .. } => match recipe.nodes.first().map(|n| &n.op) {
                 Some(Op::ModelRender(ModelRender { clip: Some(c), .. })) => {
@@ -186,6 +196,8 @@ impl Character {
                 need.memory += model::picture_need(recipe);
                 need
             }
+            Step::Texture { side } => model::texture_need(lib, input, *side),
+            Step::Unwrap => model::unwrap_need(lib, input),
             _ => model::edit_need(lib, input),
         };
         need.memory += more;
@@ -207,6 +219,8 @@ impl Character {
                 let goal = model.map_or(0, |m| m.triangles) / part;
                 model::reduce(lib, &now, goal.max(1), item).map(drop)
             }
+            Step::Unwrap => model::unwrap(lib, &now, item).map(drop),
+            Step::Texture { side } => model::texture(lib, &now, *side, item).map(drop),
             Step::Check => self.check(lib, now, item),
             Step::Draw {
                 recipe,
@@ -403,6 +417,7 @@ mod tests {
                     items: vec![put(&shirt, AttachSlot::Body), put(&hat, AttachSlot::Head)],
                     motions: vec![wear(0), wear(1)],
                     part: Some(2),
+                    texture: Some(1024),
                     draw: Some(DrawChoice {
                         clip: None,
                         looped: true,
@@ -421,6 +436,8 @@ mod tests {
                     "motion 동작 입히기",
                     "jump 동작 입히기",
                     "면을 2분의 1로 줄이기",
+                    "UV 펼치기",
+                    "텍스처 만들기",
                     "모델 검사하기",
                     "motion 그리기",
                     "jump 그리기",
@@ -429,12 +446,12 @@ mod tests {
             );
             let (state, steps, error) = finish(&env, &spec);
             assert_eq!(state, JobState::Succeeded, "{start} {error:?}");
-            assert_eq!(steps, [NodeState::Succeeded; 8]);
+            assert_eq!(steps, [NodeState::Succeeded; 10]);
 
             // 단계마다 앞의 결과에서 새 리비전이 나온다. 검사는 새로 만들지 않는다.
             let done = made(&env);
             let mut parent = &from;
-            for r in &done[..5] {
+            for r in &done[..7] {
                 assert_eq!(r.parent_id.as_ref(), Some(parent), "{start}");
                 parent = &r.id;
             }
@@ -442,10 +459,17 @@ mod tests {
             assert!(matches!(op(&done[4]), Op::ModelReduce(_)));
             let model = |i: usize| done[i].model.clone().unwrap();
             assert!(model(4).triangles < model(3).triangles);
-            assert_eq!(done[5].id, done[4].id);
+            assert!(matches!(op(&done[5]), Op::ModelUnwrap(_)));
+            // 텍스처는 면을 줄이기 전의 모델에서 가져온다.
+            let Op::ModelTexture(t) = op(&done[6]) else {
+                panic!("다른 처리다")
+            };
+            assert_eq!(t.made.as_ref().unwrap().from, model(3).triangles);
+            assert!(model(6).textures > 0);
+            assert_eq!(done[7].id, done[6].id);
 
             // 시트는 동작마다 하나이고, 모두 마지막 모델로 그린다.
-            for (sheet, name, index) in [(&done[6], "motion", 0), (&done[7], "jump", 1)] {
+            for (sheet, name, index) in [(&done[8], "motion", 0), (&done[9], "jump", 1)] {
                 assert_eq!(&model_of(&env, sheet), parent);
                 let Op::ModelRender(r) = op(sheet) else {
                     panic!("다른 처리다")
@@ -454,12 +478,12 @@ mod tests {
                 assert_eq!((&*clip.name, clip.index), (name, index), "{start}");
                 assert!(sheet.file_name.contains(name), "{}", sheet.file_name);
             }
-            let line = env.lib.read(|c| revision::lineage(c, &done[7].id)).unwrap();
+            let line = env.lib.read(|c| revision::lineage(c, &done[9].id)).unwrap();
             for id in [&from, &shirt, &hat, &motion] {
                 assert!(line.contains(id), "{start}: 쓴 것이 모두 이어진다");
             }
             // 받은 모델은 약관 사본을 넣어야 내보낼 수 있다(TC-M22-04).
-            let rights = crate::license::rights(&env.lib, &done[7].id).unwrap();
+            let rights = crate::license::rights(&env.lib, &done[9].id).unwrap();
             let blocked = rights.problems.iter().any(|p| p.asset_name == "tripo");
             assert_eq!(blocked, start == "받은 모델");
         }
@@ -512,6 +536,7 @@ mod tests {
                     clip: 0,
                 }],
                 part: Some(2),
+                texture: None,
                 ..Default::default()
             },
         )

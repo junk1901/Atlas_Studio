@@ -203,6 +203,7 @@ mod tests {
         let export = ExportRequest {
             project_id: env.project.clone(),
             target_dir: env.dir.path().to_string_lossy().into(),
+            engine: studio_core::ExportEngine::Generic,
             usage: ExportUsage::NonCommercial,
             items: vec![ExportItemRequest {
                 revision_id: id.clone(),

@@ -17,9 +17,8 @@ import type { Category } from "./bindings/Category";
 import type { CharacterPlan } from "./bindings/CharacterPlan";
 import type { Comparison } from "./bindings/Comparison";
 import type { DecisionRequest } from "./bindings/DecisionRequest";
-import type { ExportItemRequest } from "./bindings/ExportItemRequest";
+import type { ExportChoice } from "./bindings/ExportChoice";
 import type { ExportPlan } from "./bindings/ExportPlan";
-import type { ExportUsage } from "./bindings/ExportUsage";
 import type { Finding } from "./bindings/Finding";
 import type { GeneratePrice } from "./bindings/GeneratePrice";
 import type { GenerateRequest } from "./bindings/GenerateRequest";
@@ -85,8 +84,7 @@ type ExportArgs = {
   projectId: string;
   /** `exportPick`이 돌려준 토큰 */
   folder: string;
-  usage: ExportUsage;
-  items: ExportItemRequest[];
+  choice: ExportChoice;
 };
 
 export const ipc = {
@@ -225,6 +223,8 @@ export const ipc = {
     call<string>("model_reduce", { projectId, revisionId, triangles }),
   modelUnwrap: (projectId: string, revisionId: string) =>
     call<string>("model_unwrap", { projectId, revisionId }),
+  modelTexture: (projectId: string, revisionId: string, side: number) =>
+    call<string>("model_texture", { projectId, revisionId, side }),
   motionList: (projectId: string) =>
     call<Motion[]>("motion_list", { projectId }),
   modelMotion: (

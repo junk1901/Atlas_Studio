@@ -75,20 +75,32 @@ impl Tree {
 
     /// `p`에서 가장 가까운 곳. 삼각형이 없으면 없다.
     pub(super) fn nearest(&self, p: Point) -> Option<Near> {
+        self.nearest_of(p, &|_| true)
+    }
+
+    /// `takes`가 받아들이는 면 가운데 `p`에서 가장 가까운 곳.
+    pub(super) fn nearest_of(&self, p: Point, takes: &impl Fn(&Triangle) -> bool) -> Option<Near> {
         let mut best = None;
-        self.look(p, 0, 0..self.faces.len(), &mut best);
+        self.look(p, 0, 0..self.faces.len(), &mut best, takes);
         best.map(|n| Near {
             far: n.far.sqrt(),
             ..n
         })
     }
 
-    fn look(&self, p: Point, at: usize, own: Range<usize>, best: &mut Option<Near>) {
+    fn look(
+        &self,
+        p: Point,
+        at: usize,
+        own: Range<usize>,
+        best: &mut Option<Near>,
+        takes: &impl Fn(&Triangle) -> bool,
+    ) {
         let far = |best: &Option<Near>| best.as_ref().map_or(f64::MAX, |n| n.far);
         if own.len() <= Self::LEAF {
             for (t, face) in &self.faces[own] {
                 let (squared, mix) = squared(p, t);
-                if squared < far(best) {
+                if squared < far(best) && takes(t) {
                     let face = *face;
                     *best = Some(Near {
                         far: squared,
@@ -105,7 +117,7 @@ impl Tree {
         sides.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
         for (gap, at, own) in sides {
             if gap < far(best) {
-                self.look(p, at, own, best);
+                self.look(p, at, own, best, takes);
             }
         }
     }
@@ -148,6 +160,53 @@ impl Tree {
             left.push((at * 2 + 2, half..own.end));
         }
         hit.then_some(best)
+    }
+
+    /// `from`에서 `way` 쪽으로 `within` 안에 면이 하나라도 있는가. 어디서 만나는지는 찾지 않아 `ray`보다 빠르다.
+    pub(super) fn blocked(&self, from: [f64; 3], way: [f64; 3], within: f64) -> bool {
+        let over = way.map(|v| 1.0 / v);
+        let near = |at: usize| {
+            let (lo, hi) = &self.boxes[at];
+            let (mut near, mut far) = (0.0_f64, within);
+            for i in 0..3 {
+                let (lo, hi) = (f64::from(lo[i]), f64::from(hi[i]));
+                if way[i] == 0.0 {
+                    if from[i] < lo || from[i] > hi {
+                        return false;
+                    }
+                    continue;
+                }
+                let (a, b) = ((lo - from[i]) * over[i], (hi - from[i]) * over[i]);
+                (near, far) = (near.max(a.min(b)), far.min(a.max(b)));
+            }
+            near <= far + 1e-9
+        };
+        // 반씩 나누므로 깊이는 32를 넘지 않는다.
+        let mut left = [(0, 0, 0); 40];
+        left[0] = (0, 0, self.faces.len());
+        let mut count = 1;
+        while count > 0 {
+            count -= 1;
+            let (at, start, end) = left[count];
+            if start == end || !near(at) {
+                continue;
+            }
+            if end - start <= Self::LEAF {
+                let own = &self.faces[start..end];
+                if own
+                    .iter()
+                    .any(|(t, _)| meets(from, way, t).is_some_and(|far| far <= within))
+                {
+                    return true;
+                }
+                continue;
+            }
+            let half = start + (end - start) / 2;
+            left[count] = (at * 2 + 1, start, half);
+            left[count + 1] = (at * 2 + 2, half, end);
+            count += 2;
+        }
+        false
     }
 
     fn crosses(&self, from: [f64; 3], way: [f64; 3], within: f64, at: usize) -> bool {
@@ -262,6 +321,7 @@ mod tests {
             let first = all.fold(f64::MAX, f64::min);
             let first = (first <= 0.5).then_some(first);
             assert_eq!(tree.ray(from, way, 0.5, false), first);
+            assert_eq!(tree.blocked(from, way, 0.5), first.is_some());
             let all = faces.iter().filter(|t| facing(t, way));
             let first = all
                 .filter_map(|t| meets(from, way, t))

@@ -262,6 +262,7 @@ pub fn export_one(env: &Env, made: &Revision) -> (serde_json::Value, PathBuf) {
     let request = ExportRequest {
         project_id: env.project.clone(),
         target_dir: out.to_string_lossy().into_owned(),
+        engine: studio_core::ExportEngine::Generic,
         usage: ExportUsage::Commercial,
         items: vec![ExportItemRequest {
             revision_id: made.id.clone(),

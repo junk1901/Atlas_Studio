@@ -77,6 +77,8 @@ pub enum Op {
     ModelNormalize(ModelNormalize),
     ModelReduce(ModelReduce),
     ModelUnwrap(ModelUnwrap),
+    /// 입력은 펼친 모델과, 색과 굴곡을 가져올 모델이다.
+    ModelTexture(ModelTexture),
     ModelMotion(ModelMotion),
     ModelAttach(ModelAttach),
     ModelRender(ModelRender),
@@ -159,6 +161,10 @@ params! {
     /// UV의 `set`번째(0부터) 칸에 조각 `pieces`개로 펼쳤다. `used`는 텍스처에서 쓰는 넓이, `overlap`은 쓰는 넓이 가운데
     /// 둘 이상이 함께 쓰는 비율이다. `uneven`은 그림이 가장 촘촘한 곳이 가장 성긴 곳의 몇 배인지다(양 끝 5%는 뺀 길이의 비율).
     ModelUnwrapped { set: u32, pieces: u32, used: f64, overlap: f64, uneven: f64 }
+    /// 둘째 입력의 색과 굴곡을, 첫째 입력을 펼친 한 장(가로세로 `side`)에 굽는다. `made`는 구운 뒤에 잰 것이다.
+    ModelTexture { side: u32, #[serde(default)] made: Option<ModelTextured> }
+    /// 삼각형 `from`개에서 옮겼다. `missed`는 두 겉면이 너무 떨어져 믿기 어려운 넓이의 비율, `bumps`는 작은 굴곡(노멀)도 담았는지다.
+    ModelTextured { from: u32, missed: f64, bumps: bool }
     /// 둘째 입력에 든 `clip`번째(0부터) 동작을 GLB의 뼈대에 맞춰 `name`으로 더한다.
     ModelMotion { clip: u32, name: String }
     /// 리비전 `item`의 물건을 GLB의 몸에 `name`으로 붙인다. 알아서 놓은 자리에서 몸의 왼쪽, 위, 앞으로 `nudge_m`만큼 옮기고,

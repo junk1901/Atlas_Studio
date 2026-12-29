@@ -81,6 +81,7 @@ import {
   PartsPanel,
   ReducePanel,
   RenderPanel,
+  TexturePanel,
   UnwrapPanel,
 } from "./model";
 import { ALPHA, PresetDialog, SCALE } from "./preset";
@@ -443,6 +444,15 @@ function Detail(
           source={light}
           model={light.model}
           report={light === right ? null : measured}
+          onSaved={pick}
+        />
+      )}
+      {right.format === "glb" && model && (
+        <TexturePanel
+          key={`texture${right.id}`}
+          project={project}
+          revision={right}
+          model={model}
           onSaved={pick}
         />
       )}

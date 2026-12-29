@@ -13,9 +13,9 @@ use studio_adapters::{
 };
 use studio_core::{
     AppError, BaseKind, Cancel, Category, Clip, ErrorCode, Finding, MediaKind, ModelAttach,
-    ModelInfo, ModelMotion, ModelNormalize, ModelReduce, ModelReduced, ModelRender, ModelUnwrap,
-    Recipe, RenderLook, Result, Revision, Severity, SheetTag, TagDirection, ToolKind, new_id,
-    recipe::Op,
+    ModelInfo, ModelMotion, ModelNormalize, ModelReduce, ModelReduced, ModelRender, ModelTexture,
+    ModelUnwrap, Recipe, RenderLook, Result, Revision, Severity, SheetTag, TagDirection, ToolKind,
+    new_id, recipe::Op,
 };
 use studio_processing::{
     Limits,
@@ -37,6 +37,9 @@ use crate::{
 
 /// 동작의 길이가 이보다 다르면 알린다.
 const SLACK_MS: u32 = 20;
+
+/// 텍스처에서 색이 틀릴 수 있는 넓이가 이보다 많으면 알린다.
+const MISSED: f64 = 0.01;
 
 /// Blender가 쓰는 메모리. 삼각형 98만 개인 19MB FBX에서 약 600MB를 썼다. 한 번에 하나만 실행한다.
 pub fn need(lib: &Library, revision_id: &str) -> Amounts {
@@ -150,6 +153,73 @@ pub fn unwrap(lib: &Library, revision_id: &str, item: &Item) -> Result<String> {
     keep(lib, &[&from], made, op, true, item)
 }
 
+/// 색과 굴곡을 가져올 모델과, 구울 모델. 면을 줄이거나 펼치거나 동작을 입혀도 메시의 차례는 그대로라 그 앞의 것에서 가져온다.
+fn look_of(c: &Connection, revision_id: &str) -> Result<(Revision, Revision)> {
+    let mut to = revision::get(c, revision_id)?;
+    // 다시 구울 때는 굽기 전의 모델에서 한다. 그래서 모양은 같은 리비전으로 남는다.
+    if let (Some(Op::ModelTexture(_)), Some(id)) = (first_op(&to), &to.parent_id) {
+        to = revision::get(c, id)?;
+    }
+    let mut from = to.clone();
+    while let (Some(Op::ModelReduce(_) | Op::ModelUnwrap(_) | Op::ModelMotion(_)), Some(id)) =
+        (first_op(&from), &from.parent_id)
+    {
+        from = revision::get(c, id)?;
+    }
+    Ok((from, to))
+}
+
+/// 원래 모델의 색과 굴곡을 가로세로 `side`인 텍스처 한 벌로 구워 새 리비전으로 만든다. 펼치지 않았으면 먼저 펼친다.
+pub fn texture(lib: &Library, revision_id: &str, side: u32, item: &Item) -> Result<String> {
+    let (from, mut to) = lib.read(|c| look_of(c, revision_id))?;
+    if !lib.read(|c| laid(c, &to))? {
+        let all = lib.read(|c| revision::list(c, &to.asset_id))?;
+        let mut all = all.into_iter();
+        let same = all.find(|r| {
+            r.parent_id.as_ref() == Some(&to.id) && matches!(first_op(r), Some(Op::ModelUnwrap(_)))
+        });
+        to = match same {
+            Some(r) => r,
+            None => {
+                let first = Item {
+                    more: true,
+                    ..item.clone()
+                };
+                let id = unwrap(lib, &to.id, &first)?;
+                lib.read(|c| revision::get(c, &id))?
+            }
+        };
+    }
+    let (glb, source) = (lib.read_blob(&to.hash)?, lib.read_blob(&from.hash)?);
+    let (glb, made) = mesh::texture(&glb, &source, side, &item.cancel)?;
+    let model = mesh::probe("glb", &glb, &|_| None)?;
+    item.cancel.check()?;
+    let op = Op::ModelTexture(ModelTexture {
+        side,
+        made: Some(made),
+    });
+    let made = (&glb[..], &model, &*to.file_name);
+    keep(lib, &[&to, &from], made, op, true, item)
+}
+
+/// 물건을 붙이지 않았고 앱이 펼친 모델인가.
+fn laid(c: &Connection, r: &Revision) -> Result<bool> {
+    match (first_op(r), &r.parent_id) {
+        (Some(Op::ModelUnwrap(_) | Op::ModelTexture(_)), _) => Ok(true),
+        (Some(Op::ModelReduce(_) | Op::ModelMotion(_)), Some(id)) => {
+            laid(c, &revision::get(c, id)?)
+        }
+        _ => Ok(false),
+    }
+}
+
+/// 텍스처를 굽는 데 쓰는 메모리. 색을 가져올 모델까지 함께 펴 놓는다.
+pub fn texture_need(lib: &Library, revision_id: &str, side: u32) -> Amounts {
+    let both = lib.read(|c| look_of(c, revision_id));
+    let size = both.map_or(0, |(from, to)| from.size + to.size);
+    Amounts::memory((128 << 20) + size * 16 + u64::from(side).pow(2) * 64)
+}
+
 /// 다른 파일의 `clip`번째 동작을 GLB의 뼈대에 입혀 새 리비전으로 만든다.
 pub fn dress(
     lib: &Library,
@@ -221,6 +291,7 @@ fn keep(
     let name = match op {
         Op::ModelReduce(_) => "reduce",
         Op::ModelUnwrap(_) => "unwrap",
+        Op::ModelTexture(_) => "texture",
         Op::ModelMotion(_) => "motion",
         Op::ModelAttach(_) => "attach",
         _ => "normalize",
@@ -256,7 +327,7 @@ fn keep(
     )
 }
 
-/// 모델을 맞춘 처리. 맞춘 뒤에 면을 줄이거나, UV를 펼치거나, 동작을 입히거나, 물건을 붙였으면 거슬러 올라가 찾는다.
+/// 모델을 맞춘 처리. 맞춘 뒤에 면을 줄이거나, UV를 펼치거나, 텍스처를 굽거나, 동작을 입히거나, 물건을 붙였으면 거슬러 올라가 찾는다.
 fn fit_of(c: &Connection, r: &Revision) -> Result<Option<ModelNormalize>> {
     let mut at = r.clone();
     loop {
@@ -266,6 +337,7 @@ fn fit_of(c: &Connection, r: &Revision) -> Result<Option<ModelNormalize>> {
                 Some(
                     Op::ModelReduce(_)
                     | Op::ModelUnwrap(_)
+                    | Op::ModelTexture(_)
                     | Op::ModelMotion(_)
                     | Op::ModelAttach(_),
                 ),
@@ -280,6 +352,13 @@ fn fit_of(c: &Connection, r: &Revision) -> Result<Option<ModelNormalize>> {
 
 fn first_op(r: &Revision) -> Option<&Op> {
     Some(&r.recipe.as_ref()?.nodes.first()?.op)
+}
+
+/// 겉면을 펼치는 데 쓰는 메모리. 작은 파일도 조각을 나누고 칠해 보는 자리가 든다.
+pub fn unwrap_need(lib: &Library, revision_id: &str) -> Amounts {
+    let mut need = edit_need(lib, revision_id);
+    need.memory += 128 << 20;
+    need
 }
 
 /// 모델을 맞추고 이어서 그린다(파이프라인 F). 맞춘 GLB도 리비전으로 남는다. 같은 모델에서 다른 동작을
@@ -710,6 +789,24 @@ pub fn check(lib: &Library, revision_id: &str, project_id: &str) -> Result<Vec<F
             from.triangles = to.triangles;
         }
     }
+    if let Some(Op::ModelTexture(ModelTexture { made: Some(m), .. })) = first_op(&model) {
+        if m.missed > MISSED {
+            found.push(Finding {
+                rule_id: "model.texture_apart".into(),
+                rule_version: 1,
+                severity: Severity::Warn,
+                message: format!(
+                    "텍스처의 {:.1}%는 모양이 많이 달라진 곳이라 색이 틀릴 수 있습니다. 면을 덜 줄인 모델로 다시 만들어 보세요",
+                    m.missed * 100.0
+                ),
+                evidence: serde_json::json!({ "missed": m.missed }),
+            });
+        }
+        // 재질과 그림은 일부러 합쳤다.
+        if let Some((from, to)) = &mut both {
+            (from.materials, from.textures) = (to.materials.clone(), to.textures);
+        }
+    }
     // 동작은 일부러 더했다.
     if let (Some(Op::ModelMotion(_)), Some((from, to))) = (first_op(&model), &mut both) {
         from.clips = to.clips.clone();
@@ -777,6 +874,7 @@ pub(crate) mod tests {
         import::import_file,
         jobs::{JobSpec, Jobs},
         license, review,
+        template::tests::finish,
         testing::{Env, export_one},
     };
     use std::{path::PathBuf, sync::mpsc, time::Duration};
@@ -1047,6 +1145,69 @@ pub(crate) mod tests {
         let other = env.import("robot.fbx", &robot("robot.fbx"), source).1;
         let e = JobSpec::unwrap(&env.lib, &env.project, &other).unwrap_err();
         assert_eq!(e.code, ErrorCode::InvalidInput);
+    }
+
+    /// 텍스처만 다시 만들어도 모양은 같은 리비전이고, 둘은 따로 남는다(AC-32).
+    #[test]
+    fn tc_m08_05_textures_are_made_again_without_touching_the_shape() {
+        let env = Env::new();
+        let source = Env::source(SourceOrigin::SelfMade);
+        let first = env.import("person.glb", &robot("person.glb"), source).1;
+        let half = get(&env, &first).model.unwrap().triangles / 2;
+        let light = reduce(&env.lib, &first, half, &env.item()).unwrap();
+        let before = env.count("revision");
+        let make = |id: &str, side| {
+            let spec = JobSpec::texture(&env.lib, &env.project, id, side).unwrap();
+            let (state, _, error) = finish(&env, &spec);
+            assert_eq!(state, JobState::Succeeded, "{error:?}");
+            let all = env.lib.read(|c| {
+                let asset = revision::get(c, &first)?.asset_id;
+                revision::list(c, &asset)
+            });
+            let mut all = all.unwrap();
+            all.sort_by(|a, b| a.id.cmp(&b.id));
+            all.pop().unwrap()
+        };
+        let one = make(&light, 1024);
+        // 펼친 모델과 텍스처를 입힌 모델이 남는다.
+        assert_eq!(env.count("revision"), before + 2);
+        let shape = one.parent_id.clone().unwrap();
+        let laid = get(&env, &shape);
+        assert_eq!(laid.parent_id.as_ref(), Some(&light));
+        assert!(matches!(first_op(&laid), Some(Op::ModelUnwrap(_))));
+        let Some(Op::ModelTexture(op)) = first_op(&one) else {
+            panic!("다른 처리다");
+        };
+        let whole = get(&env, &first).model.unwrap().triangles;
+        assert_eq!((op.side, op.made.as_ref().unwrap().from), (1024, whole));
+
+        let two = make(&one.id, 2048);
+        assert_eq!(two.parent_id.as_ref(), Some(&shape));
+        assert_ne!(two.hash, one.hash);
+        assert_eq!(get(&env, &shape), laid);
+        // 처음 모델에서 다시 해도 펼쳐 둔 것을 쓴다.
+        assert_eq!(make(&light, 1024).hash, one.hash);
+        assert_eq!(env.count("revision"), before + 4);
+
+        // 재질을 합친 것은 알리지 않는다.
+        let found = check(&env.lib, &one.id, &env.project).unwrap();
+        assert!(
+            found.iter().all(|f| f.severity != Severity::Error),
+            "{found:?}"
+        );
+        assert!(
+            found.iter().all(|f| f.rule_id != "model.changed"),
+            "{found:?}"
+        );
+
+        let bad = |id: &str, side| {
+            let e = JobSpec::texture(&env.lib, &env.project, id, side);
+            e.unwrap_err().code
+        };
+        assert_eq!(bad(&first, 999), ErrorCode::InvalidInput);
+        let source = Env::source(SourceOrigin::SelfMade);
+        let other = env.import("robot.fbx", &robot("robot.fbx"), source).1;
+        assert_eq!(bad(&other, 1024), ErrorCode::InvalidInput);
     }
 
     #[test]

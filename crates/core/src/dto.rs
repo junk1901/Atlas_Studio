@@ -6,10 +6,10 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    AppError, BaseKind, Category, Decision, ExportUsage, ImportOutcome, JobKind, JobState, License,
-    ModelAttach, ModelNormalize, NodeState, PortType, Recipe, RenderLook, RevisionOrigin,
-    RevisionState, Rights, RightsState, Service, ServicePlan, Severity, Skeleton, SourceOrigin,
-    StylePreset, SupportGrade, ToolKind, TurnVerdict,
+    AppError, BaseKind, Category, Decision, ExportEngine, ExportUsage, ImportOutcome, JobKind,
+    JobState, License, ModelAttach, ModelNormalize, NodeState, PortType, Recipe, RenderLook,
+    RevisionOrigin, RevisionState, Rights, RightsState, Service, ServicePlan, Severity, Skeleton,
+    SourceOrigin, StylePreset, SupportGrade, ToolKind, TurnVerdict,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -416,6 +416,8 @@ pub struct CharacterPlan {
     pub motions: Vec<MotionChoice>,
     /// 면을 몇 분의 1로 줄일지.
     pub part: Option<u32>,
+    /// 색과 굴곡을 구울 텍스처의 가로세로. 있으면 UV를 펼치고 굽는다.
+    pub texture: Option<u32>,
     /// 있으면 마지막에 규격의 방향마다 그린다.
     pub draw: Option<DrawChoice>,
 }
@@ -487,6 +489,16 @@ pub struct ExportItemRequest {
     pub path: Option<String>,
 }
 
+/// 내보내는 화면에서 고른 것.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct ExportChoice {
+    pub usage: ExportUsage,
+    pub engine: ExportEngine,
+    pub items: Vec<ExportItemRequest>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
@@ -494,7 +506,10 @@ pub struct ExportRequest {
     pub project_id: String,
     pub target_dir: String,
     pub usage: ExportUsage,
-    /// 비우면 프로젝트의 승인된 그림과 OGG를 모두 내보낸다.
+    /// 3D 모델을 쓸 곳.
+    #[serde(default)]
+    pub engine: ExportEngine,
+    /// 비우면 프로젝트의 승인된 그림, OGG, GLB를 모두 내보낸다.
     pub items: Vec<ExportItemRequest>,
 }
 
@@ -507,6 +522,8 @@ pub struct ExportPlanItem {
     pub path: String,
     /// 시트라면 함께 쓰는 Aseprite 형식의 프레임 정보.
     pub sheet_path: Option<String>,
+    /// 모델이면 엔진에 따로 넣는 텍스처의 경로.
+    pub map_paths: Vec<String>,
     pub rights: Rights,
 }
 

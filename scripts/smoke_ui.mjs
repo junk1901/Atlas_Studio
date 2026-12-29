@@ -6,7 +6,7 @@
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { check, png, sleep, withApp } from "./app_driver.mjs";
 
 // 유료 서비스인 척하는 서버. 응답은 공식 문서의 예시를 따른다.
@@ -558,6 +558,18 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await shot("model-uv");
   const plain = await run(`const edges = () => { const c = document.querySelector("[data-size] canvas"), to = new OffscreenCanvas(c.width, c.height).getContext("2d"); to.drawImage(c, 0, 0); const d = to.getImageData(0, c.height >> 1, c.width, 1).data; let n = 0; for (let i = 4; i < d.length; i += 4) n += Math.abs(d[i] - d[i - 4]) > 25; return n; }; await press("바둑판"); await new Promise((r) => setTimeout(r, 300)); return edges()`);
   check("TC-M08-03 펼친 모델이 바둑판으로 보이고, 끄면 원래대로 보인다", laid.text && laid.on > 10 && plain < laid.on / 2, { laid, plain });
+  // 텍스처 만들기와 엔진별 내보내기 (REQ-M08-04, REQ-M08-06). 모델째 승인해 Unity용으로 내보낸다.
+  const baked = await run(`await openSide("자세한 설정"); await see("10초쯤 걸리고"); await fill("텍스처 크기", all("option").find((o) => o.text.startsWith("작게 (1024)")).text); await press("텍스처 만들기"); await wait("텍스처 결과가 열림", () => all('[aria-pressed="true"]').some((b) => b.innerText.includes("텍스처 결과"))); await press("그림 만들기"); await openSide("자세한 설정"); await wait("모양", () => document.querySelector("[data-size]")?.dataset.size); return { text: /면이 9,216개인 모델의 색을 가로세로 1,024 텍스처 한 벌에 옮겼습니다/.test(document.body.innerText), again: Boolean(button("텍스처 만들기")) }`);
+  await shot("model-texture");
+  check("TC-M08-04 원래 모델의 색을 텍스처로 옮긴 결과가 열린다", baked.text && !baked.again, baked);
+  const game = join(temp, "유니티");
+  mkdirSync(game);
+  pick(game);
+  await run(`await press("돌아가기"); await tick('"삼각형이 9216개'); await tick('"발이 바닥'); await fill("사유", "공이라 떠 있습니다"); await press("이 모델 쓰기"); await press("폴더로 내보내기"); await press(button("폴더 바꾸기") ? "폴더 바꾸기" : "내보낼 폴더 고르기"); await fill("모델을 쓸 게임 엔진", "Unity"); await fill("용도", "비상업용"); await see("함께 두는 텍스처 3장"); await see("glTFast")`);
+  await shot("export-model");
+  await run(`await press("1개 내보내기"); await see("폴더로 내보냈습니다")`);
+  const sent = readdirSync(game, { recursive: true }).map((f) => basename(String(f)));
+  check("TC-M08-06 모델과 Unity가 읽는 텍스처가 함께 나간다", ["ball.glb", "ball_BaseMap.png", "ball_MetallicSmoothness.png", "ball_Occlusion.png"].every((f) => sent.includes(f)), sent);
   // 동작 입히기 (REQ-M09-03). 받은 동작이 없으면 받는 법을 알리고, 있으면 골라 입힌다.
   pick(join(models, "person.glb"));
   await run(`await press("모든 에셋"); await press("가져오기"); await press("파일 고르기"); await see("person"); await press("1개 가져오기"); await heading("person"); await see("동작은 자세한 설정에서 입힙니다."); await openSide("자세한 설정"); await see("동작 입히기"); await see("Without Skin")`);

@@ -344,7 +344,7 @@ CREATE TABLE base_mesh_params (
   revision_id TEXT PRIMARY KEY REFERENCES revision(id),
   params_json TEXT NOT NULL CHECK (json_valid(params_json)), seed INTEGER
 ) STRICT;
-CREATE TABLE material_binding (              -- 메시와 텍스처를 분리해 두고 여기서 묶는다
+CREATE TABLE material_binding (              -- 만들지 않음. 텍스처를 GLB 안에 넣어 묶을 것이 없다(T3C-06)
   id TEXT PRIMARY KEY, mesh_revision_id TEXT NOT NULL REFERENCES revision(id),
   texture_revision_id TEXT NOT NULL REFERENCES revision(id),
   uv_hash TEXT NOT NULL,                     -- UV가 바뀌면 텍스처를 다시 확인해야 함
@@ -547,7 +547,7 @@ DB에 등록된 blob은 반드시 파일로 존재한다. 반대로 파일만 �
 - SHA-256을 함께 넣는 이유는 BLAKE3 도구가 없는 환경에서도 검증할 수 있게 하기 위해서다. [verify_export.py](../scripts/verify_export.py)가 앱 코드 없이 다시 계산한다.
 - `anchor`는 이미지 크기가 프리셋과 같을 때만 있고, 아니면 `null`이다.
 - 비상업용으로 내보내면 `rights.problems`에 권리가 확인되지 않은 에셋과 빠진 항목이 남는다.
-- 이미지는 sRGB 8비트 RGBA PNG로 나간다. 깊이와 노멀만 16비트 값 그대로(`"color_space": "linear"`) 나간다. 모델에서 그린 참고 그림에는 `"geometry": { "provenance": "rendered", "view": { … } }`가, 그림에서 짐작한 것에는 `"geometry": { "provenance": "estimated", "look": "depth", "depth_scale": "relative", "model": { … } }`가 있다. 소리는 OGG(Vorbis)만 나가고, `image` 대신 `"audio": { "duration_ms": 1200, "channels": 2, "sample_rate": 44100 }`이 있다.
+- 이미지는 sRGB 8비트 RGBA PNG로 나간다. 깊이와 노멀만 16비트 값 그대로(`"color_space": "linear"`) 나간다. 모델에서 그린 참고 그림에는 `"geometry": { "provenance": "rendered", "view": { … } }`가, 그림에서 짐작한 것에는 `"geometry": { "provenance": "estimated", "look": "depth", "depth_scale": "relative", "model": { … } }`가 있다. 모델은 GLB만 나가고, `image` 대신 `"model": { "triangles": …, "materials": …, "bones": …, "clips": [ … ] }`과 `"textures": [{ "path": "character/ball_Normal.png", "sha256": "…", "color_space": "linear", "channels": ["x", "y_opengl", "z"] }]`가 있다. 어느 엔진에 맞췄는지는 맨 위의 `"engine"`(`generic`, `unity`, `unreal`)에 적는다. 소리는 OGG(Vorbis)만 나가고, `image` 대신 `"audio": { "duration_ms": 1200, "channels": 2, "sample_rate": 44100 }`이 있다.
 
 ### 7.4 좌표와 방향 규약
 

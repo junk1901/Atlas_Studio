@@ -293,7 +293,7 @@ pub fn record_decision(
     )
 }
 
-/// 프로젝트에서 승인된 리비전 가운데 내보낼 수 있는 그림과 OGG. 에셋을 등록한 순서다.
+/// 프로젝트에서 승인된 리비전 가운데 내보낼 수 있는 그림, OGG, 한 파일로 된 GLB. 에셋을 등록한 순서다.
 pub fn approved(db: &Connection, project_id: &str) -> Result<Vec<String>> {
     let mut q = db.prepare(
         "SELECT r.id FROM revision r
@@ -304,7 +304,10 @@ pub fn approved(db: &Connection, project_id: &str) -> Result<Vec<String>> {
          JOIN media_meta m ON m.blob_hash = b.hash
          WHERE r.state = 'approved' AND r.deleted_at IS NULL
            AND (m.kind IN ('image', 'sheet') AND m.width IS NOT NULL
-                OR b.format = 'ogg' AND m.meta_json -> '$.audio' IS NOT NULL)
+                OR b.format = 'ogg' AND m.meta_json -> '$.audio' IS NOT NULL
+                OR b.format = 'glb' AND m.meta_json -> '$.model' IS NOT NULL
+                   AND NOT EXISTS (SELECT 1 FROM revision_file s
+                                   WHERE s.revision_id = r.id AND s.role = 'sidecar'))
          ORDER BY a.id",
     )?;
     Ok(q.query_map([project_id], |r| r.get(0))?

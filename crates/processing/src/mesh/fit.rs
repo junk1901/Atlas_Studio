@@ -204,13 +204,22 @@ pub(super) fn refs(json: &mut Value, list: &str, visit: Visit<'_>) {
                 }
             }
         }
-        "textures" => each(json, "materials").for_each(|m| textures(m, visit)),
+        "textures" => {
+            each(json, "materials").for_each(|m| textures(m, visit));
+            // VRM의 작은 소개 그림
+            json.pointer_mut("/extensions/VRM/meta/texture")
+                .into_iter()
+                .for_each(visit);
+        }
         "samplers" => each(json, "textures").for_each(|t| index(t, "sampler", visit)),
         "images" => {
             for t in each(json, "textures") {
                 index(t, "source", visit);
                 values(t, "extensions").for_each(|e| index(e, "source", visit));
             }
+            json.pointer_mut("/extensions/VRMC_vrm/meta/thumbnailImage")
+                .into_iter()
+                .for_each(visit);
         }
         "accessors" => {
             for p in primitives(json) {
@@ -303,7 +312,7 @@ pub(super) fn compact(json: &mut Value, rest: &mut Cow<'_, [u8]>) -> Result<()> 
 }
 
 /// `refs`가 찾아 주는 번호로 쓰인 것만 `of[name]`에 남기고 번호를 다시 매긴다.
-fn keep_used(of: &mut Value, name: &str, refs: impl Fn(&mut Value, Visit<'_>)) {
+pub(super) fn keep_used(of: &mut Value, name: &str, refs: impl Fn(&mut Value, Visit<'_>)) {
     let Some(Value::Array(mut all)) = of.as_object_mut().and_then(|o| o.remove(name)) else {
         return;
     };

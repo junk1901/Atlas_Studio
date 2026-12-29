@@ -173,7 +173,7 @@ pub fn transform(im: &RgbaImage, turn: Turn) -> RgbaImage {
     }
 }
 
-static LINEAR: LazyLock<[f32; 256]> = LazyLock::new(|| {
+pub(crate) static LINEAR: LazyLock<[f32; 256]> = LazyLock::new(|| {
     std::array::from_fn(|i| {
         let c = i as f64 / 255.0;
         (if c <= 0.04045 {

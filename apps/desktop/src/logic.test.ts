@@ -286,6 +286,9 @@ describe("순서 안내", () => {
     expect(firstAsk(made("model_normalize", { format: "glb" }), false)).toBe(
       "make",
     );
+    expect(firstAsk(made("model_texture", { format: "glb" }), false)).toBe(
+      "decide",
+    );
     // 다 만든 것은 쓸지 묻는다.
     for (const type of ["alpha_clean", "model_render", "sheet_pack"])
       expect(firstAsk(made(type), false)).toBe("decide");
@@ -1044,6 +1047,31 @@ describe("필요 없는 물체 빼기", () => {
       "겹친 곳은 0.04%입니다",
     );
   });
+  test("텍스처를 만든 모델은 어디서 얼마나 옮겼는지 말해 준다", () => {
+    const baked = (missed: number, bumps: boolean) =>
+      ({
+        ...light("3", "2"),
+        origin: "derived",
+        seq: 3,
+        recipe: {
+          nodes: [
+            {
+              type: "model_texture",
+              params: { side: 2048, made: { from: 26756, missed, bumps } },
+            },
+          ],
+        },
+      }) as unknown as Revision;
+    const now = baked(0, true);
+    expect(fitSource([now, light("2", null)], now)).toBe(now);
+    expect(revisionName(now)).toBe("3번 텍스처 결과");
+    expect(measuredText(now.recipe)).toBe(
+      "면이 26,756개인 모델의 색과 작은 굴곡을 가로세로 2,048 텍스처 한 벌에 옮겼습니다.",
+    );
+    const far = measuredText(baked(0.034, false).recipe);
+    expect(far).toContain("모델의 색을 가로세로");
+    expect(far).toContain("3.4%는 모양이 많이 달라진 곳");
+  });
   test("붙일 것을 고르고, 붙인 자리를 고친다", () => {
     const put = {
       ...light("3", "2"),
@@ -1105,6 +1133,7 @@ describe("필요 없는 물체 빼기", () => {
       items: [],
       motions: [],
       part: "1",
+      texture: false,
       draw: false,
       clip: null,
       looped: true,
@@ -1118,6 +1147,7 @@ describe("필요 없는 물체 빼기", () => {
         { ...walk, clip: 1, label: "뛰기 0.8초" },
       ],
       part: "4",
+      texture: true,
       draw: true,
       clip: 3,
     });
@@ -1129,17 +1159,20 @@ describe("필요 없는 물체 빼기", () => {
         { motion_id: "걷기-1", clip: 1 },
       ],
       part: 4,
+      texture: 2048,
       draw: { clip: 3, looped: true },
     });
     expect(all?.todo).toEqual([
       "셔츠 붙이기",
       "동작 2개 입히기",
       "4분의 1로 가볍게 하기",
+      "텍스처 만들기",
       "검사하기",
       "동작마다 그림 그리기",
     ]);
     const still = characterPlan({ ...none, fit: AS_IS, draw: true });
     expect(still?.plan.part).toBeNull();
+    expect(still?.plan.texture).toBeNull();
     expect(still?.todo).toEqual(["모델 맞추기", "검사하기", "그림 그리기"]);
   });
   test("이미 붙인 것을 안다", () => {

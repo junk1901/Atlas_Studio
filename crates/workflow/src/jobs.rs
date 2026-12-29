@@ -112,6 +112,12 @@ pub enum JobSpec {
         project_id: String,
         input: PipelineInput,
     },
+    /// 원래 모델의 색과 굴곡을 가로세로 `side`인 텍스처 한 벌로 굽는다.
+    Texture {
+        project_id: String,
+        input: PipelineInput,
+        side: u32,
+    },
     /// `motion`에 든 `clip`번째 동작을 모델에 입힌다.
     Motion {
         project_id: String,
@@ -215,6 +221,15 @@ pub(crate) fn blender(tool: ToolInfo, script: &Path) -> Result<Blender> {
 }
 
 const NOT_GLB: &str = "몸과 붙일 물건을 모두 GLB로 바꾼 뒤에 붙일 수 있습니다";
+
+/// 만들 수 있는 텍스처의 크기인가.
+pub(crate) fn texture_side(side: u32) -> Result<()> {
+    if studio_processing::mesh::SIDES.contains(&side) {
+        return Ok(());
+    }
+    Err(AppError::new(ErrorCode::InvalidInput)
+        .with_detail("텍스처는 1024, 2048, 4096 가운데 하나로 만듭니다"))
+}
 
 /// `body`에 붙일 물건. 이름은 물건의 에셋에서 가져온다.
 pub(crate) fn thing(lib: &Library, body: &Revision, to: ModelAttach) -> Result<ModelAttach> {
@@ -472,6 +487,20 @@ impl JobSpec {
         })
     }
 
+    /// GLB의 색과 굴곡을 텍스처 한 벌로 굽는 작업.
+    pub fn texture(lib: &Library, project_id: &str, revision_id: &str, side: u32) -> Result<Self> {
+        texture_side(side)?;
+        if lib.read(|c| revision::get(c, revision_id))?.format != "glb" {
+            return Err(AppError::new(ErrorCode::InvalidInput)
+                .with_detail("GLB로 바꾼 뒤에 텍스처를 만들 수 있습니다"));
+        }
+        Ok(Self::Texture {
+            project_id: project_id.to_owned(),
+            input: named(lib, &[revision_id.to_owned()])?.remove(0),
+            side,
+        })
+    }
+
     /// 다른 파일의 동작을 GLB에 입히는 작업.
     pub fn motion(
         lib: &Library,
@@ -644,6 +673,7 @@ impl JobSpec {
             | Self::Model { .. }
             | Self::Reduce { .. }
             | Self::Unwrap { .. }
+            | Self::Texture { .. }
             | Self::Motion { .. }
             | Self::Attach { .. }
             | Self::Body { .. }
@@ -676,6 +706,7 @@ impl JobSpec {
             | Self::Model { project_id, .. }
             | Self::Reduce { project_id, .. }
             | Self::Unwrap { project_id, .. }
+            | Self::Texture { project_id, .. }
             | Self::Motion { project_id, .. }
             | Self::Attach { project_id, .. }
             | Self::Body { project_id, .. }
@@ -708,6 +739,7 @@ impl JobSpec {
             | Self::SvgRaster { input, .. }
             | Self::Model { input, .. }
             | Self::Unwrap { input, .. }
+            | Self::Texture { input, .. }
             | Self::Motion { input, .. }
             | Self::Attach { input, .. }
             | Self::Render { input, .. }
@@ -746,11 +778,9 @@ impl JobSpec {
             Self::Ogg { inputs, .. } => sound::need(lib, &inputs[index].revision_id),
             Self::Model { input, .. } => crate::model::need(lib, &input.revision_id),
             Self::Reduce { input, .. } => crate::model::edit_need(lib, &input.revision_id),
-            Self::Unwrap { input, .. } => {
-                let mut need = crate::model::edit_need(lib, &input.revision_id);
-                // 작은 파일도 조각을 나누고 칠해 보는 자리가 든다.
-                need.memory += 128 << 20;
-                need
+            Self::Unwrap { input, .. } => crate::model::unwrap_need(lib, &input.revision_id),
+            Self::Texture { input, side, .. } => {
+                crate::model::texture_need(lib, &input.revision_id, *side)
             }
             Self::Motion { input, motion, .. } => {
                 let mut need = crate::model::edit_need(lib, &input.revision_id);
@@ -846,6 +876,9 @@ impl JobSpec {
             } => crate::model::reduce(lib, &input.revision_id, triangles[index], item).map(drop),
             Self::Unwrap { input, .. } => {
                 crate::model::unwrap(lib, &input.revision_id, item).map(drop)
+            }
+            Self::Texture { input, side, .. } => {
+                crate::model::texture(lib, &input.revision_id, *side, item).map(drop)
             }
             Self::Motion {
                 input,
@@ -1772,6 +1805,7 @@ mod tests {
         let request = ExportRequest {
             project_id: env.project.clone(),
             target_dir: env.dir.path().to_string_lossy().into_owned(),
+            engine: studio_core::ExportEngine::Generic,
             usage: ExportUsage::Commercial,
             items: vec![studio_core::ExportItemRequest {
                 revision_id: id,
