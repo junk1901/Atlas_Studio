@@ -223,6 +223,8 @@ export const ipc = {
   ) => call<string>("model_normalize", { projectId, revisionId, options }),
   modelReduce: (projectId: string, revisionId: string, triangles: number[]) =>
     call<string>("model_reduce", { projectId, revisionId, triangles }),
+  modelUnwrap: (projectId: string, revisionId: string) =>
+    call<string>("model_unwrap", { projectId, revisionId }),
   motionList: (projectId: string) =>
     call<Motion[]>("motion_list", { projectId }),
   modelMotion: (

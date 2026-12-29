@@ -1,6 +1,6 @@
 # 옮겨 쓴 코드의 고지문
 
-다른 프로젝트의 알고리즘을 Rust로 옮겨 쓴 부분의 라이선스다. 라이브러리로 쓰는 의존성은 [docs/third-party-inventory.md](docs/third-party-inventory.md)에 있다.
+다른 프로젝트의 알고리즘을 Rust로 옮겨 쓴 부분과, 원본을 저장소에 넣어 함께 빌드하는 부분의 라이선스다. 라이브러리로 쓰는 의존성은 [docs/third-party-inventory.md](docs/third-party-inventory.md)에 있다.
 
 ## spritefusion-pixel-snapper
 
@@ -26,3 +26,10 @@ THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR I
 - 옮긴 곳: `crates/processing/src/contrast.rs`의 윤곽선 굵게 하기, 색감 맞추기, 대비 보존 축소
 - 바꾼 점: Python에서 Rust로 옮기고 OpenCV와 torch 계산을 직접 구현했다. 투명도 처리와 많이 줄일 때의 평균을 더했다. 색 수 줄이기와 채도 조절은 넣지 않았다
 - 라이선스: Apache-2.0. 전문은 [licenses/PixelOE-Apache-2.0.txt](licenses/PixelOE-Apache-2.0.txt)
+
+## xatlas
+
+- 원본: <https://github.com/jpcy/xatlas> 커밋 `f700c7790a`, Copyright (c) 2018-2020 Jonathan Young
+- 있는 곳: `crates/processing/vendor/xatlas/`의 `xatlas.cpp`와 `xatlas.h`. 옮겨 쓰지 않고 C++ 원본을 함께 빌드한다. `bridge.cpp`는 이 프로젝트의 코드다
+- 바꾼 점: 조각을 나누는 동안에도 멈출 수 있게 `xatlas.cpp`에 묻는 줄을 넣었다. 고친 줄에는 `ATLAS STUDIO`라고 적었다
+- 라이선스: MIT. 안에 든 thekla_atlas와 Fast-BVH는 MIT, OpenNL은 BSD-3-Clause다. 전문은 [licenses/xatlas.txt](licenses/xatlas.txt)

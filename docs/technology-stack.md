@@ -71,7 +71,7 @@ nearest 결과가 `fast_image_resize`와 완전히 같았고 정수·비정수 �
 
 ### 2.6 메시: meshopt와 xatlas 원본
 
-- `xatlas-rs-v2 0.1.4`는 빌드에 libclang이 필요해 이 PC에서 **빌드에 실패했다**. 같은 C++ 원본을 `cc`와 약 20줄의 연결 코드로 직접 빌드하니 성공했다. 이 방식을 쓴다.
+- `xatlas-rs-v2 0.1.4`는 빌드에 libclang이 필요해 이 PC에서 **빌드에 실패했다**. 같은 C++ 원본을 `cc`와 약 20줄의 연결 코드로 직접 빌드하니 성공했다. 이 방식을 쓴다(T3C-05). 원본은 `crates/processing/vendor/xatlas`에 있고, `unsafe`는 `mesh/xatlas.rs`에서만 쓴다.
 - 26만 삼각형 구로 확인한 결과는 다음과 같다(최적화 개발 빌드, 1회).
 
 | 작업 | 결과 | 시간 |

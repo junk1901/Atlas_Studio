@@ -6,6 +6,7 @@ import {
   Box3,
   BufferGeometry,
   Color,
+  DataTexture,
   DirectionalLight,
   FileLoader,
   Float32BufferAttribute,
@@ -15,13 +16,16 @@ import {
   LoadingManager,
   type Material,
   type Mesh,
+  MeshStandardMaterial,
   type Object3D,
   PerspectiveCamera,
   PMREMGenerator,
   Points,
   PointsMaterial,
+  RepeatWrapping,
   Scene,
   Sphere,
+  SRGBColorSpace,
   Texture,
   Vector3,
   WebGLRenderer,
@@ -113,6 +117,25 @@ function floor(step: number) {
   );
 }
 
+/** 앱이 펼친 UV의 칸. 엔진이 조각마다 적어 둔 것이고, three.js는 넷째 칸까지 그린다. */
+const laidOut = (o: Object3D): number | null => {
+  const set = (o as Mesh).geometry?.userData.atlas_uv?.set;
+  return typeof set === "number" && set < 4 ? set : null;
+};
+
+/** UV가 고르게 펴졌는지 보는 바둑판. 한 장에 가로세로 64칸이 들어간다. */
+function board(set: number) {
+  const dots = [70, 200, 200, 70].flatMap((v) => [v, v, v, 255]);
+  const map = new DataTexture(new Uint8Array(dots), 2, 2);
+  map.wrapS = RepeatWrapping;
+  map.wrapT = RepeatWrapping;
+  map.repeat.set(32, 32);
+  map.channel = set;
+  map.colorSpace = SRGBColorSpace;
+  map.needsUpdate = true;
+  return new MeshStandardMaterial({ map, roughness: 1 });
+}
+
 type Drawn = Mesh & { boundingBox?: Box3 | null };
 
 /** GLB의 물체마다, 화면에서 그 물체만 그리는 조각들. 매달린 다른 물체는 넣지 않는다. */
@@ -201,6 +224,8 @@ function open(box: HTMLElement, id: string, format: string) {
   let parts: ReturnType<typeof objectsIn> = [];
   let mixer: AnimationMixer | undefined;
   let grid: LineSegments | undefined;
+  /** 바둑판으로 바꿔 둔 조각의 원래 재질. */
+  const own = new Map<Mesh, Mesh["material"]>();
   let closed = false;
   /** 옆의 화면을 따라 움직이는 중인가. */
   let led = false;
@@ -270,6 +295,32 @@ function open(box: HTMLElement, id: string, format: string) {
     hide(nodes: number[]) {
       for (const p of parts)
         for (const o of p.own) o.layers.mask = nodes.includes(p.node) ? 0 : 1;
+      render();
+    },
+    /** 앱이 펼친 UV가 있는가. */
+    laidOut() {
+      let any = false;
+      model?.traverse((o) => {
+        any ||= laidOut(o) !== null;
+      });
+      return any;
+    },
+    /** 앱이 UV를 펼친 조각을 바둑판으로 보이거나 되돌린다. */
+    check(on: boolean) {
+      for (const [mesh, was] of own) {
+        (mesh.material as MeshStandardMaterial).map?.dispose();
+        (mesh.material as MeshStandardMaterial).dispose();
+        mesh.material = was;
+      }
+      own.clear();
+      if (on)
+        model?.traverse((o) => {
+          const set = laidOut(o);
+          if (set === null) return;
+          const mesh = o as Mesh;
+          own.set(mesh, mesh.material);
+          mesh.material = board(set);
+        });
       render();
     },
     /** 같은 쪽을 같은 거리에서 본다. */
@@ -439,11 +490,18 @@ export default function Viewer(props: {
   const [playing, setPlaying] = useState(
     () => !matchMedia("(prefers-reduced-motion: reduce)").matches,
   );
+  // 막 펼쳤으면 달라진 것이 보이게 바둑판부터 보여 준다.
+  const [checked, setChecked] = useState(
+    revision.recipe?.nodes[0]?.type === "model_unwrap",
+  );
   // 검사가 짚어 주는 자리는 멈춘 자세의 것이다.
   const shown = places.length || clip === null ? null : (clips[clip] ?? null);
 
   useEffect(() => stage?.mark(places), [stage, places]);
   useEffect(() => stage?.hide(hidden), [stage, hidden]);
+  useEffect(() => {
+    for (const s of [stage, left.stage]) s?.check(checked);
+  }, [stage, left.stage, checked]);
   useEffect(() => {
     if (stage) onParts(stage.parts());
   }, [stage, onParts]);
@@ -532,6 +590,16 @@ export default function Viewer(props: {
               </span>
             )}
           </>
+        )}
+        {stage?.laidOut() && (
+          <button
+            type="button"
+            className={`btn ${checked ? "btn-on" : ""}`}
+            aria-pressed={checked}
+            onClick={() => setChecked(!checked)}
+          >
+            바둑판
+          </button>
         )}
         <span className="mr-auto" />
         {(

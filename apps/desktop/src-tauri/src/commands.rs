@@ -571,6 +571,14 @@ pub fn model_reduce(
     s.jobs()?.submit(&spec)
 }
 
+/// GLB의 겉면을 텍스처 한 장에 펼친다.
+#[tauri::command(async)]
+pub fn model_unwrap(s: S, project_id: String, revision_id: String) -> Result<String> {
+    let library = s.library()?;
+    let spec = JobSpec::unwrap(&library, &project_id, &revision_id)?;
+    s.jobs()?.submit(&spec)
+}
+
 /// 이 프로젝트에서 다른 모델에 입힐 수 있는 동작.
 #[tauri::command(async)]
 pub fn motion_list(s: S, project_id: String) -> Result<Vec<Motion>> {

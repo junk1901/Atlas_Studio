@@ -18,8 +18,9 @@ pub use license::{License, LicenseTerms, Notice, Rights};
 pub use preset::*;
 pub use recipe::{
     BackgroundRemove, BodyMake, BodyShape, ModelAttach, ModelAttached, ModelDrift, ModelMotion,
-    ModelNormalize, ModelReduce, ModelReduced, ModelRender, OggEncode, Recipe, ReferenceAlign,
-    RenderClip, RenderLook, SheetAseprite, SheetPack, SheetRow, SheetSplit, SheetUnfold, SvgRaster,
+    ModelNormalize, ModelReduce, ModelReduced, ModelRender, ModelUnwrap, ModelUnwrapped, OggEncode,
+    Recipe, ReferenceAlign, RenderClip, RenderLook, SheetAseprite, SheetPack, SheetRow, SheetSplit,
+    SheetUnfold, SvgRaster,
 };
 pub use sheet::{Rect, SheetFrame, SheetMeta, SheetTag};
 pub use types::*;

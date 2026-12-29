@@ -81,6 +81,7 @@ import {
   PartsPanel,
   ReducePanel,
   RenderPanel,
+  UnwrapPanel,
 } from "./model";
 import { ALPHA, PresetDialog, SCALE } from "./preset";
 import { StartPanel } from "./sets";
@@ -442,6 +443,15 @@ function Detail(
           source={light}
           model={light.model}
           report={light === right ? null : measured}
+          onSaved={pick}
+        />
+      )}
+      {right.format === "glb" && model && (
+        <UnwrapPanel
+          key={`uv${right.id}`}
+          project={project}
+          revision={right}
+          model={model}
           onSaved={pick}
         />
       )}

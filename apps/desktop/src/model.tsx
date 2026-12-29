@@ -24,6 +24,7 @@ import {
   LOOK_USE,
   LOOKS,
   type ModelPart,
+  measuredText,
   motionPicks,
   orderText,
   quickFit,
@@ -31,6 +32,7 @@ import {
   SLOTS,
   sizeText,
   stepText,
+  UNWRAP_LIMIT,
 } from "./logic";
 import { cameraText, PresetDialog, useProjectPreset } from "./preset";
 import {
@@ -692,6 +694,55 @@ export function ReducePanel(props: {
       >
         {working ? "줄이는 중" : "가벼운 모델 만들기"}
       </button>
+    </section>
+  );
+}
+
+/** 새 텍스처를 그리거나 구울 수 있게 모델의 겉면을 그림 한 장에 펼친다. */
+export function UnwrapPanel(props: {
+  project: Project;
+  revision: Revision;
+  model: ModelInfo;
+  onSaved: (revisionId: string) => void;
+}) {
+  const { project, revision, model } = props;
+  const { working, error, start } = useRevisionJob(props.onSaved);
+  // 막 펼친 것은 다시 펼쳐도 똑같다.
+  const done = revision.recipe?.nodes[0]?.type === "model_unwrap";
+  const heavy = model.triangles > UNWRAP_LIMIT;
+  return (
+    <section className="panel space-y-3">
+      <h2>UV 펼치기</h2>
+      <p>
+        종이 상자를 펴듯이 모델의 겉면을 잘라 그림 한 장에 펼칩니다. 이 모델에
+        텍스처(겉에 입히는 그림)를 새로 만들 때만 필요합니다. 지금 입혀진 색과
+        그림은 바뀌지 않습니다.
+      </p>
+      {done ? (
+        <p className="text-ink">
+          {measuredText(revision.recipe)} 화면 위의 "바둑판"을 켜면 칸이 고르게
+          펴졌는지 볼 수 있습니다.
+        </p>
+      ) : (
+        <>
+          <p>
+            {heavy
+              ? `면이 ${UNWRAP_LIMIT.toLocaleString()}개보다 많으면 너무 오래 걸립니다. "모델 가볍게 하기"로 먼저 줄여 주세요.`
+              : "몇 초면 끝나고, 면이 아주 많으면 1~2분 걸립니다."}
+          </p>
+          <ErrorBox error={error} />
+          <button
+            type="button"
+            className="btn btn-go"
+            disabled={working || heavy}
+            onClick={() =>
+              start(() => ipc.modelUnwrap(project.id, revision.id))
+            }
+          >
+            {working ? "펼치는 중" : "UV 펼치기"}
+          </button>
+        </>
+      )}
     </section>
   );
 }
