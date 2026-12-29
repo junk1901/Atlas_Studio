@@ -77,6 +77,7 @@ pub enum Op {
     ModelNormalize(ModelNormalize),
     ModelReduce(ModelReduce),
     ModelMotion(ModelMotion),
+    ModelAttach(ModelAttach),
     ModelRender(ModelRender),
     BodyMake(BodyMake),
 }
@@ -154,6 +155,14 @@ params! {
     ModelDrift { mean: f64, p95: f64, max: f64, outline: f64 }
     /// 둘째 입력에 든 `clip`번째(0부터) 동작을 GLB의 뼈대에 맞춰 `name`으로 더한다.
     ModelMotion { clip: u32, name: String }
+    /// 리비전 `item`의 물건을 GLB의 몸에 `name`으로 붙인다. 알아서 놓은 자리에서 몸의 왼쪽, 위, 앞으로 `nudge_m`만큼 옮기고,
+    /// 앞으로 숙이고, 왼쪽으로 돌리고, 오른쪽으로 기울이는 각도가 `turn_deg`이며, 크기는 `size`배다. `hide`면 옷에 덮인 몸을 뺀다.
+    ModelAttach {
+        item: String, name: String, slot: AttachSlot, nudge_m: [f64; 3], turn_deg: [f64; 3], size: f64, hide: bool,
+        #[serde(default)] made: Option<ModelAttached>,
+    }
+    /// 붙인 물건의 부모 뼈와, 거기에서 본 자리다. 옷은 온몸의 뼈를 따르므로 `bone`이 없고 몸이 선 곳에서 본 자리다.
+    ModelAttached { bone: Option<String>, translation: [f64; 3], rotation: [f64; 4], scale: [f64; 3] }
     /// 표준 좌표의 모델을 방향마다 직교 카메라로 그린다. 한 장은 `width`×`height`의 `supersample`배이고,
     /// 1m가 `pixels_per_meter`픽셀이며, 모델의 원점이 `anchor`에 온다(셋 다 배율을 곱하기 전의 값).
     /// 조명은 카메라를 따라 돌므로 어느 방향에서나 같은 쪽에서 비친다. `blender`는 그때 쓴 버전이다.
@@ -187,6 +196,13 @@ crate::types::str_enum!(
     Fit { Contain = "contain", Stretch = "stretch", Original = "original" }
 );
 crate::types::str_enum!(
+    /// 물건을 붙이는 곳. `Body`는 옷처럼 온몸의 뼈를 따르고, 나머지는 뼈 하나에 매달린다.
+    AttachSlot {
+        Body = "body", Head = "head", RightHand = "right_hand", LeftHand = "left_hand",
+        Back = "back", Waist = "waist",
+    }
+);
+crate::types::str_enum!(
     /// 파일에서 위를 향한 축. `z`는 앞이 -Y인 Blender의 방향이다.
     UpAxis { Y = "y", Z = "z" }
 );
@@ -212,6 +228,19 @@ impl RenderClip {
             looped,
             moved_m: None,
         }
+    }
+}
+
+impl ModelAttach {
+    pub fn validate(&self) -> Result<()> {
+        let fits = self.nudge_m.iter().all(|v| v.abs() <= 3.0)
+            && self.turn_deg.iter().all(|v| v.abs() <= 360.0)
+            && (0.01..=100.0).contains(&self.size)
+            && (!self.hide || self.slot == AttachSlot::Body);
+        fits.then_some(()).ok_or_else(|| {
+            AppError::new(ErrorCode::InvalidInput)
+                .with_detail("3m까지 옮기고, 한 바퀴까지 돌리고, 1~10000% 크기로 붙일 수 있습니다")
+        })
     }
 }
 

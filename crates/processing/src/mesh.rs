@@ -12,12 +12,15 @@ use studio_core::{AppError, Clip, ErrorCode, ModelInfo, Result, Skeleton};
 
 use crate::{guard, links};
 
+mod attach;
 mod check;
 mod compare;
 mod fit;
 mod motion;
 mod reduce;
 mod rig;
+mod surface;
+pub use attach::attach;
 pub use check::validate;
 pub use compare::compare;
 pub use fit::{normalize, only_clip};

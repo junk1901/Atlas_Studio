@@ -289,6 +289,33 @@ def person():
     glb("person.glb", root, data)
 
 
+def simple(name, what, box, color):
+    """재질 하나를 입힌 상자."""
+    lo, hi = box
+    points = [tuple((lo, hi)[(i >> a) & 1][a] for a in range(3)) for i in range(8)]
+    pos = [points[i] for quad in ((0, 4, 6, 2), (1, 3, 7, 5), (0, 1, 5, 4), (2, 6, 7, 3), (0, 2, 3, 1), (4, 5, 7, 6)) for i in quad]
+    ids = [n * 4 + k for n in range(6) for k in (0, 1, 2, 0, 2, 3)]
+    data = b"".join(struct.pack("<3f", *p) for p in pos) + struct.pack(f"<{len(ids)}H", *ids)
+    root = {
+        "asset": {"version": "2.0", "generator": "make.py"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": what, "mesh": 0}],
+        "meshes": [{"name": what, "primitives": [{"attributes": {"POSITION": 0}, "indices": 1, "material": 0}]}],
+        "materials": [{"name": what, "pbrMetallicRoughness": {"baseColorFactor": color, "metallicFactor": 0}}],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": len(pos), "type": "VEC3", "min": lo, "max": hi},
+            {"bufferView": 1, "componentType": 5123, "count": len(ids), "type": "SCALAR"},
+        ],
+        "bufferViews": [
+            {"buffer": 0, "byteLength": len(pos) * 12},
+            {"buffer": 0, "byteOffset": len(pos) * 12, "byteLength": len(ids) * 2},
+        ],
+        "buffers": [{"byteLength": len(data)}],
+    }
+    glb(name, root, data)
+
+
 def motion_tree():
     """모양 없이 뼈와 동작만 든 FBX. Mixamo처럼 팔을 옆으로 뻗은 1.8m의 사람이고 cm 단위에 Y축이 위다.
 
@@ -505,6 +532,9 @@ if __name__ == "__main__":
     ball()
     walker()
     person()
+    simple("hat.glb", "모자", ((-0.12, 0, -0.12), (0.12, 0.15, 0.12)), (0.8, 0.2, 0.2, 1))
+    # 몸통(폭 0.26m, 깊이 0.156m)보다 작아 몸이 뚫고 나온다.
+    simple("shirt.glb", "작은 옷", ((-0.1, 0.93, -0.06), (0.1, 1.2, 0.06)), (0.2, 0.4, 0.8, 1))
     (HERE / "motion.fbx").write_bytes(fbx_binary(motion_tree()))
     obj()
     tree = fbx_tree()

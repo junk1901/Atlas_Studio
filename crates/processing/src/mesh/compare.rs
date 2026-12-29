@@ -3,10 +3,10 @@
 use rayon::prelude::*;
 use studio_core::{ModelDrift, Result};
 
-use super::open;
-
-type Point = [f32; 3];
-type Triangle = [Point; 3];
+use super::{
+    open,
+    surface::{Point, Tree, Triangle, dot, length, sub},
+};
 
 /// 한쪽 겉면에서 뽑는 점의 수.
 const SAMPLES: usize = 10_000;
@@ -49,18 +49,6 @@ pub fn compare(before: &[u8], after: &[u8]) -> Result<Option<ModelDrift>> {
     }))
 }
 
-fn sub(a: Point, b: Point) -> [f64; 3] {
-    [0, 1, 2].map(|i| f64::from(a[i]) - f64::from(b[i]))
-}
-
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn length(a: [f64; 3]) -> f64 {
-    dot(a, a).sqrt()
-}
-
 fn area([a, b, c]: &Triangle) -> f64 {
     let (u, v) = (sub(*b, *a), sub(*c, *a));
     (dot(u, u) * dot(v, v) - dot(u, v).powi(2)).max(0.0).sqrt() / 2.0
@@ -86,107 +74,11 @@ fn distances(from: &[Triangle], to: &Tree) -> Vec<f64> {
             };
             let (e, f) = (sub(t[1], t[0]), sub(t[2], t[0]));
             let p = [0, 1, 2].map(|i| (f64::from(t[0][i]) + e[i] * u + f[i] * v) as f32);
-            out.push(to.nearest(p));
+            out.push(to.nearest(p).map_or(0.0, |n| n.far));
             n += 1;
         }
     }
     out
-}
-
-/// 가까운 삼각형을 빨리 찾도록 반씩 나눈 상자들. `n`번째 상자의 두 자식은 `2n+1`과 `2n+2`다.
-struct Tree {
-    faces: Vec<Triangle>,
-    boxes: Vec<(Point, Point)>,
-}
-
-impl Tree {
-    const LEAF: usize = 4;
-
-    fn new(mut faces: Vec<Triangle>) -> Self {
-        let mut boxes = vec![];
-        Self::split(&mut faces, 0, &mut boxes);
-        Self { faces, boxes }
-    }
-
-    fn split(faces: &mut [Triangle], at: usize, boxes: &mut Vec<(Point, Point)>) {
-        let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
-        for p in faces.iter().flatten() {
-            lo = [0, 1, 2].map(|i| lo[i].min(p[i]));
-            hi = [0, 1, 2].map(|i| hi[i].max(p[i]));
-        }
-        if boxes.len() <= at {
-            boxes.resize(at + 1, ([f32::MAX; 3], [f32::MIN; 3]));
-        }
-        boxes[at] = (lo, hi);
-        if faces.len() <= Self::LEAF {
-            return;
-        }
-        let wide = |i: &usize| hi[*i] - lo[*i];
-        let axis = (0..3)
-            .max_by(|a, b| wide(a).total_cmp(&wide(b)))
-            .unwrap_or(0);
-        let middle = |t: &Triangle| t[0][axis] + t[1][axis] + t[2][axis];
-        let half = faces.len() / 2;
-        faces.select_nth_unstable_by(half, |a, b| middle(a).total_cmp(&middle(b)));
-        let (a, b) = faces.split_at_mut(half);
-        Self::split(a, at * 2 + 1, boxes);
-        Self::split(b, at * 2 + 2, boxes);
-    }
-
-    fn nearest(&self, p: Point) -> f64 {
-        let mut best = f64::MAX;
-        self.look(p, 0, 0..self.faces.len(), &mut best);
-        best.sqrt()
-    }
-
-    fn look(&self, p: Point, at: usize, own: std::ops::Range<usize>, best: &mut f64) {
-        if own.len() <= Self::LEAF {
-            for t in &self.faces[own] {
-                *best = best.min(squared(p, t));
-            }
-            return;
-        }
-        let half = own.start + own.len() / 2;
-        let mut sides = [(at * 2 + 1, own.start..half), (at * 2 + 2, half..own.end)]
-            .map(|(at, own)| (self.gap(p, at), at, own));
-        sides.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-        for (gap, at, own) in sides {
-            if gap < *best {
-                self.look(p, at, own, best);
-            }
-        }
-    }
-
-    /// 상자까지의 거리의 제곱.
-    fn gap(&self, p: Point, at: usize) -> f64 {
-        let (lo, hi) = self.boxes[at];
-        let out = [0, 1, 2].map(|i| f64::from((lo[i] - p[i]).max(p[i] - hi[i]).max(0.0)));
-        dot(out, out)
-    }
-}
-
-/// 점에서 삼각형까지의 거리의 제곱.
-fn squared(p: Point, [a, b, c]: &Triangle) -> f64 {
-    let (u, v, w) = (sub(*b, *a), sub(*c, *a), sub(p, *a));
-    let (uu, uv, vv, wu, wv) = (dot(u, u), dot(u, v), dot(v, v), dot(w, u), dot(w, v));
-    let base = uu * vv - uv * uv;
-    let (s, t) = (vv * wu - uv * wv, uu * wv - uv * wu);
-    if base > 0.0 && s >= 0.0 && t >= 0.0 && s + t <= base {
-        let off = [0, 1, 2].map(|i| w[i] - (u[i] * s + v[i] * t) / base);
-        return dot(off, off);
-    }
-    let edge = |from: Point, to: Point| {
-        let (e, w) = (sub(to, from), sub(p, from));
-        let along = dot(e, e);
-        let at = if along > 0.0 {
-            (dot(w, e) / along).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let off = [0, 1, 2].map(|i| w[i] - e[i] * at);
-        dot(off, off)
-    };
-    edge(*a, *b).min(edge(*b, *c)).min(edge(*c, *a))
 }
 
 /// 빙 둘러 여덟 방향에서 본 윤곽이 겹치는 비율 가운데 가장 낮은 것.

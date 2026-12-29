@@ -149,7 +149,7 @@
   }
   .side {
     grid-area: side;
-    @apply w-80 overflow-y-auto border-l border-line bg-panel px-4 pb-4;
+    @apply relative w-80 overflow-y-auto border-l border-line bg-panel px-4 pb-4;
     /* 여러 칸을 상자 없이 선으로만 나눈다. */
     .panel {
       @apply rounded-none border-0 border-b bg-transparent px-0 py-4;

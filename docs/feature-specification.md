@@ -193,7 +193,7 @@ M19(작업)와 M21(리비전)은 결과물을 만드는 모든 모듈이 사용�
 | REQ-M07-13 | 모델에서 필요 없는 물체를 골라 빼고, 보이는 대로 그림을 만든다 | 3C | T3C-01 | TC-M07-13 |
 
 - **내부 구조**: `mesh::probe` → `mesh::validate` → (네이티브) `mesh::lod` / (Blender) 정리·리토폴로지. 읽기와 검사는 Rust, 편집은 Blender가 맡는다.
-- **데이터**: `media_meta(kind=model)`, `validation_result`, `base_mesh`, `attachment`.
+- **데이터**: `media_meta(kind=model)`, `validation_result`, `base_mesh`. 붙인 물건은 레시피에 적는다.
 - **의존**: M18(Blender), M20.
 - **OSS**: gltf, ufbx(FBX·OBJ), meshopt, three.js. **직접 구현**: 검사 규칙(간선 표 기반), 베이스 메시 등록부, 표면 거리 비교.
 - **외부 연동**: Blender, MPFB2(사용자 설치 애드온). GNM·Anny·MHR은 미리 구운 GLB를 가져오는 방식이다.

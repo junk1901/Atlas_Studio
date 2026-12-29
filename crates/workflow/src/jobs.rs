@@ -16,9 +16,9 @@ use serde::{Deserialize, Serialize};
 use studio_adapters::{blender::Blender, model, provider::Services};
 use studio_core::{
     AppError, BodyShape, Cancel, Canvas, Category, ErrorCode, ExportRequest, GenerateRequest,
-    ImportOptions, Job, JobEvent, JobItem, JobKind, JobOutput, JobState, ModelNormalize, NodeState,
-    Projection, Recipe, RenderChoice, RenderClip, RenderLook, Result, SheetPack, SheetSplit,
-    ToolInfo, TurnPick, new_id,
+    ImportOptions, Job, JobEvent, JobItem, JobKind, JobOutput, JobState, ModelAttach,
+    ModelNormalize, NodeState, Projection, Recipe, RenderChoice, RenderClip, RenderLook, Result,
+    SheetPack, SheetSplit, ToolInfo, TurnPick, new_id,
 };
 use studio_processing::{Limits, image_memory};
 use studio_storage::{Library, asset, job, paid, preset, project, revision};
@@ -112,6 +112,12 @@ pub enum JobSpec {
         input: PipelineInput,
         motion: PipelineInput,
         clip: u32,
+    },
+    /// `to.item`의 물건을 몸에 붙인다.
+    Attach {
+        project_id: String,
+        input: PipelineInput,
+        to: ModelAttach,
     },
     /// 체형 값으로 몸을 만든다.
     Body {
@@ -401,6 +407,35 @@ impl JobSpec {
         })
     }
 
+    /// 물건을 몸에 붙이는 작업. 이름은 물건의 에셋에서 가져온다.
+    pub fn attach(
+        lib: &Library,
+        project_id: &str,
+        revision_id: &str,
+        to: ModelAttach,
+    ) -> Result<Self> {
+        to.validate()?;
+        let bad = |why: &str| Err(AppError::new(ErrorCode::InvalidInput).with_detail(why));
+        let get = |id: &str| lib.read(|c| revision::get(c, id));
+        let (body, item) = (get(revision_id)?, get(&to.item)?);
+        if body.format != "glb" || item.format != "glb" {
+            return bad("몸과 붙일 물건을 모두 GLB로 바꾼 뒤에 붙일 수 있습니다");
+        }
+        if body.asset_id == item.asset_id {
+            return bad("자신에게는 붙일 수 없습니다");
+        }
+        let name = lib.read(|c| asset::label(c, &item.asset_id))?.0;
+        Ok(Self::Attach {
+            project_id: project_id.to_owned(),
+            input: named(lib, &[revision_id.to_owned()])?.remove(0),
+            to: ModelAttach {
+                name,
+                made: None,
+                ..to
+            },
+        })
+    }
+
     /// 체형 값으로 몸을 만드는 작업.
     pub fn body(project_id: &str, shape: BodyShape, tool: ToolInfo, script: &Path) -> Result<Self> {
         shape.validate()?;
@@ -567,6 +602,7 @@ impl JobSpec {
             | Self::Model { .. }
             | Self::Reduce { .. }
             | Self::Motion { .. }
+            | Self::Attach { .. }
             | Self::Body { .. }
             | Self::Render { .. }
             | Self::Align { .. }
@@ -596,6 +632,7 @@ impl JobSpec {
             | Self::Model { project_id, .. }
             | Self::Reduce { project_id, .. }
             | Self::Motion { project_id, .. }
+            | Self::Attach { project_id, .. }
             | Self::Body { project_id, .. }
             | Self::Render { project_id, .. }
             | Self::Align { project_id, .. }
@@ -625,6 +662,7 @@ impl JobSpec {
             | Self::SvgRaster { input, .. }
             | Self::Model { input, .. }
             | Self::Motion { input, .. }
+            | Self::Attach { input, .. }
             | Self::Render { input, .. }
             | Self::Turntable { input, .. }
             | Self::Estimate { input, .. } => {
@@ -663,6 +701,11 @@ impl JobSpec {
             Self::Motion { input, motion, .. } => {
                 let mut need = crate::model::edit_need(lib, &input.revision_id);
                 need.memory += crate::model::edit_need(lib, &motion.revision_id).memory;
+                need
+            }
+            Self::Attach { input, to, .. } => {
+                let mut need = crate::model::edit_need(lib, &input.revision_id);
+                need.memory += crate::model::edit_need(lib, &to.item).memory;
                 need
             }
             Self::Body { .. } => body::need(),
@@ -753,6 +796,9 @@ impl JobSpec {
                 ..
             } => crate::model::dress(lib, &input.revision_id, &motion.revision_id, *clip, item)
                 .map(drop),
+            Self::Attach { input, to, .. } => {
+                crate::model::attach(lib, &input.revision_id, to, item).map(drop)
+            }
             Self::Body {
                 project_id,
                 shape,

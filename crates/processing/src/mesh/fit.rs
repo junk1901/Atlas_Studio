@@ -97,7 +97,7 @@ fn on_top(glb: &[u8], mut node: Value) -> Result<Vec<u8>> {
 }
 
 /// 번호로 가리키는 자리마다 부른다.
-type Visit<'a> = &'a mut dyn FnMut(&mut Value);
+pub(super) type Visit<'a> = &'a mut dyn FnMut(&mut Value);
 
 /// `of[name]`의 하나하나. 없으면 비어 있다.
 pub(super) fn each<'a>(of: &'a mut Value, name: &str) -> impl Iterator<Item = &'a mut Value> {
@@ -154,7 +154,27 @@ fn drop_objects(glb: &[u8], without: &[u32]) -> Result<Vec<u8>> {
 }
 
 /// 아무도 쓰지 않는 메시, 재질, 그림과 그 자료를 없앤다.
-fn shrink(json: &mut Value, rest: &mut Cow<'_, [u8]>) -> Result<()> {
+pub(super) fn shrink(json: &mut Value, rest: &mut Cow<'_, [u8]>) -> Result<()> {
+    for clip in each(json, "animations") {
+        keep_used(clip, "samplers", |clip, visit| {
+            each(clip, "channels").for_each(|c| index(c, "sampler", visit));
+        });
+    }
+    for name in [
+        "meshes",
+        "skins",
+        "materials",
+        "textures",
+        "samplers",
+        "images",
+    ] {
+        keep_used(json, name, |json, visit| refs(json, name, visit));
+    }
+    compact(json, rest)
+}
+
+/// 파일 전체에서 `list`의 것을 번호로 가리키는 자리마다 `visit`을 부른다.
+pub(super) fn refs(json: &mut Value, list: &str, visit: Visit<'_>) {
     /// 확장까지 포함해, 재질이 그림을 가리키는 자리의 이름은 모두 `Texture`로 끝난다.
     fn textures(of: &mut Value, visit: Visit<'_>) {
         for (key, value) in of.as_object_mut().into_iter().flatten() {
@@ -165,37 +185,57 @@ fn shrink(json: &mut Value, rest: &mut Cow<'_, [u8]>) -> Result<()> {
             }
         }
     }
-    for clip in each(json, "animations") {
-        keep_used(clip, "samplers", |clip, visit| {
-            each(clip, "channels").for_each(|c| index(c, "sampler", visit));
-        });
-    }
-    for (name, key) in [("meshes", "mesh"), ("skins", "skin")] {
-        keep_used(json, name, |json, visit| {
-            each(json, "nodes").for_each(|n| index(n, key, visit));
-        });
-    }
-    keep_used(json, "materials", |json, visit| {
-        for p in primitives(json) {
-            index(p, "material", visit);
-            if let Some(more) = p.pointer_mut("/extensions/KHR_materials_variants") {
-                each(more, "mappings").for_each(|m| index(m, "material", visit));
+    match list {
+        "nodes" => {
+            each(json, "nodes").for_each(|n| each(n, "children").for_each(&mut *visit));
+            each(json, "scenes").for_each(|s| each(s, "nodes").for_each(&mut *visit));
+            for skin in each(json, "skins") {
+                each(skin, "joints").for_each(&mut *visit);
+                index(skin, "skeleton", visit);
             }
         }
-    });
-    keep_used(json, "textures", |json, visit| {
-        each(json, "materials").for_each(|m| textures(m, visit));
-    });
-    keep_used(json, "samplers", |json, visit| {
-        each(json, "textures").for_each(|t| index(t, "sampler", visit));
-    });
-    keep_used(json, "images", |json, visit| {
-        for t in each(json, "textures") {
-            index(t, "source", visit);
-            values(t, "extensions").for_each(|e| index(e, "source", visit));
+        "meshes" => each(json, "nodes").for_each(|n| index(n, "mesh", visit)),
+        "skins" => each(json, "nodes").for_each(|n| index(n, "skin", visit)),
+        "materials" => {
+            for p in primitives(json) {
+                index(p, "material", visit);
+                if let Some(more) = p.pointer_mut("/extensions/KHR_materials_variants") {
+                    each(more, "mappings").for_each(|m| index(m, "material", visit));
+                }
+            }
         }
-    });
-    compact(json, rest)
+        "textures" => each(json, "materials").for_each(|m| textures(m, visit)),
+        "samplers" => each(json, "textures").for_each(|t| index(t, "sampler", visit)),
+        "images" => {
+            for t in each(json, "textures") {
+                index(t, "source", visit);
+                values(t, "extensions").for_each(|e| index(e, "source", visit));
+            }
+        }
+        "accessors" => {
+            for p in primitives(json) {
+                index(p, "indices", visit);
+                values(p, "attributes").for_each(&mut *visit);
+                for target in each(p, "targets") {
+                    let target = target.as_object_mut().into_iter();
+                    target.for_each(|t| t.values_mut().for_each(&mut *visit));
+                }
+            }
+            each(json, "skins").for_each(|s| index(s, "inverseBindMatrices", visit));
+            for sampler in each(json, "animations").flat_map(|a| each(a, "samplers")) {
+                index(sampler, "input", visit);
+                index(sampler, "output", visit);
+            }
+        }
+        "bufferViews" => {
+            for a in each(json, "accessors") {
+                index(a, "bufferView", visit);
+                values(a, "sparse").for_each(|s| index(s, "bufferView", visit));
+            }
+            each(json, "images").for_each(|i| index(i, "bufferView", visit));
+        }
+        _ => {}
+    }
 }
 
 fn index(of: &mut Value, name: &str, visit: Visit<'_>) {
@@ -224,30 +264,9 @@ pub(super) fn inside<'a>(json: &Value, rest: &'a [u8]) -> Option<&'a [u8]> {
 
 /// 아무도 쓰지 않는 자료를 없애고 내용을 다시 잇는다.
 pub(super) fn compact(json: &mut Value, rest: &mut Cow<'_, [u8]>) -> Result<()> {
-    keep_used(json, "accessors", |json, visit| {
-        for p in primitives(json) {
-            index(p, "indices", visit);
-            values(p, "attributes").for_each(&mut *visit);
-            for target in each(p, "targets") {
-                target
-                    .as_object_mut()
-                    .into_iter()
-                    .for_each(|t| t.values_mut().for_each(&mut *visit));
-            }
-        }
-        each(json, "skins").for_each(|s| index(s, "inverseBindMatrices", visit));
-        for sampler in each(json, "animations").flat_map(|a| each(a, "samplers")) {
-            index(sampler, "input", visit);
-            index(sampler, "output", visit);
-        }
-    });
-    keep_used(json, "bufferViews", |json, visit| {
-        for a in each(json, "accessors") {
-            index(a, "bufferView", visit);
-            values(a, "sparse").for_each(|s| index(s, "bufferView", visit));
-        }
-        each(json, "images").for_each(|i| index(i, "bufferView", visit));
-    });
+    for name in ["accessors", "bufferViews"] {
+        keep_used(json, name, |json, visit| refs(json, name, visit));
+    }
 
     // 내용이 파일 안에 하나로 있을 때만 줄인다.
     let Some(data) = inside(json, rest) else {

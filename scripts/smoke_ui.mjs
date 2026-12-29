@@ -741,6 +741,24 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await shot("body-made");
   const maker = await bases("1번 결과");
   check("REQ-M07-07 만든 몸이 권리와 함께 기본 모델에 들어간다", ["남성 청년 182cm", "뼈 2개", "권리 확인됨"].every((t) => maker.includes(t)), maker);
+  // 붙이기 (REQ-M07-08). 등록한 것이 없으면 하는 법을 알리고, 붙인 뒤에는 몸이 뚫고 나온 곳을 알린다.
+  await run(`await press("모든 에셋"); await openTile("person"); await heading("person"); if (button("원본")) await press("원본"); await openSide("자세한 설정"); await see("머리카락, 옷, 장비 붙이기"); await see("그러면 여기에 나옵니다."); if (button("붙이기")) throw new Error("붙일 것이 없는데 누를 수 있다")`);
+  await shot("attach-guide");
+  for (const [name, kind] of [["hat", "장비"], ["shirt", "옷"]]) {
+    pick(join(models, `${name}.glb`));
+    await run(`await press("모든 에셋"); await press("가져오기"); await press("파일 고르기"); await see("${name}"); await press("1개 가져오기"); await heading("${name}"); await openSide("정보와 출처"); await fill("무엇인가요?", "${kind}"); await press("기본 모델로 등록"); await see("기본 모델 모두 보기")`);
+  }
+  const attached = await run(`await press("모든 에셋"); await openTile("person"); await heading("person"); if (button("원본")) await press("원본"); ${drawn} await openSide("자세한 설정"); const before = look();
+    await wait("붙일 것", () => all("option").some((o) => o.text === "hat")); await fill("무엇을 붙일까요?", "hat"); await fill("어디에 붙일까요?", "머리"); await press("붙이기");
+    await wait("붙인 결과가 열림", () => all('[aria-pressed="true"]').some((b) => b.innerText.includes("hat 붙인 결과"))); await new Promise((r) => setTimeout(r, 500)); return apart(before, look())`);
+  await shot("attach-hat");
+  check("TC-M07-08 고른 자리에 붙인 모델이 새 결과로 열린다", attached > 0.002, attached);
+  const moved = await run(`await openSide("자세한 설정"); await see("방금 붙인 것 고치기 (hat)"); ${drawn} const before = look(); await fill("위로(cm)", "20"); await press("고쳐서 다시 붙이기"); await wait("고친 결과가 열림", () => all('section[aria-label="만든 결과"] button[aria-pressed]').filter((b) => b.innerText.includes("hat 붙인 결과")).length === 2 && !document.body.innerText.includes("붙이는 중")); await new Promise((r) => setTimeout(r, 800)); await openSide("자세한 설정"); return { change: apart(before, look()), up: (await control("위로(cm)")).value }`);
+  await shot("attach-moved");
+  check("TC-M07-08 붙인 자리를 고쳐서 다시 붙인다", moved.change > 0.002 && moved.up === "20", moved);
+  const pierced = await run(`await fill("무엇을 할까요?", "다른 것 더 붙이기"); await fill("무엇을 붙일까요?", "shirt"); await press("붙이기"); await wait("옷 입은 결과가 열림", () => all('[aria-pressed="true"]').some((b) => b.innerText.includes("shirt 붙인 결과"))); await openSide("자세한 설정"); await see("밖으로 몸이 나옵니다"); await press("모양에서 보기"); await see("표시 지우기"); return { text: all("li").find((l) => l.innerText.includes("밖으로 몸이")).innerText, over: document.documentElement.scrollHeight - innerHeight }`);
+  await shot("attach-pierced");
+  check("TC-M07-08 여러 자세에서 몸이 옷을 뚫고 나온 곳을 알린다", ["기본", "앉기", "웅크리기"].every((p) => pierced.text.includes(p)) && pierced.over <= 0, pierced);
   const unknown = problems.filter((p) => p !== known);
   check("화면 오류와 막힌 요청이 없다", unknown.length === 0, unknown);
 }, { testServer: `http://127.0.0.1:${fake.address().port}` });

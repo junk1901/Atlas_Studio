@@ -156,6 +156,7 @@ fn main() {
             commands::model_reduce,
             commands::motion_list,
             commands::model_motion,
+            commands::model_attach,
             commands::body_make,
             commands::model_drawn,
             commands::model_render,

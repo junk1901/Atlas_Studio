@@ -73,6 +73,7 @@ import {
   withWhole,
 } from "./logic";
 import {
+  AttachPanel,
   MotionPanel,
   NormalizePanel,
   PartsPanel,
@@ -357,8 +358,34 @@ function Detail(
       ? () => setAsked("decide")
       : undefined;
 
+  const fitted = found.filter((f) => f.rule_id.startsWith("attach."));
+  const attachPanel = (
+    <AttachPanel
+      key={`attach${right.id}`}
+      project={project}
+      revision={right}
+      onSaved={pick}
+    >
+      {fitted.length > 0 && (
+        <ul className="space-y-2">
+          {fitted.map((f) => (
+            <FindingItem
+              key={f.message}
+              finding={f}
+              onSpot={setSpot}
+              marked={marked}
+              onMark={setMarked}
+            />
+          ))}
+        </ul>
+      )}
+    </AttachPanel>
+  );
+  // 붙인 직후에는 자리를 고치거나 하나 더 붙이는 일이 많다.
+  const justPut = right.recipe?.nodes[0]?.type === "model_attach";
   const panels = !preview && (
     <>
+      {justPut && attachPanel}
       {parts.length > 1 && (
         <PartsPanel
           key={`parts${right.id}`}
@@ -371,12 +398,15 @@ function Detail(
         />
       )}
       {right.format === "glb" && model && model.bones > 0 && (
-        <MotionPanel
-          key={`motion${right.id}`}
-          project={project}
-          revision={right}
-          onSaved={pick}
-        />
+        <>
+          <MotionPanel
+            key={`motion${right.id}`}
+            project={project}
+            revision={right}
+            onSaved={pick}
+          />
+          {!justPut && attachPanel}
+        </>
       )}
       {light.format === "glb" && light.model && (
         <ReducePanel
@@ -509,7 +539,7 @@ function Detail(
               key={right.id}
               revision={right}
               beside={left}
-              places={placesOf(found.find((f) => f.rule_id === marked))}
+              places={placesOf(found.find((f) => f.message === marked))}
               clip={clip}
               onClip={setClip}
               hidden={hidden}
@@ -1040,15 +1070,56 @@ function Parts(props: {
   );
 }
 
-function Findings(props: {
-  findings: Finding[];
-  busy: boolean;
-  error: AppError | null;
-  original: boolean;
-  onSpot: (spot: Spot) => void;
+type Marking = {
+  /** 모양에서 짚고 있는 알림의 글. 물건을 여럿 붙이면 한 규칙이 여러 번 나온다. */
   marked: string | null;
-  onMark: (rule: string | null) => void;
-}) {
+  onMark: (message: string | null) => void;
+};
+
+function FindingItem(
+  props: Marking & { finding: Finding; onSpot: (spot: Spot) => void },
+) {
+  const f = props.finding;
+  const first = f.evidence.first as [number, number] | undefined;
+  const count = f.evidence.count as number | undefined;
+  const on = props.marked === f.message;
+  return (
+    <li>
+      <span className={f.severity === "error" ? "text-bad" : ""}>
+        {SEVERITY[f.severity]}: {f.message}
+      </span>
+      {first && (
+        <button
+          type="button"
+          className="link block"
+          onClick={() => props.onSpot({ x: first[0], y: first[1] })}
+        >
+          {count?.toLocaleString()}픽셀, 첫 위치 ({first.join(", ")})
+        </button>
+      )}
+      {placesOf(f).length > 0 && (
+        <button
+          type="button"
+          className="link block"
+          aria-pressed={on}
+          onClick={() => props.onMark(on ? null : f.message)}
+        >
+          {on ? "표시 지우기" : "모양에서 보기"}
+        </button>
+      )}
+    </li>
+  );
+}
+
+function Findings(
+  props: Marking & {
+    findings: Finding[];
+    busy: boolean;
+    error: AppError | null;
+    original: boolean;
+    onSpot: (spot: Spot) => void;
+  },
+) {
   return (
     <section className="panel space-y-2">
       <h2>검사</h2>
@@ -1066,39 +1137,9 @@ function Findings(props: {
         <details open={openErrors(props.findings).length > 0}>
           <summary>{findingSummary(props.findings)}</summary>
           <ul className="mt-2 space-y-2">
-            {props.findings.map((f) => {
-              const first = f.evidence.first as [number, number] | undefined;
-              const count = f.evidence.count as number | undefined;
-              const places = placesOf(f).length;
-              const on = props.marked === f.rule_id;
-              return (
-                <li key={f.rule_id}>
-                  <span className={f.severity === "error" ? "text-bad" : ""}>
-                    {SEVERITY[f.severity]}: {f.message}
-                  </span>
-                  {first && (
-                    <button
-                      type="button"
-                      className="link block"
-                      onClick={() => props.onSpot({ x: first[0], y: first[1] })}
-                    >
-                      {count?.toLocaleString()}픽셀, 첫 위치 ({first.join(", ")}
-                      )
-                    </button>
-                  )}
-                  {places > 0 && (
-                    <button
-                      type="button"
-                      className="link block"
-                      aria-pressed={on}
-                      onClick={() => props.onMark(on ? null : f.rule_id)}
-                    >
-                      {on ? "표시 지우기" : "모양에서 보기"}
-                    </button>
-                  )}
-                </li>
-              );
-            })}
+            {props.findings.map((f) => (
+              <FindingItem key={f.message} finding={f} {...props} />
+            ))}
           </ul>
         </details>
       )}

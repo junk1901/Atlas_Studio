@@ -2,6 +2,7 @@
 
 import type { AppError } from "./bindings/AppError";
 import type { AssetRow } from "./bindings/AssetRow";
+import type { AttachSlot } from "./bindings/AttachSlot";
 import type { AudioInfo } from "./bindings/AudioInfo";
 import type { BaseKind } from "./bindings/BaseKind";
 import type { BaseMesh } from "./bindings/BaseMesh";
@@ -19,6 +20,7 @@ import type { JobItem } from "./bindings/JobItem";
 import type { JobKind } from "./bindings/JobKind";
 import type { JobState } from "./bindings/JobState";
 import type { LicenseTerms } from "./bindings/LicenseTerms";
+import type { ModelAttach } from "./bindings/ModelAttach";
 import type { ModelInfo } from "./bindings/ModelInfo";
 import type { ModelNormalize } from "./bindings/ModelNormalize";
 import type { ModelReduced } from "./bindings/ModelReduced";
@@ -365,8 +367,8 @@ export function shownModel(
 }
 
 /**
- * 표준 좌표로 맞출 때 쓸 파일. 여러 번 맞춰도 쌓이지 않게 맨 처음 파일에서 맞추되, 물체를 빼거나 면을 줄이거나 동작을 입혔으면
- * 그것에서 맞춘다. BLEND는 정보를 읽지 못해 처음 바꾼 GLB를 쓴다.
+ * 표준 좌표로 맞출 때 쓸 파일. 여러 번 맞춰도 쌓이지 않게 맨 처음 파일에서 맞추되, 물체를 빼거나 붙이거나, 면을 줄이거나, 동작을
+ * 입혔으면 그것에서 맞춘다. BLEND는 정보를 읽지 못해 처음 바꾼 GLB를 쓴다.
  */
 export function fitSource(
   revisions: Revision[],
@@ -375,7 +377,11 @@ export function fitSource(
   let at: Revision | undefined = right;
   while (at) {
     const node = at.recipe?.nodes[0];
-    if (node?.type === "model_reduce" || node?.type === "model_motion")
+    if (
+      node?.type === "model_reduce" ||
+      node?.type === "model_motion" ||
+      node?.type === "model_attach"
+    )
       return at;
     if (node?.type === "model_normalize" && node.params.without?.length)
       return at;
@@ -443,6 +449,7 @@ export function measuredText(
     );
   if (node?.type === "model_motion")
     return `"${node.params.name}" 동작을 입혔습니다.`;
+  if (node?.type === "model_attach") return `붙인 것: ${node.params.name}`;
   if (node?.type === "body_make") return bodyText(node.params);
   if (node?.type === "depth_estimate") {
     const what = recipe?.nodes[1] ? FACING : "밝을수록 가깝습니다.";
@@ -479,6 +486,8 @@ export function revisionName(r: Revision) {
   if (node?.type === "reference_align") return `${r.seq}번 맞춘 그림`;
   if (node?.type === "model_motion")
     return `${r.seq}번 ${node.params.name} 결과`;
+  if (node?.type === "model_attach")
+    return `${r.seq}번 ${node.params.name} 붙인 결과`;
   if (node?.type !== "model_reduce" || !node.params.made)
     return `${r.seq}번 결과`;
   // 목표에 가까우면 고른 비율로 적는다. 절반을 골랐는데 52%라고 하면 헷갈린다.
@@ -486,6 +495,80 @@ export function revisionName(r: Revision) {
   const near = Math.abs(made.after - goal) <= goal * 0.05;
   const part = (near ? goal : made.after) / made.before;
   return `${r.seq}번 ${Math.max(1, Math.round(part * 100))}% 결과`;
+}
+
+export const SLOTS: Record<AttachSlot, string> = {
+  body: "옷처럼 온몸에 입히기",
+  head: "머리",
+  right_hand: "오른손",
+  left_hand: "왼손",
+  back: "등",
+  waist: "왼쪽 허리",
+};
+const SLOT_OF: Partial<Record<BaseKind, AttachSlot>> = {
+  garment: "body",
+  hair: "head",
+  equipment: "right_hand",
+  object: "right_hand",
+};
+
+/** `assetId`의 몸에 붙일 수 있는 기본 모델. 쓰기로 정한 것이 있으면 그것을, 없으면 가장 새 GLB를 쓴다. */
+export const attachPicks = (bases: BaseMesh[], assetId: string) =>
+  bases.flatMap((b) => {
+    const slot = SLOT_OF[b.kind];
+    const use = b.ready ?? b.latest;
+    return slot && b.asset_id !== assetId && use.format === "glb" && use.model
+      ? [{ assetId: b.asset_id, item: use.id, name: b.name, slot }]
+      : [];
+  });
+
+/** 붙인 자리를 고치는 칸. 옮기는 것은 cm, 돌리는 것은 도, 크기는 %로 적는다. */
+export const ADJUST = {
+  left: "몸의 왼쪽으로(cm)",
+  up: "위로(cm)",
+  front: "앞으로(cm)",
+  size: "크기(%)",
+  bow: "앞으로 숙이기(도)",
+  spin: "왼쪽으로 돌리기(도)",
+  tilt: "오른쪽으로 기울이기(도)",
+};
+export type Adjust = Record<keyof typeof ADJUST, string>;
+
+type AttachPlace = Pick<ModelAttach, "nudge_m" | "turn_deg" | "size">;
+export function adjustOf(to?: AttachPlace): Adjust {
+  const [left, up, front] = to?.nudge_m ?? [0, 0, 0];
+  const [bow, spin, tilt] = to?.turn_deg ?? [0, 0, 0];
+  const text = (v: number) => String(Number(v.toFixed(2)));
+  return {
+    left: text(left * 100),
+    up: text(up * 100),
+    front: text(front * 100),
+    size: text((to?.size ?? 1) * 100),
+    bow: text(bow),
+    spin: text(spin),
+    tilt: text(tilt),
+  };
+}
+
+/** 칸에 적은 값. 숫자가 아니거나 너무 크면 null이다. */
+export function adjusted(to: Adjust): AttachPlace | null {
+  const n = (key: keyof Adjust) =>
+    to[key].trim() === "" ? Number.NaN : Number(to[key]);
+  const nudge = [n("left"), n("up"), n("front")] as const;
+  const turn = [n("bow"), n("spin"), n("tilt")] as const;
+  const size = n("size");
+  const good =
+    nudge.every((v) => Math.abs(v) <= 300) &&
+    turn.every((v) => Math.abs(v) <= 360) &&
+    size >= 1 &&
+    size <= 10000;
+  if (!good) return null;
+  const [left, up, front] = nudge;
+  return {
+    nudge_m: [left / 100, up / 100, front / 100],
+    turn_deg: [...turn],
+    size: size / 100,
+  };
 }
 
 /** 몸을 만들 때 고르는 말과 그 값. 양 끝값은 모양이 지나쳐서 조금 안쪽을 쓴다. */
