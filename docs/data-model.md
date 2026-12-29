@@ -436,7 +436,7 @@ CREATE TABLE base_mesh (
 PRAGMA user_version = 7;
 ```
 
-처음 설계에서는 `topology_id`와 골격 프로필을 이 표에 두려 했다. 위상은 에셋이 아니라 리비전마다 다르고 파일 내용만으로 정해지므로, 뼈대의 종류와 함께 `media_meta`의 `model.topology`, `model.skeleton`에 둔다. `rig_profile`은 뼈 이름을 옮겨 쓰는 T3C-07에서, 만든 프로그램과 매개변수는 T3C-02에서 더한다.
+처음 설계에서는 `topology_id`와 골격 프로필을 이 표에 두려 했다. 위상은 에셋이 아니라 리비전마다 다르고 파일 내용만으로 정해지므로, 뼈대의 종류와 함께 `media_meta`의 `model.topology`, `model.skeleton`에 둔다. 뼈 이름의 대응표(`rig_profile`)는 T3C-07에서 표가 아니라 코드에 두었다(판단 229). 만든 프로그램과 매개변수는 레시피에 적는다.
 
 ## 6. 장애 복구와 정리
 
