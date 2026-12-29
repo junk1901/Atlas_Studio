@@ -96,7 +96,7 @@ Asset_Studio/
 | 라이브러리 | `library_status`, `library_pick`, `library_open`, `library_create` |
 | 프로젝트 | `project_list`, `project_create`, `project_update` |
 | 가져오기 | `pick_files`, `import_start` |
-| 에셋 | `asset_list`(필터, 커서), `asset_get`, `asset_rename` |
+| 에셋 | `asset_list`(필터, 커서), `asset_get`, `asset_rename`, `asset_category` |
 | 권리 | `source_set`, `license_list`, `license_add`, `license_attach`, `license_detach`, `rights_get` |
 | 변환 | `preset_list`, `preset_save`, `pipeline_recipe`, `pipeline_preview`(DB에 남기지 않음), `pipeline_run`, `sheet_info`, `sheet_pack`, `sheet_split`, `sheet_unfold` |
 | 검토 | `revision_findings`, `revision_compare`(차이 수와 차이 그림), `revision_decide` |
