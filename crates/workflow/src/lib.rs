@@ -67,4 +67,11 @@ impl Item {
             .filter(|_| !self.more)
             .map_or(Ok(()), |a| job::succeed(tx, a, output))
     }
+
+    /// 성공 대신, 사람이 볼 것을 남기고 기다린다.
+    pub fn wait(&self, tx: &Transaction<'_>, output: &JobOutput) -> Result<()> {
+        self.attempt
+            .as_ref()
+            .map_or(Ok(()), |a| job::wait(tx, a, output))
+    }
 }

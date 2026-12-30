@@ -204,8 +204,22 @@ export function useRevisionJob(
   }, [items, onSaved]);
   const item = items?.find((i) => i.state !== "succeeded");
   const failed = item?.state === "failed";
+  // 그만두었으면 처음으로 돌아가 다시 고를 수 있다.
+  const stopped = item?.state === "skipped" || item?.state === "cancelled";
+  useEffect(() => {
+    if (stopped) setJobId(null);
+  }, [stopped]);
+  const waits = item?.state === "awaiting_review" ? item : null;
   return {
     jobId,
+    /** 멈추고 사람을 기다릴 때, 보고 정할 결과. */
+    waiting:
+      waits?.output?.kind === "revision" ? waits.output.revision_id : null,
+    /** 기다리던 것을 이어서 하거나 그만둔다. */
+    decide: (go: boolean) =>
+      run(async () => {
+        if (jobId && waits) await ipc.jobDecide(jobId, go ? [] : [waits.key]);
+      }),
     working: busy || (jobId !== null && !failed),
     error: error ?? (failed ? item.error : null),
     start: (submit: () => Promise<string>) =>

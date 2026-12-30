@@ -1,7 +1,7 @@
 //! 작업 실행기. 상태는 DB에 남기므로 앱이 꺼져도 이어서 실행할 수 있다.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -20,7 +20,7 @@ use studio_core::{
     ModelNormalize, NodeState, Projection, Recipe, RenderChoice, RenderClip, RenderLook, Result,
     Revision, SheetPack, SheetSplit, ToolInfo, TurnPick, new_id,
 };
-use studio_processing::{Limits, image_memory};
+use studio_processing::{Limits, RgbaImage, image_memory};
 use studio_storage::{Library, asset, job, paid, preset, project, revision};
 
 use crate::{
@@ -766,6 +766,10 @@ impl JobSpec {
     fn labels(&self) -> Vec<String> {
         match self {
             Self::Import { units, .. } => units.iter().map(|u| u.label.clone()).collect(),
+            Self::Pipeline { inputs, recipe, .. } if recipe.before_review().is_some() => {
+                let rest = inputs.iter().map(|i| format!("{} 이어서", i.label));
+                inputs.iter().map(|i| i.label.clone()).chain(rest).collect()
+            }
             Self::Pipeline { inputs, .. }
             | Self::Ogg { inputs, .. }
             | Self::RemoveBackground { inputs, .. } => {
@@ -809,7 +813,7 @@ impl JobSpec {
             Self::Import { units, .. } => import::need(&units[index]),
             Self::Pipeline { files: Some(_), .. } => matte::need(),
             Self::Pipeline { inputs, recipe, .. } => lib
-                .read(|c| revision::get(c, &inputs[index].revision_id))
+                .read(|c| revision::get(c, &inputs[index % inputs.len()].revision_id))
                 .map_or(Amounts::memory(0), |r| {
                     let mut need = pipeline::need(lib, &r.hash, recipe.nodes.iter().map(|n| &n.op));
                     need.memory += sheet::unpack_need(lib, &r.id);
@@ -864,6 +868,38 @@ impl JobSpec {
         }
     }
 
+    /// 사람이 확인한 뒤에 할 항목이 시작하는 번호. 그 앞에 같은 수의 확인할 항목이 있다.
+    fn after_review(&self) -> Option<usize> {
+        match self {
+            Self::Pipeline { inputs, recipe, .. } => {
+                recipe.before_review().is_some().then_some(inputs.len())
+            }
+            _ => None,
+        }
+    }
+
+    /// 같은 일이면 같은 키가 나온다. 전에 한 것을 다시 쓸 수 있는 항목에만 있다.
+    fn cache_key(&self, index: usize) -> Option<String> {
+        let work = match self {
+            Self::Character(c) => c.work(index)?,
+            Self::Pipeline {
+                inputs,
+                recipe,
+                files,
+                ..
+            } if index < inputs.len() => {
+                let before = recipe.before_review()?;
+                let model = files.as_ref().map(|f| &f.sha256);
+                let from = &inputs[index].revision_id;
+                serde_json::to_string(&(from, &before.nodes, model)).ok()?
+            }
+            _ => return None,
+        };
+        // 앱이 바뀌면 같은 설정에서도 결과가 달라질 수 있다.
+        let all = format!("step-cache/1 {} {work}", env!("CARGO_PKG_VERSION"));
+        Some(blake3::hash(all.as_bytes()).to_hex().to_string())
+    }
+
     /// 항목 하나를 실행한다. 결과를 등록할 때 `item.succeed`를 같은 트랜잭션에서 부른다.
     fn run(&self, lib: &Library, services: &Services, index: usize, item: &Item) -> Result<()> {
         match self {
@@ -879,8 +915,18 @@ impl JobSpec {
                 recipe,
                 files,
             } => {
-                let id = &inputs[index].revision_id;
-                pipeline::run_order(lib, project_id, id, recipe, files.as_ref(), item).map(drop)
+                let id = &inputs[index % inputs.len()].revision_id;
+                let files = files.as_ref();
+                match recipe.before_review() {
+                    Some(before) if index < inputs.len() => {
+                        pipeline::until_review(lib, project_id, id, &before, files, item)
+                    }
+                    _ => {
+                        let whole = recipe.without_review();
+                        pipeline::run_order(lib, project_id, id, &whole, files, item)
+                    }
+                }
+                .map(drop)
             }
             Self::Export {
                 request,
@@ -1179,6 +1225,29 @@ impl Jobs {
         self.enqueue(id)
     }
 
+    /// 기다리던 항목을 `rejected`만 빼고 이어서 한다.
+    pub fn decide(&self, id: &str, rejected: &[String]) -> Result<()> {
+        self.shared.lib.write(|tx| job::decide(tx, id, rejected))?;
+        self.enqueue(id)
+    }
+
+    /// 확인을 기다리는 항목이 멈춘 곳까지 한 그림. 그림이 아니라 모델이면 없다.
+    pub fn picture(&self, id: &str, key: &str) -> Result<Option<RgbaImage>> {
+        let lib = &self.shared.lib;
+        let (graph, nodes) = lib.read(|c| Ok((job::graph(c, id)?, job::nodes(c, id)?)))?;
+        let waits = |n: &job::Node| n.key == key && n.state == NodeState::AwaitingReview;
+        let made = nodes.into_iter().find(waits).and_then(|n| n.output);
+        let Some(JobOutput::Revision { revision_id, .. }) = made else {
+            return Err(ErrorCode::InvalidState.into());
+        };
+        let before = match serde_json::from_str(&graph)? {
+            JobSpec::Pipeline { recipe, .. } => recipe.before_review(),
+            _ => None,
+        };
+        let shown = |before| pipeline::paused(lib, &revision_id, &before);
+        before.map(shown).transpose()
+    }
+
     pub fn get(&self, id: &str) -> Result<Job> {
         self.shared.lib.read(|c| job::get(c, id))
     }
@@ -1252,7 +1321,7 @@ impl Shared {
             return Ok(()); // 기다리는 동안 취소되었다.
         }
         let cancel = self.cancels().get(id).cloned().unwrap_or_default();
-        let (graph, nodes) = self
+        let (graph, mut nodes) = self
             .lib
             .read(|c| Ok((job::graph(c, id)?, job::nodes(c, id)?)))?;
         let spec: JobSpec = serde_json::from_str(&graph)?;
@@ -1291,7 +1360,15 @@ impl Shared {
             // 앞 단계의 결과로 다음 단계를 한다. 안 되면 거기서 멈추고, 다시 하면 거기서 잇는다.
             let mut state = JobState::Succeeded;
             for (at, (node, label)) in (0..).zip(nodes.into_iter().zip(spec.labels())) {
+                if node.state == NodeState::Skipped {
+                    state = JobState::Cancelled;
+                }
                 if node.state != NodeState::Pending {
+                    continue;
+                }
+                // 확인하고 그만두기로 했다.
+                if state == JobState::Cancelled {
+                    self.lib.write(|tx| job::skip(tx, &node.id))?;
                     continue;
                 }
                 let report = self.step(id, label, at, total);
@@ -1306,11 +1383,44 @@ impl Shared {
                     Some(report),
                     &mut tick,
                 )?;
+                let waits = |n: &job::Node| n.state == NodeState::AwaitingReview;
+                if self.lib.read(|c| job::nodes(c, id))?.iter().any(waits) {
+                    state = JobState::AwaitingReview;
+                }
                 if state != JobState::Succeeded {
                     break;
                 }
             }
             state
+        } else if let Some(first) = spec.after_review() {
+            let rest = nodes.split_off(first);
+            let mut go =
+                |nodes| run_items(context, &self.services, id, &spec, nodes, None, &mut tick);
+            let mut state = go(nodes)?;
+            let seen = self.lib.read(|c| job::nodes(c, id))?;
+            let mut ready = vec![];
+            for (seen, node) in seen.iter().zip(rest) {
+                match seen.state {
+                    NodeState::Succeeded => ready.push(node),
+                    NodeState::Skipped | NodeState::Failed => {
+                        self.lib.write(|tx| job::skip(tx, &node.id))?;
+                    }
+                    _ => {}
+                }
+            }
+            if state != JobState::Cancelled {
+                state = go(ready)?;
+            }
+            // 여러 번에 나눠 하므로 이번에 한 것만 보지 않고 모두 본다.
+            let now = self.lib.read(|c| job::nodes(c, id))?;
+            let any = |want| now.iter().any(|n| n.state == want);
+            match state {
+                JobState::Cancelled => state,
+                _ if any(NodeState::AwaitingReview) => JobState::AwaitingReview,
+                _ if any(NodeState::Failed) => JobState::Failed,
+                _ if any(NodeState::Succeeded) => JobState::Succeeded,
+                _ => JobState::Cancelled,
+            }
         } else {
             let report = (total == 1).then(|| self.report(id));
             run_items(context, &self.services, id, &spec, nodes, report, &mut tick)?
@@ -1360,6 +1470,29 @@ impl Shared {
     }
 }
 
+/// 전에 같은 일을 해서 만든 것이 남아 있으면 그것으로 끝낸다.
+fn reuse(lib: &Library, spec: &JobSpec, node: &job::Node) -> Result<bool> {
+    let Some(key) = spec.cache_key(node.index) else {
+        return Ok(false);
+    };
+    let kept = |made: &job::Cached| {
+        let JobOutput::Revision { revision_id, .. } = &made.output else {
+            return false;
+        };
+        let file = lib.read(|c| {
+            let r = revision::get(c, revision_id)?;
+            Ok((!asset::detail(c, &r.asset_id)?.deleted).then_some(r.hash))
+        });
+        matches!(file, Ok(Some(hash)) if lib.read_blob(&hash).is_ok())
+    };
+    let found = lib.read(|c| job::cached(c, &key))?.filter(kept);
+    lib.write(|tx| match &found {
+        Some(made) => job::reuse(tx, &node.id, made),
+        None => job::set_cache_key(tx, &node.id, &key),
+    })?;
+    Ok(found.is_some())
+}
+
 /// 서로 상관없는 항목을 상한 안에서 동시에 실행한다.
 fn run_items(
     context: Context<'_>,
@@ -1370,11 +1503,17 @@ fn run_items(
     report: Option<Report>,
     tick: &mut dyn FnMut(),
 ) -> Result<JobState> {
-    let left = nodes
-        .into_iter()
-        .filter(|n| n.state == NodeState::Pending)
-        .enumerate()
-        .collect();
+    let mut left = VecDeque::new();
+    for n in nodes {
+        if n.state != NodeState::Pending {
+            continue;
+        }
+        if reuse(context.lib, spec, &n)? {
+            tick();
+        } else {
+            left.push_back((left.len(), n));
+        }
+    }
     let turns = Arc::<Turns>::default();
     let (mut failed, mut stopped) = (false, false);
     context.scheduler.run(
@@ -1440,7 +1579,10 @@ mod tests {
         path::{Path, PathBuf},
     };
     use studio_adapters::{mock::Server, provider::Secret};
-    use studio_core::Service;
+    use studio_core::{
+        AlphaMode, Service,
+        recipe::{AlphaClean, BackgroundCut, CropTrim, Despeckle, Op, Review},
+    };
     use studio_core::{Category, ImportOutcome, JobOutput, SourceInfo, SourceOrigin};
     use studio_processing::{Rgba, RgbaImage, encode_png};
     use studio_storage::project;
@@ -1678,6 +1820,158 @@ mod tests {
         let e =
             JobSpec::pipeline(&env.lib, &env.project, &["없음".into()], recipe, None).unwrap_err();
         assert_eq!(e.code, ErrorCode::NotFound);
+    }
+
+    /// 배경을 지운 뒤에 멈추고, 이어서 둘레를 자르는 순서.
+    fn pausing(more: Vec<(&str, Op)>) -> Recipe {
+        let mut steps = vec![
+            ("cut", Op::BackgroundCut(BackgroundCut {})),
+            ("review", Op::Review(Review {})),
+        ];
+        steps.extend(more);
+        Recipe::chain(None, steps)
+    }
+    fn trim() -> (&'static str, Op) {
+        ("trim", Op::CropTrim(CropTrim {}))
+    }
+    fn states(jobs: &Jobs, id: &str) -> Vec<NodeState> {
+        let items = jobs.items(id).unwrap();
+        items.into_iter().map(|i| i.state).collect()
+    }
+
+    #[test]
+    fn tc_m17_05_a_paused_job_waits_through_a_restart_and_goes_on_when_approved() {
+        use crate::testing::Env;
+        use NodeState::{AwaitingReview, Pending, Skipped, Succeeded};
+        let mut env = Env::new();
+        let ids: Vec<_> = (0..3)
+            .map(|i| {
+                let source = Env::source(SourceOrigin::SelfMade);
+                env.import(&format!("{i}.png"), &Env::picture(i), source).1
+            })
+            .collect();
+        let before = env.count("revision");
+        let recipe = pausing(vec![trim()]);
+        let spec = JobSpec::pipeline(&env.lib, &env.project, &ids, recipe, None).unwrap();
+        let (jobs, rx) = start(&env.lib);
+        let id = jobs.submit(&spec).unwrap();
+        assert_eq!(wait(&rx).state, JobState::AwaitingReview);
+        assert_eq!(env.count("revision"), before, "아직 결과를 만들지 않는다");
+        let waiting = [[AwaitingReview; 3].as_slice(), [Pending; 3].as_slice()].concat();
+        assert_eq!(states(&jobs, &id), waiting);
+
+        // 앱을 껐다 켜도 그대로 기다린다.
+        drop(jobs);
+        env.reopen();
+        let (jobs, rx) = start(&env.lib);
+        assert_eq!(jobs.get(&id).unwrap().state, JobState::AwaitingReview);
+        assert_eq!(states(&jobs, &id), waiting);
+        assert_eq!(jobs.items(&id).unwrap()[3].label, "0.png 이어서");
+        let shown = jobs.picture(&id, "1").unwrap().unwrap();
+        assert_eq!(shown.dimensions(), (100, 160), "멈춘 곳까지 한 그림을 본다");
+        assert!(jobs.picture(&id, "4").is_err());
+
+        // 1번만 빼고 이어서 한다.
+        jobs.decide(&id, &["1".into()]).unwrap();
+        assert_eq!(wait(&rx).state, JobState::Succeeded);
+        assert_eq!(
+            states(&jobs, &id),
+            [Succeeded, Skipped, Succeeded, Succeeded, Skipped, Succeeded]
+        );
+        assert_eq!(env.count("revision"), before + 2);
+        let Some(JobOutput::Revision { revision_id, .. }) = &jobs.items(&id).unwrap()[5].output
+        else {
+            panic!("만든 것이 없다")
+        };
+        let made = env.lib.read(|c| revision::get(c, revision_id)).unwrap();
+        assert_eq!(made.parent_id.as_ref(), Some(&ids[2]));
+        let whole = Recipe::chain(
+            None,
+            vec![("cut", Op::BackgroundCut(BackgroundCut {})), trim()],
+        );
+        assert_eq!(made.recipe, Some(whole), "멈추지 않고 만든 것과 같다");
+        let e = jobs.decide(&id, &[]).unwrap_err();
+        assert_eq!(e.code, ErrorCode::InvalidState, "이미 끝났다");
+    }
+
+    #[test]
+    fn a_job_stops_when_nothing_is_approved_and_can_ask_again() {
+        use crate::testing::Env;
+        let env = Env::new();
+        let source = Env::source(SourceOrigin::SelfMade);
+        let from = env.import("a.png", &Env::picture(1), source).1;
+        let recipe = pausing(vec![trim()]);
+        let spec = JobSpec::pipeline(&env.lib, &env.project, &[from], recipe, None).unwrap();
+        let (jobs, rx) = start(&env.lib);
+        let id = jobs.submit(&spec).unwrap();
+        wait(&rx);
+        jobs.decide(&id, &["0".into()]).unwrap();
+        assert_eq!(wait(&rx).state, JobState::Cancelled);
+        assert_eq!(states(&jobs, &id), [NodeState::Skipped; 2]);
+        jobs.retry(&id).unwrap();
+        assert_eq!(wait(&rx).state, JobState::AwaitingReview);
+    }
+
+    /// 멈춘 곳 앞이 그대로면 이미 확인한 그림이다. 뒤의 단계만 고쳐 다시 할 때 또 묻지 않는다.
+    #[test]
+    fn what_was_already_approved_is_not_asked_again() {
+        use crate::testing::Env;
+        let env = Env::new();
+        let [a, b] = [1, 2].map(|i| {
+            let source = Env::source(SourceOrigin::SelfMade);
+            env.import(&format!("{i}.png"), &Env::picture(i), source).1
+        });
+        let (jobs, rx) = start(&env.lib);
+        let go = |ids: &[&String], recipe: Recipe| {
+            let ids: Vec<_> = ids.iter().map(|id| (*id).clone()).collect();
+            let spec = JobSpec::pipeline(&env.lib, &env.project, &ids, recipe, None).unwrap();
+            let id = jobs.submit(&spec).unwrap();
+            (wait(&rx).state, id)
+        };
+        let (_, id) = go(&[&a], pausing(vec![trim()]));
+        // 아직 정하지 않은 것은 다시 묻는다.
+        assert_eq!(go(&[&a], pausing(vec![])).0, JobState::AwaitingReview);
+        jobs.decide(&id, &[]).unwrap();
+        assert_eq!(wait(&rx).state, JobState::Succeeded);
+
+        let dots = ("despeckle", Op::Despeckle(Despeckle {}));
+        let (state, id) = go(&[&a, &b], pausing(vec![trim(), dots]));
+        assert_eq!(state, JobState::AwaitingReview, "새 그림만 묻는다");
+        let items = jobs.items(&id).unwrap();
+        assert!(items[0].reused);
+        use NodeState::{AwaitingReview, Pending, Succeeded};
+        let now = [Succeeded, AwaitingReview, Succeeded, Pending];
+        assert_eq!(states(&jobs, &id), now, "확인한 그림은 먼저 끝까지 한다");
+
+        // 앞의 단계를 바꾸면 다른 그림이라 다시 묻는다.
+        let clean = |threshold| {
+            let mode = AlphaMode::Binary;
+            ("alpha", Op::AlphaClean(AlphaClean { threshold, mode }))
+        };
+        let look = ("review", Op::Review(Review {}));
+        let changed = Recipe::chain(None, vec![clean(9), look, trim()]);
+        assert_eq!(go(&[&a], changed).0, JobState::AwaitingReview);
+    }
+
+    #[test]
+    fn a_picture_that_fails_before_the_pause_does_not_hold_the_others() {
+        use crate::testing::Env;
+        let env = Env::new();
+        let source = || Env::source(SourceOrigin::SelfMade);
+        let good = env.import("a.png", &Env::picture(1), source()).1;
+        let empty = encode_png(&RgbaImage::new(8, 8)).unwrap();
+        let bad = env.import("빈 그림.png", &empty, source()).1;
+        let look = ("review", Op::Review(Review {}));
+        let recipe = Recipe::chain(None, vec![trim(), look]);
+        let ids = [good, bad];
+        let spec = JobSpec::pipeline(&env.lib, &env.project, &ids, recipe, None).unwrap();
+        let (jobs, rx) = start(&env.lib);
+        let id = jobs.submit(&spec).unwrap();
+        assert_eq!(wait(&rx).state, JobState::AwaitingReview);
+        jobs.decide(&id, &[]).unwrap();
+        assert_eq!(wait(&rx).state, JobState::Failed);
+        use NodeState::{Failed, Skipped, Succeeded};
+        assert_eq!(states(&jobs, &id), [Succeeded, Failed, Succeeded, Skipped]);
     }
 
     #[test]

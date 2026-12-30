@@ -414,6 +414,9 @@ pub struct CharacterPlan {
     pub fit: Option<ModelNormalize>,
     pub items: Vec<ModelAttach>,
     pub motions: Vec<MotionChoice>,
+    /// 그리기 전에 멈추고 사람이 모델을 본다.
+    #[serde(default)]
+    pub look: bool,
     /// 면을 몇 분의 1로 줄일지.
     pub part: Option<u32>,
     /// 색과 굴곡을 구울 텍스처의 가로세로. 있으면 UV를 펼치고 굽는다.

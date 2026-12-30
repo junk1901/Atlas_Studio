@@ -109,8 +109,13 @@ export function LibraryScreen(
       );
       setDialog(null);
       clear();
+      const pauses = order.recipe.nodes.some((n) => n.type === "review");
       notify(
-        `그림 ${images.length}개를 “${order.name}” 순서로 만듭니다. 끝나면 확인하기에 모입니다.`,
+        `그림 ${images.length}개를 “${order.name}” 순서로 만듭니다. ${
+          pauses
+            ? "멈추면 “작업”에서 보고 이어서 하세요."
+            : "끝나면 확인하기에 모입니다."
+        }`,
       );
     });
   const convert = () => {

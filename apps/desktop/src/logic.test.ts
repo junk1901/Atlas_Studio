@@ -99,6 +99,7 @@ import {
   sideFrame,
   stepAt,
   stepsText,
+  stepsToAdd,
   stepText,
   suggestDot,
   tagNames,
@@ -1208,6 +1209,7 @@ describe("필요 없는 물체 빼기", () => {
       part: "1",
       texture: false,
       draw: false,
+      look: false,
       clip: null,
       looped: true,
     } as Parameters<typeof characterPlan>[0];
@@ -1235,6 +1237,18 @@ describe("필요 없는 물체 빼기", () => {
       texture: 2048,
       draw: { clip: 3, looped: true },
     });
+    // 그리기 전에 멈추는 것은 앞에서 모델을 바꿀 때만 뜻이 있다.
+    expect(all?.plan.look).toBe(false);
+    const looked = { ...none, look: true, draw: true };
+    expect(characterPlan(looked)?.plan.look).toBe(false);
+    const halved = characterPlan({ ...looked, part: "2" });
+    expect(halved?.plan.look).toBe(true);
+    expect(halved?.todo).toEqual([
+      "2분의 1로 가볍게 하기",
+      "멈추고 모델 보기",
+      "검사하기",
+      "그림 그리기",
+    ]);
     expect(all?.todo).toEqual([
       "셔츠 붙이기",
       "동작 2개 입히기",
@@ -1637,6 +1651,19 @@ describe("저장하는 작업 순서", () => {
         n.inputs.image === (i ? `${r.nodes[i - 1]?.key}.image` : "$input"),
     );
 
+  test("멈추는 곳을 한 번 넣고, 다른 단계의 자리는 그대로다", () => {
+    const paused = addStep(start, "review", 1);
+    expect(keys(paused)).toBe("cut review alpha trim scale");
+    expect(linked(paused)).toBe(true);
+    expect(stepsToAdd(paused)).not.toContain("review");
+    expect(stepsToAdd(start)).toContain("review");
+    expect(resultSize(paused)).toEqual({ width: 64, height: 64 });
+    expect(keys(addStep(paused, "outline", 5))).toBe(
+      "cut review alpha trim scale room outline",
+    );
+    expect(stepsText(paused)).toContain("배경 지우기, 멈추고 확인하기,");
+    expect(removeStep(paused, "review")).toEqual(start);
+  });
   test("누른 자리에 단계를 넣고, 옮기고, 뺀다", () => {
     expect(keys(start)).toBe("cut alpha trim scale");
     // 외곽선은 둘레를 비우는 단계와 함께 들어가고 함께 빠진다.

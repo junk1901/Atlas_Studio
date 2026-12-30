@@ -65,6 +65,9 @@ export function Home({ project, go, pick }: Screen & { pick: PickFiles }) {
       !isActive(j.state) &&
       Date.now() - j.created_at < WEEK,
   );
+  const paused = (jobs.data ?? []).filter(
+    (j) => j.project_id === project.id && j.state === "awaiting_review",
+  );
   // ponytail: 첫 쪽에서만 고른다. 팔레트만 한 쪽 가득하면 만들 것이 안 보인다.
   const raw = drafts.data?.rows.filter(makeable) ?? [];
   const waiting = review.data?.total ?? 0;
@@ -101,6 +104,21 @@ export function Home({ project, go, pick }: Screen & { pick: PickFiles }) {
             파일을 하나 가져오면 무엇을 만들 수 있는지 여기에서 알려 드립니다.
             원본 파일은 바꾸지 않습니다.
           </p>
+        </section>
+      )}
+      {paused[0] && (
+        <section className="panel flex flex-wrap items-center gap-3">
+          <h2>멈춰서 기다리는 작업 {paused.length}개</h2>
+          <span className="text-soft">
+            여기까지 한 것을 보고, 이어서 할지 정해 주세요.
+          </span>
+          <button
+            type="button"
+            className="btn btn-go ml-auto"
+            onClick={() => go({ at: "jobs", jobId: paused[0]?.id ?? null })}
+          >
+            보고 정하기
+          </button>
         </section>
       )}
       {failed[0] && (

@@ -240,6 +240,37 @@ pub fn succeed(db: &Connection, a: &Attempt, output: &JobOutput) -> Result<()> {
     end(db, a, NodeState::Succeeded, "succeeded", None)
 }
 
+/// 사람이 보고 정할 것을 남기고 기다린다.
+pub fn wait(db: &Connection, a: &Attempt, output: &JobOutput) -> Result<()> {
+    succeed(db, a, output)?;
+    db.execute(
+        "UPDATE node_run SET state = 'awaiting_review' WHERE id = ?1",
+        [&a.node_id],
+    )?;
+    Ok(())
+}
+
+/// 기다리던 항목을 `rejected`만 빼고 모두 이어서 하게 하고, 작업을 다시 대기 상태로 돌린다.
+pub fn decide(db: &Connection, id: &str, rejected: &[String]) -> Result<()> {
+    if !move_state(db, id, JobState::AwaitingReview, JobState::Queued)? {
+        let now = get(db, id)?.state;
+        return Err(AppError::new(ErrorCode::InvalidState).with_detail(now.as_str()));
+    }
+    for n in nodes(db, id)? {
+        if n.state == NodeState::AwaitingReview {
+            let to = match rejected.contains(&n.key) {
+                true => NodeState::Skipped,
+                false => NodeState::Succeeded,
+            };
+            db.execute(
+                "UPDATE node_run SET state = ?2 WHERE id = ?1",
+                [&n.id, to.as_str()],
+            )?;
+        }
+    }
+    Ok(())
+}
+
 pub fn fail(db: &Connection, a: &Attempt, error: &AppError) -> Result<()> {
     if error.code == ErrorCode::Cancelled {
         end(db, a, NodeState::Cancelled, "cancelled", Some(error))

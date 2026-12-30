@@ -130,6 +130,7 @@ pub fn run_op(
 ) -> Result<RgbaImage> {
     Ok(match op {
         Op::BackgroundCut(_) => cut_background(im)?,
+        Op::Review(_) => im.clone(),
         Op::AlphaClean(p) => pixel::clean_alpha(im, p.threshold, p.mode),
         Op::PixelSnap(p) => pixel_snap(im, p.cell)?,
         Op::CropTrim(_) => {

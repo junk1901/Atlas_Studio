@@ -13,6 +13,10 @@ export type CharacterPlan = {
  */
 fit: ModelNormalize | null, items: Array<ModelAttach>, motions: Array<MotionChoice>, 
 /**
+ * 그리기 전에 멈추고 사람이 모델을 본다.
+ */
+look: boolean, 
+/**
  * 면을 몇 분의 1로 줄일지.
  */
 part: number | null, 

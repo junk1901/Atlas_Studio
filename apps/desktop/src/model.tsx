@@ -483,6 +483,11 @@ export function AttachPanel(props: {
   );
 }
 
+/** 정할 것이 생기면 아래에 가려지지 않게 한다. */
+function reveal(el: HTMLElement | null) {
+  el?.scrollIntoView({ block: "nearest" });
+}
+
 /** 물건을 붙이고 동작을 입혀 그리는 일까지, 고른 것을 한 번에 이어서 한다. */
 export function CharacterPanel(props: {
   project: Project;
@@ -505,6 +510,7 @@ export function CharacterPanel(props: {
   const [part, setPart] = useState("1");
   const [texture, setTexture] = useState(false);
   const [wantsDraw, setDraw] = useState(true);
+  const [look, setLook] = useState(false);
   const [looped, setLooped] = useState(true);
   const blender = useBlender();
   const preset = useProjectPreset(project);
@@ -522,6 +528,7 @@ export function CharacterPanel(props: {
     part,
     texture,
     draw,
+    look,
     clip: props.clip,
     looped,
   });
@@ -548,7 +555,33 @@ export function CharacterPanel(props: {
         고른 것을 차례로 이어서 하고, 단계마다 결과를 따로 남깁니다. 붙일 자리나
         크기를 바꾸려면 아래의 다른 칸에서 하나씩 하세요.
       </p>
-      {job.working ? (
+      {job.waiting ? (
+        <div className="space-y-2" ref={reveal}>
+          <p className="text-ink">
+            그릴 모델이 준비됐습니다. 돌려 보고, 이대로 그릴지 정해 주세요.
+          </p>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              className="btn btn-go"
+              onClick={() => job.decide(true)}
+            >
+              이대로 그리기
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => job.decide(false)}
+            >
+              그만두기
+            </button>
+          </div>
+          <p className="text-soft">
+            그만둬도 만든 모델은 남습니다. 고쳐서 다시 하면 바뀐 단계부터
+            합니다.
+          </p>
+        </div>
+      ) : job.working ? (
         <div className="space-y-1">
           <p>{orderText(progress)}</p>
           <Progress
@@ -609,6 +642,11 @@ export function CharacterPanel(props: {
               주세요.
             </p>
           )}
+          {draw && order?.changes && (
+            <CheckBox checked={look} onChange={setLook}>
+              그리기 전에 멈추고 모델 보기
+            </CheckBox>
+          )}
           {draw && moving && (
             <CheckBox checked={looped} onChange={setLooped}>
               걷기처럼 끝과 처음이 이어지는 동작입니다
@@ -633,19 +671,21 @@ export function CharacterPanel(props: {
       {!job.working && order && (
         <p className="text-ink">할 일: {order.todo.join(" → ")}</p>
       )}
-      <button
-        type="button"
-        className="btn btn-go"
-        disabled={job.working || stuck || heavy || !order}
-        onClick={() =>
-          order &&
-          job.start(() =>
-            ipc.characterMake(project.id, revision.id, order.plan),
-          )
-        }
-      >
-        {job.working ? "이어서 하는 중" : "한 번에 하기"}
-      </button>
+      {!job.waiting && (
+        <button
+          type="button"
+          className="btn btn-go"
+          disabled={job.working || stuck || heavy || !order}
+          onClick={() =>
+            order &&
+            job.start(() =>
+              ipc.characterMake(project.id, revision.id, order.plan),
+            )
+          }
+        >
+          {job.working ? "이어서 하는 중" : "한 번에 하기"}
+        </button>
+      )}
     </section>
   );
 }
