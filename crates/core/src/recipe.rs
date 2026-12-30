@@ -120,9 +120,11 @@ params! {
     /// 폭이다. `duration_ms`는 시간이 없는 그림 한 장을 보여 줄 시간이다.
     SheetPack { columns: Option<u32>, margin: u32, spacing: u32, extrude: u32, max_side: u32,
         duration_ms: u32 }
-    /// 시트를 같은 크기의 칸으로 나눈다. `rows`가 있으면 줄마다 동작과 방향의 이름을 붙인다.
+    /// 시트를 같은 크기의 칸으로 나눈다. `rows`가 있으면 줄마다 동작과 방향의 이름을 붙인다. `tiles`면 타일셋이라,
+    /// 한 칸이 안 되는 끝은 빼고 나눈다.
     SheetSplit {
         width: u32, height: u32, margin: u32, spacing: u32, duration_ms: u32, rows: Vec<SheetRow>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")] #[ts(as = "Option<bool>", optional)] tiles: bool,
     }
     /// 움직이는 그림의 모든 프레임을 시트로 펼친다. 시간은 파일에 적힌 대로 쓴다.
     SheetUnfold {}

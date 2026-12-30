@@ -5,11 +5,72 @@
 
 use std::fmt::Write;
 
-use crate::engine::{PIXEL_ART, Sprite, animations, clean, shown_ms};
+use crate::{
+    engine::{PIXEL_ART, Sprite, animations, clean, shown_ms},
+    tiles::Tileset,
+};
 
 /// 따옴표로 묶은 글자.
 fn quoted(text: &str) -> String {
     format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// 장면의 물체 이름.
+fn node(sprite: &Sprite<'_>) -> String {
+    let banned = ['.', ':', '@', '/', '"', '%'];
+    quoted(&clean(sprite.name, &banned, "그림"))
+}
+
+/// 타일셋(`.tres`). 빈 칸은 넣지 않는다.
+pub fn tileset(sprite: &Sprite<'_>, set: &Tileset) -> String {
+    let g = set.grid;
+    let (w, h) = g.tile;
+    let cells = set
+        .filled
+        .iter()
+        .zip(0_u32..)
+        .filter(|(filled, _)| **filled);
+    let cells: String = cells
+        .map(|(_, i)| format!("{}:{}/0 = 0\n", i % g.columns, i / g.columns))
+        .collect();
+    format!(
+        "[gd_resource type=\"TileSet\" format=3]
+
+[ext_resource type=\"Texture2D\" path={image} id=\"1\"]
+
+[sub_resource type=\"TileSetAtlasSource\" id=\"tiles\"]
+texture = ExtResource(\"1\")
+margins = Vector2i({m}, {m})
+separation = Vector2i({s}, {s})
+texture_region_size = Vector2i({w}, {h})
+{cells}
+[resource]
+tile_size = Vector2i({w}, {h})
+sources/0 = SubResource(\"tiles\")
+",
+        image = quoted(sprite.image),
+        m = g.margin,
+        s = g.spacing,
+    )
+}
+
+/// 타일셋을 골라 둔 `TileMapLayer`. 끌어다 놓고 바로 칠할 수 있다. `file`은 옆에 있는 타일셋의 이름이다.
+pub fn tile_layer(sprite: &Sprite<'_>, file: &str) -> String {
+    let sharp = match sprite.side <= PIXEL_ART {
+        true => "texture_filter = 1\n",
+        false => "",
+    };
+    format!(
+        "[gd_scene format=3]
+
+[ext_resource type=\"TileSet\" path={} id=\"1\"]
+
+[node name={} type=\"TileMapLayer\"]
+{sharp}tile_set = ExtResource(\"1\")
+",
+        quoted(file),
+        node(sprite)
+    )
 }
 
 /// 여러 장이면 `AnimatedSprite2D`, 한 장이면 `Sprite2D`인 장면을 만든다.
@@ -76,8 +137,7 @@ fn write_scene(out: &mut String, sprite: &Sprite<'_>) -> std::fmt::Result {
         Some(_) => "AnimatedSprite2D",
         None => "Sprite2D",
     };
-    let name = clean(sprite.name, &['.', ':', '@', '/', '"', '%'], "그림");
-    writeln!(out, "\n[node name={} type=\"{kind}\"]", quoted(&name))?;
+    writeln!(out, "\n[node name={} type=\"{kind}\"]", node(sprite))?;
     if sprite.side <= PIXEL_ART {
         writeln!(out, "texture_filter = 1")?;
     }
@@ -146,6 +206,7 @@ mod tests {
                 sheet: Some(meta),
                 anchor: Some((16, 44)),
                 looped: false,
+                tiles: None,
             })
         };
         let text = made(&meta);
@@ -174,6 +235,7 @@ mod tests {
             sheet: None,
             anchor: None,
             looped: true,
+            tiles: None,
         });
         let end = "\n[node name=\"성\" type=\"Sprite2D\"]\ntexture = ExtResource(\"1\")\n";
         assert!(text.ends_with(end), "큰 그림은 부드럽게 둔다: {text}");

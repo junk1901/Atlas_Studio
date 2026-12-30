@@ -15,7 +15,7 @@ use studio_processing::{
 };
 use studio_storage::{Library, Source, Stored, asset, project, revision, rusqlite::Transaction};
 
-use crate::{Item, jobs::PipelineInput, pipeline, scheduler::Amounts};
+use crate::{Item, jobs::PipelineInput, pipeline, scheduler::Amounts, tiles};
 
 /// 시트의 프레임 정보. 시트가 아니면 없다.
 pub fn meta(lib: &Library, revision_id: &str) -> Result<Option<SheetMeta>> {
@@ -221,7 +221,14 @@ pub fn pack(
         .read(|c| project::get(c, project_id))?
         .preset_revision_id;
     let images: Vec<_> = frames.iter().map(|f| &f.image).collect();
+    // 새 에셋은 첫 재료의 종류를 따른다. 타일은 규격의 크기와 다른 것이 보통이다.
+    let first = &inputs[0].revision_id;
+    let tile = lib
+        .read(|c| asset::label(c, &revision::get(c, first)?.asset_id))?
+        .1
+        == Category::Tile;
     let findings = match &preset {
+        Some(id) if tile => tiles::check(lib, &images, id)?,
         Some(id) => pipeline::check_frames(lib, &images, id)?,
         None => vec![],
     };
@@ -424,10 +431,18 @@ pub(crate) fn attach_masked(
     let preset = lib
         .read(|c| project::get(c, project_id))?
         .preset_revision_id;
-    let findings = match &preset {
+    let tile = match &op {
+        Op::SheetSplit(split) if split.tiles => Some(split),
+        _ => None,
+    };
+    let mut findings = match &preset {
+        Some(id) if tile.is_some() => tiles::check(lib, frames, id)?,
         Some(id) => pipeline::check_frames(lib, frames, id)?,
         None => vec![],
     };
+    if let (Some(split), Some(meta)) = (tile, meta) {
+        findings.extend(studio_processing::tiles::check(image, meta, split));
+    }
     let recipe = Recipe::single("sheet", op, preset);
     let made = Made {
         image,
@@ -531,6 +546,7 @@ mod tests {
             spacing: 0,
             duration_ms: 80,
             rows,
+            tiles: false,
         }
     }
 
@@ -858,6 +874,7 @@ mod tests {
             project_id: env.project.clone(),
             target_dir: out.to_string_lossy().into_owned(),
             engine,
+            maps: Default::default(),
             usage: ExportUsage::Commercial,
             items: vec![],
         };

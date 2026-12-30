@@ -17,6 +17,7 @@ import {
   OUTCOME,
   onlyMade,
 } from "./logic";
+import { isMap } from "./map";
 import { EMPTY_SOURCE, SourceFields } from "./source";
 import { CheckBox, Choice, ErrorBox } from "./ui";
 
@@ -233,7 +234,13 @@ function Note({ item, go }: { item: JobItem; go: Screen["go"] }) {
   const said =
     r.outcome === "duplicate"
       ? "내용이 같은 에셋이 이미 있습니다."
-      : [...r.warnings, ...(r.error ? [r.error] : [])].map(notice).join(". ");
+      : [
+          ...r.warnings,
+          // 맵은 그리지 않을 뿐, 든 것은 에셋 화면에서 보여 준다.
+          ...(r.error && !isMap(r.format) ? [r.error] : []),
+        ]
+          .map(notice)
+          .join(". ");
   return (
     <>
       {said}{" "}

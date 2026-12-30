@@ -20,7 +20,7 @@ use crate::{
     Item,
     matte::{self, ModelFiles},
     scheduler::Amounts,
-    sheet,
+    sheet, tiles,
 };
 
 /// 단계를 보여 주는 그림의 긴 변. 화면에서 반으로 나눈 자리에 놓는다.
@@ -56,10 +56,16 @@ pub fn check_frames(
     preset_revision_id: &str,
 ) -> Result<Vec<Finding>> {
     let spec = lib.read(|c| preset::get(c, preset_revision_id))?.spec;
-    check_spec(lib, images, &spec)
+    check_spec(lib, images, &spec, false)
 }
 
-fn check_spec(lib: &Library, images: &[&RgbaImage], spec: &StylePreset) -> Result<Vec<Finding>> {
+/// `gaps`면 빈 프레임을 건너뛴다. 모두 비었을 때만 알린다.
+pub(crate) fn check_spec(
+    lib: &Library,
+    images: &[&RgbaImage],
+    spec: &StylePreset,
+    gaps: bool,
+) -> Result<Vec<Finding>> {
     let palette = spec
         .palette_revision_id
         .as_deref()
@@ -67,13 +73,19 @@ fn check_spec(lib: &Library, images: &[&RgbaImage], spec: &StylePreset) -> Resul
         .transpose()?;
     Ok(guard(ErrorCode::Internal, || {
         let mut found: Vec<Finding> = vec![];
+        let empty = |im: &RgbaImage| im.pixels().all(|p| p.0[3] == 0);
+        let skip = gaps && !images.iter().all(|im| empty(im));
         for (frame, image) in images.iter().enumerate() {
+            if skip && empty(image) {
+                continue;
+            }
             for mut f in check_image(image, spec, palette.as_deref()) {
                 if found.iter().any(|old| old.rule_id == f.rule_id) {
                     continue;
                 }
                 if images.len() > 1 {
-                    f.message = format!("{}번 프레임: {}", frame + 1, f.message);
+                    let what = if gaps { "타일" } else { "프레임" };
+                    f.message = format!("{}번 {what}: {}", frame + 1, f.message);
                     // 위치는 프레임 안의 자리라 시트에서 바로 찾아갈 수 없다.
                     f.evidence = json!({ "frame": frame, "in_frame": f.evidence });
                 }
@@ -202,6 +214,8 @@ pub fn preview(
         .map(|f| std::mem::take(&mut f.image))
         .collect();
     let mut made = run_frames(recipe, images, &palettes, cancel)?;
+    let asset_id = lib.read(|c| revision::get(c, revision_id))?.asset_id;
+    let grid = tiles::grid(lib, &asset_id, meta.as_ref())?;
     let findings = match &recipe.preset_revision_id {
         Some(id) => {
             let mut spec = lib.read(|c| preset::get(c, id))?.spec;
@@ -210,7 +224,7 @@ pub fn preview(
                 (spec.canvas.width, spec.canvas.height) = made[0].dimensions();
                 spec.pixel_size = dot;
             }
-            check_spec(lib, &made.iter().collect::<Vec<_>>(), &spec)?
+            check_spec(lib, &made.iter().collect::<Vec<_>>(), &spec, grid.is_some())?
         }
         None => vec![],
     };
@@ -224,11 +238,12 @@ pub fn preview(
     for (frame, image) in frames.iter_mut().zip(made) {
         frame.image = image;
     }
-    let (image, meta) = atlas::pack(
-        &frames,
-        &meta.tags,
-        &sheet::regular(meta.frames.len() as u32, &meta.tags),
-    )?;
+    let mut layout = sheet::regular(meta.frames.len() as u32, &meta.tags);
+    if let Some(grid) = grid {
+        // 타일의 번호는 맵이 가리키는 값이라 줄을 바꾸면 안 된다.
+        layout.columns = Some(grid.columns);
+    }
+    let (image, meta) = atlas::pack(&frames, &meta.tags, &layout)?;
     Ok(Preview {
         image,
         sheet: Some(meta),

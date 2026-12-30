@@ -2,6 +2,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { AssetRow } from "./bindings/AssetRow";
+import type { Category } from "./bindings/Category";
 import type { Project } from "./bindings/Project";
 import type { RenderLook } from "./bindings/RenderLook";
 import type { Revision } from "./bindings/Revision";
@@ -17,6 +18,7 @@ import {
   sequenceNotes,
   squareColumns,
   tagNames,
+  tileGrid,
 } from "./logic";
 import {
   Choice,
@@ -141,25 +143,29 @@ export const useSheet = (revisionId: string | null) =>
 /** 시트에 든 프레임과 구간. 시트가 아니면 나누는 버튼만 보인다. */
 export function SheetPanel(props: {
   project: Project;
+  category: Category;
   revision: Revision;
   onSaved: (revisionId: string) => void;
 }) {
-  const { project, revision, onSaved } = props;
+  const { project, category, revision, onSaved } = props;
+  const tiles = category === "tile";
   const [cutting, setCutting] = useState(false);
   const sheet = useSheet(revision.id);
   const unfold = useRevisionJob(onSaved);
   const meta = sheet.data;
   const first = meta?.frames[0];
+  const Cutter = tiles ? TileDialog : SplitDialog;
   return (
     <section className="panel space-y-2">
-      <h2>프레임</h2>
+      <h2>{tiles ? "타일" : "프레임"}</h2>
       {meta && first ? (
         <>
           <p>
             {meta.frames.length}개
             {meta.frames.every(
               (f) => f.width === first.width && f.height === first.height,
-            ) && `, 한 프레임 ${first.width} × ${first.height}`}
+            ) &&
+              `, ${tiles ? "타일 하나" : "한 프레임"} ${first.width} × ${first.height}`}
           </p>
           <ul>
             {meta.tags.map((t) => (
@@ -185,16 +191,20 @@ export function SheetPanel(props: {
           </button>
         </>
       ) : (
-        <p>그림 한 장입니다. 시트라면 프레임으로 나눌 수 있습니다.</p>
+        <p>
+          {tiles
+            ? "타일 여러 개가 한 장에 있으면 타일로 나누세요. 게임 엔진에서 타일을 골라 맵을 칠할 수 있습니다."
+            : "그림 한 장입니다. 시트라면 프레임으로 나눌 수 있습니다. 맵에 쓸 타일이면 “정보와 출처”에서 종류를 타일로 먼저 바꾸세요."}
+        </p>
       )}
       <ErrorBox error={sheet.error} />
       {!revision.animated && (
         <button type="button" className="btn" onClick={() => setCutting(true)}>
-          {meta ? "다시 나누기" : "프레임으로 나누기"}
+          {meta ? "다시 나누기" : tiles ? "타일로 나누기" : "프레임으로 나누기"}
         </button>
       )}
       {cutting && (
-        <SplitDialog
+        <Cutter
           project={project}
           revision={revision}
           onClose={() => setCutting(false)}
@@ -497,6 +507,124 @@ export function Player(props: {
     </section>
   );
 }
+
+/** 그림을 타일로 나눈다. 칸이 그림과 맞는지 그림 위에 그려 보여 준다. */
+export function TileDialog(props: {
+  project: Project;
+  revision: Revision;
+  onClose: () => void;
+  onSaved: (revisionId: string) => void;
+}) {
+  const { project, revision, onSaved } = props;
+  const [w, h] = [revision.width ?? 1, revision.height ?? 1];
+  // 한 게임의 타일은 크기가 같으므로 지난번에 쓴 것에서 시작한다.
+  const memory = `tile:${project.id}`;
+  const [cell, setCell] = useState<typeof TILE>(() => ({
+    ...TILE,
+    ...JSON.parse(localStorage.getItem(memory) ?? "{}"),
+  }));
+  const { working, error, start } = useRevisionJob(onSaved);
+  const grid = tileGrid(w, h, cell);
+  const number = (label: string, key: keyof typeof cell) => (
+    <TextField
+      label={label}
+      type="number"
+      value={String(cell[key])}
+      onChange={(s) => setCell({ ...cell, [key]: count(s) })}
+    />
+  );
+  const step = [cell.width + cell.spacing, cell.height + cell.spacing] as const;
+  const rest = [
+    grid?.right && `오른쪽 ${grid.right}픽셀`,
+    grid?.bottom && `아래 ${grid.bottom}픽셀`,
+  ].filter(Boolean);
+  return (
+    <Dialog title="타일로 나누기" onClose={props.onClose}>
+      <div className="space-y-4">
+        <p>
+          선이 타일의 가장자리에 꼭 맞게 크기를 적으세요. 그림은 바뀌지
+          않습니다.
+        </p>
+        <svg
+          viewBox={`0 0 ${w} ${h}`}
+          className="checker mx-auto max-h-72 w-full"
+          role="img"
+          aria-label="타일로 나눈 모습"
+        >
+          <image
+            href={thumbUrl(revision.id, "full")}
+            width={w}
+            height={h}
+            className="pixels"
+          />
+          {grid && (
+            <>
+              <pattern
+                id="tiles"
+                patternUnits="userSpaceOnUse"
+                x={cell.margin}
+                y={cell.margin}
+                width={step[0]}
+                height={step[1]}
+              >
+                <rect
+                  width={cell.width}
+                  height={cell.height}
+                  className="fill-none stroke-key"
+                  strokeWidth={Math.max(w, h) / 400}
+                />
+              </pattern>
+              <rect
+                x={cell.margin}
+                y={cell.margin}
+                width={grid.columns * step[0] - cell.spacing}
+                height={grid.lines * step[1] - cell.spacing}
+                fill="url(#tiles)"
+              />
+            </>
+          )}
+        </svg>
+        <div className="grid grid-cols-2 gap-3">
+          {number("타일 너비", "width")}
+          {number("타일 높이", "height")}
+          {number("그림 둘레의 여백", "margin")}
+          {number("타일 사이 간격", "spacing")}
+        </div>
+        <p className={grid ? "" : "text-bad"}>
+          {grid
+            ? `타일 ${grid.columns * grid.lines}개로 나눕니다. 한 줄에 ${grid.columns}개씩 ${grid.lines}줄입니다.`
+            : "타일이 그림보다 큽니다."}
+          {rest.length > 0 && (
+            <span className="block text-warn">
+              {rest.join(", ")}이 남아 뺍니다. 크기가 맞는지 다시 보세요.
+            </span>
+          )}
+        </p>
+        <ErrorBox error={error} />
+        <button
+          type="button"
+          className="btn btn-go"
+          disabled={working || !grid}
+          onClick={() => {
+            localStorage.setItem(memory, JSON.stringify(cell));
+            start(() =>
+              ipc.sheetSplit(project.id, revision.id, {
+                ...cell,
+                duration_ms: 100,
+                rows: [],
+                tiles: true,
+              }),
+            );
+          }}
+        >
+          나누기
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+/** 도트 게임에서 가장 흔한 크기. */
+const TILE = { width: 16, height: 16, margin: 0, spacing: 0 };
 
 function SplitDialog(props: {
   project: Project;

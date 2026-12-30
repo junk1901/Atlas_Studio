@@ -2199,6 +2199,7 @@ mod tests {
             project_id: env.project.clone(),
             target_dir: env.dir.path().to_string_lossy().into_owned(),
             engine: studio_core::ExportEngine::Generic,
+            maps: Default::default(),
             usage: ExportUsage::Commercial,
             items: vec![studio_core::ExportItemRequest {
                 revision_id: id,

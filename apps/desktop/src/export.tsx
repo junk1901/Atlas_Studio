@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { Screen } from "./app";
 import type { ExportEngine } from "./bindings/ExportEngine";
 import type { ExportUsage } from "./bindings/ExportUsage";
+import type { MapEditor } from "./bindings/MapEditor";
 import type { Picked } from "./bindings/Picked";
 import type { Rights } from "./bindings/Rights";
 import { client, NO_FILTER, useAction, useAssets, useItems } from "./data";
@@ -30,6 +31,26 @@ const PICTURE_ABOUT: Record<ExportEngine, string> = {
     "그림마다 Unity 설정을, 움직이는 그림에는 프리팹을 함께 둡니다. 폴더째 Unity의 Assets 폴더에 넣고 프리팹이나 PNG를 장면에 끌어다 놓으면 바로 쓸 수 있습니다.",
   unreal: "그림은 PNG로 나갑니다. 동작은 Unreal에서 직접 나눠야 합니다.",
   generic: "그림은 PNG로, 움직이는 그림의 정보는 JSON으로 나갑니다.",
+};
+/** 타일셋을 내보낼 때의 안내. */
+const TILE_ABOUT: Record<ExportEngine, string> = {
+  godot:
+    "타일에는 바로 칠할 수 있는 장면 파일(.tscn)을 함께 둡니다. 장면에 끌어다 놓고 화면 아래의 타일맵 칸에서 타일을 골라 칠하세요.",
+  unity:
+    "타일 그림은 폴더째 Assets에 넣고 Tile Palette 창에 끌어다 놓으면 바로 칠할 수 있습니다. 캐릭터가 타일보다 너무 작으면 캐릭터 그림의 Pixels Per Unit을 타일 너비와 같게 바꾸세요.",
+  unreal: "타일 그림은 PNG로 나갑니다. Unreal에서 직접 나눠야 합니다.",
+  generic: "타일 그림은 PNG로, 타일의 자리는 JSON으로 나갑니다.",
+};
+const MAPS: Record<MapEditor, string> = {
+  engine: "게임 엔진 안에서 (쉬움)",
+  tiled: "Tiled",
+  ldtk: "LDtk",
+};
+const MAPS_ABOUT: Record<MapEditor, string> = {
+  engine: "따로 깔 것이 없습니다.",
+  tiled:
+    "Tiled에서 여는 타일셋 파일(.tsx)도 함께 둡니다. 다 그린 맵을 게임에 넣으려면 엔진에 Tiled용 추가 기능을 깔아야 합니다.",
+  ldtk: "LDtk에서 여는 프로젝트 파일(.ldtk)도 함께 둡니다. 다 그린 맵을 게임에 넣으려면 엔진에 LDtk용 추가 기능을 깔아야 합니다.",
 };
 /** 모델을 내보낼 때의 안내. */
 const MODEL_ABOUT: Record<ExportEngine, string> = {
@@ -71,6 +92,11 @@ export function ExportScreen(
     const kept = localStorage.getItem(engineMemory);
     return kept !== null && kept in ENGINE ? (kept as ExportEngine) : "godot";
   });
+  const mapsMemory = `maps:${project.id}`;
+  const [maps, setMaps] = useState<MapEditor>(() => {
+    const kept = localStorage.getItem(mapsMemory);
+    return kept !== null && kept in MAPS ? (kept as MapEditor) : "engine";
+  });
   /** 출처를 고칠 에셋. */
   const [fixing, setFixing] = useState<string[] | null>(null);
   const [off, setOff] = useState<Set<string>>(new Set());
@@ -82,12 +108,12 @@ export function ExportScreen(
   const { busy, error, run } = useAction();
 
   const planOf = (items: { revision_id: string; path: string | null }[]) => ({
-    queryKey: ["export", project.id, folder?.token, usage, engine, items],
+    queryKey: ["export", project.id, folder?.token, usage, engine, maps, items],
     queryFn: () =>
       ipc.exportPlan({
         projectId: project.id,
         folder: folder?.token ?? "",
-        choice: { usage, engine, items },
+        choice: { usage, engine, maps, items },
       }),
     placeholderData: keepPreviousData,
     // 대상 폴더는 앱 밖에서도 바뀌므로 볼 때마다 다시 확인한다.
@@ -101,7 +127,9 @@ export function ExportScreen(
   const chosen = rows.filter((r) => !off.has(r.revision_id));
   const isModel = (path: string) => path.toLowerCase().endsWith(".glb");
   const about = [
-    rows.some((r) => r.path.endsWith(".png")) && PICTURE_ABOUT[engine],
+    rows.some((r) => r.path.endsWith(".png") && !r.tile) &&
+      PICTURE_ABOUT[engine],
+    rows.some((r) => r.tile) && TILE_ABOUT[engine],
     rows.some((r) => isModel(r.path)) && MODEL_ABOUT[engine],
   ].filter(Boolean);
   const items = chosen.map((r) => ({
@@ -143,7 +171,7 @@ export function ExportScreen(
         await ipc.exportRun({
           projectId: project.id,
           folder: folder.token,
-          choice: { usage, engine, items },
+          choice: { usage, engine, maps, items },
           planHash: plan.plan_hash,
           overwrite: conflicts.length > 0,
         }),
@@ -211,6 +239,22 @@ export function ExportScreen(
             }}
           />
           <p className="text-soft">{about.join(" ")}</p>
+        </div>
+      )}
+      {rows.some((r) => r.tile) && (
+        <div className="space-y-2">
+          <Choice
+            inline
+            label="맵을 그릴 곳"
+            value={maps}
+            options={MAPS}
+            onChange={(next) => {
+              localStorage.setItem(mapsMemory, next);
+              setMaps(next);
+              setJobId(null);
+            }}
+          />
+          <p className="text-soft">{MAPS_ABOUT[maps]}</p>
         </div>
       )}
       <ErrorBox
@@ -311,7 +355,27 @@ export function ExportScreen(
                         setJobId(null);
                       }}
                     />
-                    {now && now.engine_paths.length > 0 && (
+                    {now?.tile && (
+                      <span className="block text-soft">
+                        타일 하나 {now.tile[0]} × {now.tile[1]}
+                        {now.engine_paths.length > 0 &&
+                          `, 함께 두는 파일: ${ends(now.engine_paths)}`}
+                        {now.kept_paths.length > 0 && (
+                          <span className="block">
+                            이미 있는 {ends(now.kept_paths)} 파일은 그 안에 만든
+                            것이 지워지지 않게 그대로 둡니다. 타일 크기를
+                            바꿨다면 그 파일을 지우고 다시 내보내세요.
+                          </span>
+                        )}
+                        {maps === "ldtk" && now.tile[0] !== now.tile[1] && (
+                          <span className="block text-warn">
+                            LDtk는 정사각형 타일만 써서 .ldtk 파일은 만들지
+                            않습니다.
+                          </span>
+                        )}
+                      </span>
+                    )}
+                    {now && !now.tile && now.engine_paths.length > 0 && (
                       <span className="block text-soft">
                         {engine === "godot"
                           ? "Godot 장면 파일도 함께 둡니다."
@@ -386,6 +450,10 @@ export function ExportScreen(
     </div>
   );
 }
+
+/** 파일 이름의 끝만 모은다. */
+const ends = (paths: string[]) =>
+  paths.map((p) => p.slice(p.lastIndexOf("."))).join(", ");
 
 /** 권리가 막힌 까닭이 된 에셋. 다른 에셋에서 만든 것이면 그 원본이다. */
 const sourcesOf = (rows: { rights: Rights }[]) => [

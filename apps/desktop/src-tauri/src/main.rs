@@ -153,6 +153,7 @@ fn main() {
             commands::pipeline_preview,
             commands::pipeline_run,
             commands::sheet_info,
+            commands::map_info,
             commands::sheet_pack,
             commands::sheet_split,
             commands::sheet_unfold,

@@ -268,6 +268,7 @@ pub fn export_shared(env: &Env, made: &Revision) -> (serde_json::Value, PathBuf)
         project_id: env.project.clone(),
         target_dir: out.to_string_lossy().into_owned(),
         engine: studio_core::ExportEngine::Generic,
+        maps: Default::default(),
         usage: ExportUsage::Commercial,
         items: vec![ExportItemRequest {
             revision_id: made.id.clone(),

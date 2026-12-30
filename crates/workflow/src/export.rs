@@ -16,12 +16,17 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use studio_core::{
     Anchor, AppError, ErrorCode, ExportEngine, ExportItemRequest, ExportPlan, ExportPlanItem,
-    ExportRequest, ExportUsage, JobOutput, Notice, RenderLook, Result, Revision, RevisionState,
-    RightsState, SheetMeta, new_id,
+    ExportRequest, ExportUsage, JobOutput, MapEditor, Notice, RenderLook, Result, Revision,
+    RevisionState, RightsState, SheetMeta, new_id,
     path::{WORK_PREFIX, check_relative, safe_file_name},
     recipe::Op,
 };
-use studio_processing::{atlas::AseSheet, encode_png, engine, godot, mesh, unity};
+use studio_processing::{
+    atlas::AseSheet,
+    encode_png, engine, godot, mesh,
+    tiles::{self, Grid},
+    unity,
+};
 use studio_storage::{
     Library, Source, asset, export, preset, project, revision, rusqlite::Connection,
 };
@@ -30,6 +35,8 @@ use crate::{Item, license::rights_in, pipeline::load_image, sheet};
 
 pub const MANIFEST: &str = "asset-studio-manifest.json";
 pub const NOTICES: &str = "third-party-notices.txt";
+/// 타일셋과 함께 두는 파일의 이름 끝. 엔진과 맵 편집기가 이 파일에 사람이 한 일을 저장한다.
+const TILE_FILES: [&str; 4] = [".tres", ".tscn", ".tsx", ".ldtk"];
 const MOVES: &str = "moves.json";
 
 fn path_error(detail: impl ToString) -> AppError {
@@ -47,12 +54,17 @@ pub fn plan(lib: &Library, request: &ExportRequest) -> Result<ExportPlan> {
             i.map_paths = maps.iter().map(|m| map_path(i, m)).collect();
         }
     }
-    if matches!(request.engine, ExportEngine::Godot | ExportEngine::Unity) {
-        for i in items.iter_mut().filter(|i| ends(&i.path, ".png")) {
-            let sprite = sprite(lib, &load(lib, &i.revision_id)?, &request.project_id)?;
-            let suffixes = sprite.engine_files(request.engine);
-            let own = suffixes.map(|s| format!("{}{s}", stem(&i.path)));
-            i.engine_paths = own.collect();
+    for i in items.iter_mut().filter(|i| ends(&i.path, ".png")) {
+        let sprite = sprite(lib, &load(lib, &i.revision_id)?, &request.project_id)?;
+        i.tile = sprite.tiles.map(|g| g.tile);
+        for suffix in sprite.engine_files(request.engine, request.maps) {
+            let path = format!("{}{suffix}", stem(&i.path));
+            // 타일셋에는 사람이 충돌이나 맵을 만들어 넣는다. 이미 있으면 바꾸지 않는다.
+            let own = TILE_FILES.contains(&suffix) && i.tile.is_some();
+            match own && inspect(&root, &path)?.is_some() {
+                true => i.kept_paths.push(path),
+                false => i.engine_paths.push(path),
+            }
         }
     }
     if items.is_empty() {
@@ -80,6 +92,7 @@ pub fn plan(lib: &Library, request: &ExportRequest) -> Result<ExportPlan> {
         root.to_string_lossy(),
         request.usage,
         request.engine,
+        request.maps,
         &items,
         &conflicts,
         existing,
@@ -179,7 +192,9 @@ fn resolve_items(db: &Connection, request: &ExportRequest) -> Result<Vec<ExportP
                 path,
                 sheet_path,
                 map_paths: vec![],
+                tile: None,
                 engine_paths: vec![],
+                kept_paths: vec![],
                 rights,
             })
         })
@@ -212,15 +227,23 @@ struct Sprite {
     side: u32,
     anchor: Option<Anchor>,
     looped: bool,
+    /// 타일셋이면 칸이 놓인 규칙.
+    tiles: Option<Grid>,
     /// 색이 아니라 깊이나 표면 방향을 담았다면, 무엇을 어떻게 쟀는지.
     measured: Option<(RenderLook, Value)>,
 }
 
 impl Sprite {
     /// 엔진에서 바로 쓰게 그림과 함께 둘 파일의 이름 끝. 값을 담은 그림은 그대로만 준다.
-    fn engine_files(&self, engine: ExportEngine) -> impl Iterator<Item = &'static str> + use<> {
+    fn engine_files(
+        &self,
+        engine: ExportEngine,
+        maps: MapEditor,
+    ) -> impl Iterator<Item = &'static str> + use<> {
         let all: (&[_], &[_]) = match engine {
             _ if self.measured.is_some() => (&[], &[]),
+            ExportEngine::Godot if self.tiles.is_some() => (&[".tres", ".tscn"], &[]),
+            ExportEngine::Unity if self.tiles.is_some() => (&[unity::PICTURE], &[]),
             // 움직이거나 기준점이 있는 그림만 장면으로 만든다. 나머지는 그림만으로 충분하다.
             ExportEngine::Godot if self.sheet.is_some() || self.anchor.is_some() => {
                 (&[".tscn"], &[])
@@ -230,7 +253,12 @@ impl Sprite {
             ExportEngine::Unity => (&[unity::PICTURE], &[]),
             _ => (&[], &[]),
         };
-        all.0.iter().chain(all.1).copied()
+        let map = match (maps, &self.tiles) {
+            (MapEditor::Tiled, Some(_)) => Some(".tsx"),
+            (MapEditor::Ldtk, Some(grid)) if tiles::ldtk_can(grid) => Some(".ldtk"),
+            _ => None,
+        };
+        all.0.iter().chain(all.1).copied().chain(map)
     }
 }
 
@@ -266,9 +294,10 @@ fn sprite(lib: &Library, r: &Revision, project_id: &str) -> Result<Sprite> {
     };
     sizes.sort_unstable();
     sizes.dedup();
-    // 기준점은 프레임 안의 자리다. 프레임의 크기가 서로 다르면 정할 수 없다.
+    let tiles = crate::tiles::grid(lib, &r.asset_id, sheet.as_ref())?;
+    // 기준점은 프레임 안의 자리다. 프레임의 크기가 서로 다르면 정할 수 없다. 타일은 칸의 가운데에 놓인다.
     let anchor = match sizes[..] {
-        [size] => lib.read(|c| anchor(c, r, project_id, size))?,
+        [size] if tiles.is_none() => lib.read(|c| anchor(c, r, project_id, size))?,
         _ => None,
     };
     let side = sizes.iter().map(|s| s.0.max(s.1)).max().unwrap_or(0);
@@ -277,6 +306,7 @@ fn sprite(lib: &Library, r: &Revision, project_id: &str) -> Result<Sprite> {
         side,
         anchor,
         looped,
+        tiles,
         measured,
     })
 }
@@ -495,6 +525,16 @@ fn write_item(
     let about = json!({ "width": image.width(), "height": image.height(), "color_space": color_space, "alpha": "straight" });
     let feet = own.anchor.as_ref().map(|a| (a.x, a.y));
     let mut entry = entry(lib, i, work, &png, ("image", about), own.anchor)?;
+    let set = own.sheet.as_ref().filter(|_| own.tiles.is_some());
+    let set = set.and_then(|meta| tiles::read(&image, meta));
+    if let Some(set) = &set {
+        let g = set.grid;
+        let empty = set.filled.iter().enumerate().filter(|(_, f)| !**f);
+        entry["tileset"] = json!({
+            "tile": g.tile, "columns": g.columns, "rows": g.rows, "margin": g.margin, "spacing": g.spacing,
+            "empty": empty.map(|(i, _)| i).collect::<Vec<_>>(),
+        });
+    }
     if !i.engine_paths.is_empty() {
         let sprite = engine::Sprite {
             name: &i.asset_name,
@@ -503,14 +543,22 @@ fn write_item(
             sheet: own.sheet.as_ref(),
             anchor: feet,
             looped: own.looped,
+            tiles: set.as_ref(),
         };
         let base = stem(&i.path);
         let seed = format!("{}/{base}", i.asset_id);
         let mut files = vec![];
         for path in &i.engine_paths {
-            let text = match &path[base.len()..] {
-                ".tscn" => godot::scene(&sprite),
-                suffix => unity::file(suffix, &sprite, image.dimensions(), &seed),
+            let text = match (&path[base.len()..], &set) {
+                (".tres", Some(set)) => godot::tileset(&sprite, set),
+                (".tscn", Some(_)) => {
+                    let name = name.strip_suffix(".png").unwrap_or(name);
+                    godot::tile_layer(&sprite, &format!("{name}.tres"))
+                }
+                (".tsx", Some(set)) => tiles::tsx(&sprite, &set.grid, image.dimensions()),
+                (".ldtk", Some(set)) => tiles::ldtk(&sprite, &set.grid, image.dimensions(), &seed),
+                (".tscn", _) => godot::scene(&sprite),
+                (suffix, _) => unity::file(suffix, &sprite, image.dimensions(), &seed),
             };
             work.add(path, text.as_bytes())?;
             files.push(json!({ "path": path, "sha256": sha256(text.as_bytes()) }));
@@ -845,6 +893,7 @@ mod tests {
                 project_id: self.env.project.clone(),
                 target_dir: self.out.to_string_lossy().into_owned(),
                 engine: ExportEngine::Generic,
+                maps: Default::default(),
                 usage: ExportUsage::Commercial,
                 items: vec![],
             }

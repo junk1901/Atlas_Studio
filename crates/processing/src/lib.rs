@@ -22,6 +22,8 @@ pub mod reference;
 pub mod snap;
 mod superpixel;
 pub mod svg;
+pub mod tilemap;
+pub mod tiles;
 pub mod tripo;
 pub mod turntable;
 pub mod unity;

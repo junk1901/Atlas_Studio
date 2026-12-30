@@ -11,6 +11,14 @@ sheet_path: string | null,
  */
 map_paths: Array<string>, 
 /**
- * 그림을 게임 엔진에서 바로 쓰게 하는 파일의 경로. Godot이면 장면, Unity면 설정과 프리팹이다.
+ * 타일셋이면 타일 하나의 크기.
  */
-engine_paths: Array<string>, rights: Rights, };
+tile: [number, number] | null, 
+/**
+ * 그림을 게임 엔진이나 맵 편집기에서 바로 쓰게 하는 파일의 경로. Godot이면 장면, Unity면 설정과 프리팹이다.
+ */
+engine_paths: Array<string>, 
+/**
+ * 같은 까닭의 파일이지만, 이미 있고 사람이 그 안에서 맵이나 충돌을 만들었을 수 있어 그대로 두는 것.
+ */
+kept_paths: Array<string>, rights: Rights, };

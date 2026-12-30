@@ -12,7 +12,7 @@ use studio_storage::{
 };
 use studio_workflow::{
     base, character, exchange, export, handoff, jobs::JobSpec, license, matte::ModelFiles, model,
-    pipeline, review, serve, sheet, template, turntable,
+    pipeline, review, serve, sheet, template, tiles, turntable,
 };
 use tauri::{
     AppHandle, Manager, State,
@@ -561,6 +561,12 @@ pub fn sheet_info(s: S, revision_id: String) -> Result<Option<SheetMeta>> {
     sheet::meta(&*s.library()?, &revision_id)
 }
 
+/// 맵이나 타일셋 파일에 든 것. 그런 파일이 아니면 없다.
+#[tauri::command(async)]
+pub fn map_info(s: S, revision_id: String) -> Result<Option<MapInfo>> {
+    tiles::map_info(&*s.library()?, &revision_id)
+}
+
 #[tauri::command(async)]
 pub fn sheet_pack(
     s: S,
@@ -921,6 +927,7 @@ fn export_request(
         target_dir,
         usage: choice.usage,
         engine: choice.engine,
+        maps: choice.maps,
         items: choice.items,
     })
 }
