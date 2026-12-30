@@ -527,8 +527,8 @@ pub struct ExportPlanItem {
     pub sheet_path: Option<String>,
     /// 모델이면 엔진에 따로 넣는 텍스처의 경로.
     pub map_paths: Vec<String>,
-    /// 그림을 게임 엔진에서 바로 쓰게 하는 파일의 경로. Godot이면 장면이다.
-    pub engine_path: Option<String>,
+    /// 그림을 게임 엔진에서 바로 쓰게 하는 파일의 경로. Godot이면 장면, Unity면 설정과 프리팹이다.
+    pub engine_paths: Vec<String>,
     pub rights: Rights,
 }
 

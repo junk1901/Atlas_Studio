@@ -898,14 +898,9 @@ mod tests {
         );
     }
 
-    /// 실제 Godot로 열어 본다. 실행: `STUDIO_GODOT`에 godot 콘솔 실행 파일의 경로를 넣고 `--ignored`.
-    #[test]
-    #[ignore = "Godot가 깔린 PC에서만 실행한다"]
-    fn tc_m23_04_real_godot_reads_directions_animations_and_feet() {
-        let exe = std::env::var_os("STUDIO_GODOT").expect("STUDIO_GODOT가 필요합니다");
-        let (env, request) = export_walking(ExportEngine::Godot);
-        let game = std::path::Path::new(&request.target_dir);
-        // 여백을 잘라 다시 모은 시트도 함께 내보낸다. 프레임의 자리와 크기는 장면이 되살려야 한다.
+    /// 걷는 시트와, 여백을 잘라 다시 모은 시트를 함께 내보낸다. 프레임의 자리와 크기는 엔진의 파일이 되살려야 한다.
+    fn export_two(engine: ExportEngine) -> (Env, ExportRequest, Vec<Frame>) {
+        let (env, request) = export_walking(engine);
         let plan = export::plan(&env.lib, &request).unwrap();
         let id = &plan.items[0].revision_id;
         let tight = inputs(&env, &[id]);
@@ -921,7 +916,86 @@ mod tests {
         let plan = export::plan(&env.lib, &request).unwrap();
         assert_eq!(plan.items.len(), 2);
         export::run(&env.lib, &request, &plan.plan_hash, true, &item(&env)).unwrap();
+        let frames = load(&env.lib, id).unwrap().0;
+        (env, request, frames)
+    }
 
+    /// 엔진이 두 줄로 그린 그림이 원래 프레임과 점마다 같은지 본다. 투명한 점은 색을 따지지 않는다.
+    fn same_as_drawn(frames: &[Frame], drawn: &[u8], name: &str) {
+        let drawn = decode::decode(drawn, &Limits::default()).unwrap().image;
+        for (i, f) in frames.iter().enumerate() {
+            let (x, y) = (i as u32 % 4 * 128, i as u32 / 4 * 128);
+            let at = Rect {
+                x,
+                y,
+                w: 128,
+                h: 128,
+            };
+            let own = pixel::crop(&drawn, at).unwrap();
+            let same = |(a, b): (&Rgba<u8>, &Rgba<u8>)| a == b || (a.0[3], b.0[3]) == (0, 0);
+            let same = own.pixels().zip(f.image.pixels()).all(same);
+            assert!(same, "{name} {i}번째 프레임");
+        }
+    }
+
+    /// 실제 Unity로 열어 본다. 실행: `STUDIO_UNITY`에 Unity.exe의 경로를 넣고 `--ignored`. 라이선스가 있어야 하고
+    /// 처음에는 몇 분 걸린다.
+    #[test]
+    #[ignore = "Unity가 깔린 PC에서만 실행한다"]
+    fn tc_m23_05_real_unity_reads_slices_clips_and_feet() {
+        let exe = std::env::var_os("STUDIO_UNITY").expect("STUDIO_UNITY가 필요합니다");
+        let (env, request, frames) = export_two(ExportEngine::Unity);
+        let game = env.dir.path().join("game");
+        std::fs::create_dir_all(game.join("Assets/Editor")).unwrap();
+        std::fs::rename(
+            std::path::Path::new(&request.target_dir).join("character"),
+            game.join("Assets/character"),
+        )
+        .unwrap();
+        let script = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/unity/Check.cs"
+        );
+        std::fs::copy(script, game.join("Assets/Editor/Check.cs")).unwrap();
+        let ran = std::process::Command::new(exe)
+            .args(["-batchmode", "-quit", "-executeMethod", "Check.Run"])
+            .args(["-logFile", "-", "-projectPath"])
+            .arg(&game)
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&ran.stdout);
+        assert!(ran.status.success(), "{log}");
+        let bad = |l: &&str| {
+            let l = l.to_lowercase();
+            l.contains("character/")
+                && ["error", "warning", "fail", "unable"]
+                    .iter()
+                    .any(|w| l.contains(w))
+        };
+        assert_eq!(log.lines().find(bad), None);
+
+        let read = std::fs::read_to_string(game.join("read.txt")).unwrap();
+        let mut want = String::new();
+        for name in ["걷기", "잘라 낸 걷기"] {
+            want += &format!(
+                "{name} sprites 8 Point RGBA32\n{name} first walk_S {name}_0\n\
+                 {name} clip walk_S 0.320 True 12.5\n{name} clip walk_N 0.320 True 12.5\n"
+            );
+        }
+        assert_eq!(read.replace("\r\n", "\n"), want);
+        for name in ["걷기", "잘라 낸 걷기"] {
+            let drawn = std::fs::read(game.join(format!("{name}.png"))).unwrap();
+            same_as_drawn(&frames, &drawn, name);
+        }
+    }
+
+    /// 실제 Godot로 열어 본다. 실행: `STUDIO_GODOT`에 godot 콘솔 실행 파일의 경로를 넣고 `--ignored`.
+    #[test]
+    #[ignore = "Godot가 깔린 PC에서만 실행한다"]
+    fn tc_m23_04_real_godot_reads_directions_animations_and_feet() {
+        let exe = std::env::var_os("STUDIO_GODOT").expect("STUDIO_GODOT가 필요합니다");
+        let (_env, request, frames) = export_two(ExportEngine::Godot);
+        let game = std::path::Path::new(&request.target_dir);
         std::fs::write(game.join("project.godot"), "config_version=5\n").unwrap();
         let scripts = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/godot");
         for name in ["check.gd", "draw.gd"] {
@@ -943,24 +1017,9 @@ mod tests {
         // 그리는 것은 창이 있어야 한다. 1초쯤 떴다가 닫힌다.
         let gl = ["--rendering-method", "gl_compatibility"];
         godot(&[&gl[..], &["--script", "res://draw.gd"]].concat());
-        let (frames, _) = load(&env.lib, id).unwrap();
         for name in ["걷기", "잘라 낸 걷기"] {
-            let drawn = std::fs::read(game.join(format!("{name}-그린 것.png"))).unwrap();
-            let drawn = decode::decode(&drawn, &Limits::default()).unwrap().image;
-            for (i, f) in frames.iter().enumerate() {
-                let (x, y) = (i as u32 % 4 * 128, i as u32 / 4 * 128);
-                let at = Rect {
-                    x,
-                    y,
-                    w: 128,
-                    h: 128,
-                };
-                let own = pixel::crop(&drawn, at).unwrap();
-                // 투명한 점은 색을 따지지 않는다.
-                let same = |(a, b): (&Rgba<u8>, &Rgba<u8>)| a == b || (a.0[3], b.0[3]) == (0, 0);
-                let same = own.pixels().zip(f.image.pixels()).all(same);
-                assert!(same, "{name} {i}번째 프레임");
-            }
+            let drawn = game.join(format!("{name}-그린 것.png"));
+            same_as_drawn(&frames, &std::fs::read(drawn).unwrap(), name);
         }
         let read = said.lines().find_map(|l| l.strip_prefix("STUDIO "));
         let read: serde_json::Value = serde_json::from_str(read.expect(&said)).unwrap();

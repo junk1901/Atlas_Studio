@@ -6,6 +6,7 @@ pub mod check;
 pub mod consistency;
 pub mod contrast;
 pub mod decode;
+pub mod engine;
 pub mod finish;
 pub mod godot;
 mod layered;
@@ -23,6 +24,7 @@ mod superpixel;
 pub mod svg;
 pub mod tripo;
 pub mod turntable;
+pub mod unity;
 
 pub use check::check_image;
 pub use contrast::contrast_memory;

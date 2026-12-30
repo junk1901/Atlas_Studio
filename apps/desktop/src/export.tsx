@@ -26,7 +26,8 @@ const ENGINE: Record<ExportEngine, string> = {
 const PICTURE_ABOUT: Record<ExportEngine, string> = {
   godot:
     "캐릭터와 움직이는 그림에는 장면 파일(.tscn)을 함께 둡니다. 폴더째 Godot 게임 폴더에 넣고 장면 파일을 끌어다 놓으면 바로 쓸 수 있습니다.",
-  unity: "그림은 PNG로 나갑니다. 동작은 Unity에서 직접 나눠야 합니다.",
+  unity:
+    "그림마다 Unity 설정을, 움직이는 그림에는 프리팹을 함께 둡니다. 폴더째 Unity의 Assets 폴더에 넣고 프리팹이나 PNG를 장면에 끌어다 놓으면 바로 쓸 수 있습니다.",
   unreal: "그림은 PNG로 나갑니다. 동작은 Unreal에서 직접 나눠야 합니다.",
   generic: "그림은 PNG로, 움직이는 그림의 정보는 JSON으로 나갑니다.",
 };
@@ -310,9 +311,13 @@ export function ExportScreen(
                         setJobId(null);
                       }}
                     />
-                    {now?.engine_path && (
+                    {now && now.engine_paths.length > 0 && (
                       <span className="block text-soft">
-                        Godot 장면 파일도 함께 둡니다.
+                        {engine === "godot"
+                          ? "Godot 장면 파일도 함께 둡니다."
+                          : now.engine_paths.length > 1
+                            ? "Unity 프리팹과 동작도 함께 둡니다."
+                            : "Unity 설정 파일도 함께 둡니다."}
                       </span>
                     )}
                     {now && isModel(path) && usesMaps && (

@@ -145,13 +145,17 @@
             }
           ]
         },
-        "engine_file": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["path", "sha256"],
-          "properties": {
-            "path": { "type": "string", "pattern": "\\.tscn$" },
-            "sha256": { "$ref": "#/$defs/hash" }
+        "engine_files": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "sha256"],
+            "properties": {
+              "path": { "type": "string", "pattern": "\\.(tscn|meta|prefab|controller)$" },
+              "sha256": { "$ref": "#/$defs/hash" }
+            }
           }
         },
         "waived_rules": { "type": "array", "items": { "type": "string" } },
