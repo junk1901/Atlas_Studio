@@ -87,6 +87,24 @@ pub fn find_original(
         .optional()?)
 }
 
+/// 내용이 같은 팔레트의 리비전. 규격과 순서는 다른 프로젝트의 팔레트도 쓰므로 모두에서 찾되, 이
+/// 프로젝트의 것이 먼저다.
+pub fn find_palette(db: &Connection, project_id: &str, hash: &str) -> Result<Option<String>> {
+    Ok(db
+        .query_row(
+            "SELECT r.id FROM revision r
+             JOIN asset a ON a.id = r.asset_id AND a.deleted_at IS NULL
+             JOIN project_asset pa ON pa.asset_id = a.id
+             JOIN revision_file f ON f.revision_id = r.id AND f.role = 'primary'
+             JOIN media_meta m ON m.blob_hash = f.blob_hash AND m.kind = 'palette'
+             WHERE f.blob_hash = ?2 AND r.deleted_at IS NULL
+             ORDER BY pa.project_id = ?1 DESC, r.created_at LIMIT 1",
+            params![project_id, hash],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
 /// 에셋, 출처, 첫 리비전을 함께 만들고 에셋 ID를 돌려준다. 권리 상태는 출처로 정한다.
 pub fn insert_original(db: &Connection, n: &NewOriginal<'_>) -> Result<String> {
     let (asset_id, revision_id) = (insert(db, n)?, new_id());

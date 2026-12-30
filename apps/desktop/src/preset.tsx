@@ -1,12 +1,20 @@
 // 프로젝트의 그림 규격.
 import { useState } from "react";
 import type { AnchorKind } from "./bindings/AnchorKind";
+import type { PresetRevision } from "./bindings/PresetRevision";
 import type { Project } from "./bindings/Project";
 import type { ScaleMethod } from "./bindings/ScaleMethod";
 import type { StylePreset } from "./bindings/StylePreset";
 import { NO_FILTER, useAction, useAssets, usePresets } from "./data";
 import { ipc } from "./ipc";
-import { directions, dotSizes, READY, readyPresets, resized } from "./logic";
+import {
+  directions,
+  dotSizes,
+  READY,
+  readyPresets,
+  resized,
+  unpackedText,
+} from "./logic";
 import { Choice, Dialog, ErrorBox, TextField } from "./ui";
 
 const ANCHOR: Record<AnchorKind, string> = {
@@ -64,6 +72,8 @@ export function PresetDialog(props: { project: Project; onClose: () => void }) {
     if (next.canvas.width && next.canvas.height) setFrom(next);
   };
   const { busy, error, run } = useAction();
+  /** 파일을 주고받은 결과. */
+  const [said, setSaid] = useState("");
   const palettes = useAssets({
     ...NO_FILTER,
     project_id: project.id,
@@ -91,6 +101,22 @@ export function PresetDialog(props: { project: Project; onClose: () => void }) {
         : picked;
       await ipc.projectUpdate(project.id, { preset });
       onClose();
+    });
+  const send = (p: PresetRevision) =>
+    run(async () => {
+      const file = await ipc.exchangeSend(p.name, null, p.id);
+      if (file) setSaid(`"${file}" 파일을 만들었습니다`);
+    });
+  const receive = () =>
+    run(async () => {
+      const got = await ipc.exchangeReceive(project.id);
+      if (!got) return;
+      if (got.presets[0]) setPicked(got.presets[0].id);
+      setSaid(
+        got.presets[0]
+          ? unpackedText(got)
+          : `이 파일에는 규격이 없습니다. ${unpackedText(got)}`,
+      );
     });
   const resize = (side: "width" | "height", value: number) =>
     setSpec(resized(spec, from, side, value));
@@ -130,6 +156,29 @@ export function PresetDialog(props: { project: Project; onClose: () => void }) {
           onChange={setPicked}
           hint={made?.about ?? (chosen && presetText(chosen.spec))}
         />
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <button
+            type="button"
+            className="link"
+            disabled={busy}
+            onClick={receive}
+          >
+            파일에서 가져오기
+          </button>
+          {chosen && (
+            <button
+              type="button"
+              className="link"
+              disabled={busy}
+              onClick={() => send(chosen)}
+            >
+              이 규격을 파일로 보내기
+            </button>
+          )}
+          <span role="status" className="text-soft">
+            {said}
+          </span>
+        </div>
         {picked === "new" && (
           <>
             <TextField

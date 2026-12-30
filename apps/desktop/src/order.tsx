@@ -39,10 +39,11 @@ import {
   smallOf,
   stepsText,
   stepsToAdd,
+  unpackedText,
   withDots,
   withResultSize,
 } from "./logic";
-import { ALPHA, SCALE, useProjectPreset } from "./preset";
+import { ALPHA, presetText, SCALE, useProjectPreset } from "./preset";
 import { CheckBox, Choice, Dialog, ErrorBox, TextField, Thumb } from "./ui";
 
 /** 단계가 하는 일. 처음 보는 사람도 고를 수 있게 결과로 말한다. */
@@ -188,15 +189,26 @@ export function OrdersScreen({ project, go, notify }: Screen) {
         ipc.orderSave(null, o.name, o.recipe),
       );
     });
-  const button = (
-    <button
-      type="button"
-      className="btn btn-go"
-      disabled={busy || !orders.data}
-      onClick={make}
-    >
-      새 순서 만들기
-    </button>
+  const [sending, setSending] = useState<Order | null>(null);
+  const receive = () =>
+    run(async () => {
+      const got = await ipc.exchangeReceive(project.id);
+      if (got) notify(unpackedText(got));
+    });
+  const buttons = (
+    <div className="flex gap-2">
+      <button type="button" className="btn" disabled={busy} onClick={receive}>
+        파일에서 가져오기
+      </button>
+      <button
+        type="button"
+        className="btn btn-go"
+        disabled={busy || !orders.data}
+        onClick={make}
+      >
+        새 순서 만들기
+      </button>
+    </div>
   );
   return (
     <div className="space-y-4">
@@ -208,7 +220,7 @@ export function OrdersScreen({ project, go, notify }: Screen) {
             프로젝트에서 함께 씁니다.
           </p>
         </div>
-        {orders.data?.length !== 0 && button}
+        {orders.data?.length !== 0 && buttons}
       </div>
       <ErrorBox error={error ?? orders.error} />
       {orders.data?.length === 0 && (
@@ -217,7 +229,7 @@ export function OrdersScreen({ project, go, notify }: Screen) {
             아직 저장한 순서가 없습니다. 새로 만들거나, 마음에 드는 결과를 열고
             “이 순서 저장하기”를 누르세요.
           </p>
-          {button}
+          {buttons}
         </div>
       )}
       <ul className="space-y-2">
@@ -237,6 +249,14 @@ export function OrdersScreen({ project, go, notify }: Screen) {
             </button>
             <button
               type="button"
+              className="btn"
+              aria-label={`${o.name} 파일로 보내기`}
+              onClick={() => setSending(o)}
+            >
+              파일로 보내기
+            </button>
+            <button
+              type="button"
               className="btn btn-bare"
               aria-label={`${o.name} 지우기`}
               disabled={busy}
@@ -247,7 +267,67 @@ export function OrdersScreen({ project, go, notify }: Screen) {
           </li>
         ))}
       </ul>
+      {sending && (
+        <SendDialog
+          order={sending}
+          project={project}
+          onClose={() => setSending(null)}
+          onSent={(file) => {
+            setSending(null);
+            notify(`"${file}" 파일을 만들었습니다`);
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+function SendDialog(props: {
+  order: Order;
+  project: Project;
+  onClose: () => void;
+  onSent: (file: string) => void;
+}) {
+  const { order } = props;
+  const preset = useProjectPreset(props.project);
+  const [both, setBoth] = useState(true);
+  const { busy, error, run } = useAction();
+  return (
+    <Dialog title={`“${order.name}” 파일로 보내기`} onClose={props.onClose}>
+      <div className="space-y-4">
+        <p>
+          다른 PC나 다른 사람에게 줄 파일 하나를 만듭니다. 순서에 쓰는 팔레트도
+          함께 들어갑니다. 그림은 들어가지 않습니다. 받은 쪽에서는 작업 순서의
+          “파일에서 가져오기”로 엽니다.
+        </p>
+        {preset && (
+          <CheckBox checked={both} onChange={setBoth}>
+            이 프로젝트의 규격도 함께 넣기
+            <span className="block text-soft">
+              {preset.name}: {presetText(preset.spec)}
+            </span>
+          </CheckBox>
+        )}
+        <ErrorBox error={error} />
+        <button
+          type="button"
+          className="btn btn-go"
+          disabled={busy}
+          onClick={() =>
+            run(async () => {
+              const file = await ipc.exchangeSend(
+                order.name,
+                order.id,
+                both ? (preset?.id ?? null) : null,
+              );
+              if (file) props.onSent(file);
+            })
+          }
+        >
+          저장할 곳 고르기
+        </button>
+      </div>
+    </Dialog>
   );
 }
 

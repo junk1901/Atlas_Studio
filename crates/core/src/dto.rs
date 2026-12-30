@@ -682,6 +682,16 @@ pub struct Order {
     pub updated_at: i64,
 }
 
+/// 파일에서 가져온 것. 똑같은 것이 이미 있으면 그것이다.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Unpacked {
+    pub orders: Vec<Order>,
+    pub presets: Vec<PresetRevision>,
+    /// 새로 등록한 팔레트의 수.
+    pub palettes: u32,
+}
+
 /// 단계마다 거기까지 한 그림. 하다가 안 되면 그 앞까지의 그림과 까닭이 있다.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]

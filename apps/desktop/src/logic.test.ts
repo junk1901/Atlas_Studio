@@ -12,6 +12,7 @@ import type { ReferenceSet } from "./bindings/ReferenceSet";
 import type { Revision } from "./bindings/Revision";
 import type { SheetTag } from "./bindings/SheetTag";
 import type { TurnFrame } from "./bindings/TurnFrame";
+import type { Unpacked } from "./bindings/Unpacked";
 import { modelUrl } from "./ipc";
 import {
   AS_IS,
@@ -105,6 +106,7 @@ import {
   tripoTerms,
   turnSummary,
   turnViews,
+  unpackedText,
   unseen,
   uploadText,
   videoText,
@@ -1701,4 +1703,17 @@ describe("저장하는 작업 순서", () => {
     expect(freeName("새 순서", [])).toBe("새 순서");
     expect(freeName("새 순서", ["새 순서", "새 순서 2"])).toBe("새 순서 3");
   });
+});
+
+test("파일에서 가져온 것을 이름으로 알린다", () => {
+  const got = (o: string[], p: string[], palettes: number) =>
+    unpackedText({
+      orders: o.map((name) => ({ name })),
+      presets: p.map((name) => ({ name })),
+      palettes,
+    } as unknown as Unpacked);
+  expect(got(["기사 도트 2"], ["128px"], 1)).toBe(
+    "가져왔습니다: 순서 “기사 도트 2”, 규격 “128px”, 팔레트 1개",
+  );
+  expect(got([], ["128px"], 0)).toBe("가져왔습니다: 규격 “128px”");
 });

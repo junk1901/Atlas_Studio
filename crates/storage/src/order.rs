@@ -30,6 +30,12 @@ pub fn list(db: &Connection) -> Result<Vec<Order>> {
     read(db, "ORDER BY name", &[])
 }
 
+pub fn get(db: &Connection, id: &str) -> Result<Order> {
+    read(db, "WHERE id = ?1", &[id])?
+        .pop()
+        .ok_or_else(|| AppError::new(ErrorCode::NotFound).with_detail(id))
+}
+
 /// `id`를 주면 그 순서를 고치고, 아니면 새로 만든다.
 pub fn save(db: &Connection, id: Option<&str>, name: &str, recipe: &Recipe) -> Result<Order> {
     let name = clean_name(name)?;
@@ -66,7 +72,7 @@ pub fn save(db: &Connection, id: Option<&str>, name: &str, recipe: &Recipe) -> R
             id
         }
     };
-    Ok(read(db, "WHERE id = ?1", &[&id])?.remove(0))
+    get(db, &id)
 }
 
 pub fn delete(db: &Connection, id: &str) -> Result<()> {

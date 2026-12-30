@@ -2,6 +2,8 @@
 //!
 //! `async`로 표시한 명령은 화면을 멈추지 않도록 다른 스레드에서 실행된다.
 
+use std::io::Read;
+
 use studio_adapters::provider::Secret;
 use studio_core::*;
 use studio_processing::{RgbaImage, encode_png};
@@ -9,8 +11,8 @@ use studio_storage::{
     asset, base as bases, license as licenses, order, preset, project, reference, revision, tag,
 };
 use studio_workflow::{
-    base, character, export, handoff, jobs::JobSpec, license, matte::ModelFiles, model, pipeline,
-    review, serve, sheet, template, turntable,
+    base, character, exchange, export, handoff, jobs::JobSpec, license, matte::ModelFiles, model,
+    pipeline, review, serve, sheet, template, turntable,
 };
 use tauri::{
     AppHandle, Manager, State,
@@ -481,6 +483,56 @@ pub fn order_save(s: S, id: Option<String>, name: String, recipe: Recipe) -> Res
 #[tauri::command(async)]
 pub fn order_delete(s: S, id: String) -> Result<()> {
     s.library()?.write(|tx| order::delete(tx, &id))
+}
+
+// ---- 순서와 규격을 파일로 주고받기
+
+const EXCHANGE: (&str, &[&str]) = ("ATLAS STUDIO 파일", &["json"]);
+
+/// 순서나 규격을 사용자가 정한 자리에 파일로 만들고 그 이름을 돌려준다. 그만두면 `None`이다.
+#[tauri::command(async)]
+pub fn exchange_send(
+    app: AppHandle,
+    s: S,
+    name: String,
+    order_id: Option<String>,
+    preset_revision_id: Option<String>,
+) -> Result<Option<String>> {
+    let lib = s.library()?;
+    let bytes = exchange::pack(&lib, order_id.as_deref(), preset_revision_id.as_deref())?;
+    let path = match picked_by_test() {
+        Some(paths) => paths.into_iter().next(),
+        None => dialog(&app)
+            .set_title("파일로 보내기")
+            .set_file_name(format!("{}.atlas.json", path::safe_file_name(&name)))
+            .add_filter(EXCHANGE.0, EXCHANGE.1)
+            .blocking_save_file()
+            .map(|f| f.into_path())
+            .transpose()?,
+    };
+    let Some(path) = path else { return Ok(None) };
+    std::fs::write(&path, bytes)?;
+    Ok(path.file_name().map(|n| n.to_string_lossy().into_owned()))
+}
+
+/// 고른 파일에 든 순서와 규격을 등록한다. 그만두면 `None`이다.
+#[tauri::command(async)]
+pub fn exchange_receive(app: AppHandle, s: S, project_id: String) -> Result<Option<Unpacked>> {
+    let path = match picked_by_test() {
+        Some(paths) => paths.into_iter().next(),
+        None => dialog(&app)
+            .set_title("받은 파일 고르기")
+            .add_filter(EXCHANGE.0, EXCHANGE.1)
+            .blocking_pick_file()
+            .map(|f| f.into_path())
+            .transpose()?,
+    };
+    let Some(path) = path else { return Ok(None) };
+    let mut bytes = vec![];
+    std::fs::File::open(path)?
+        .take(exchange::MAX_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    exchange::unpack(&*s.library()?, &project_id, &bytes).map(Some)
 }
 
 /// 단계마다 거기까지 한 그림. 저장하지 않는다.
