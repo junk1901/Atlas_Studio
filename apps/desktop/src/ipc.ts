@@ -62,6 +62,7 @@ import type { StylePreset } from "./bindings/StylePreset";
 import type { ToolKind } from "./bindings/ToolKind";
 import type { TurnPick } from "./bindings/TurnPick";
 import type { Turntable } from "./bindings/Turntable";
+import type { Unpacked } from "./bindings/Unpacked";
 
 /** 실패하면 항상 `AppError`를 던진다. */
 async function call<T>(
@@ -206,6 +207,15 @@ export const ipc = {
   orderDelete: (id: string) => call<null>("order_delete", { id }),
   orderPreview: (revisionId: string, recipe: Recipe) =>
     call<OrderPreview>("order_preview", { revisionId, recipe }),
+  /** 보낸 파일의 이름. 자리를 고르다 그만두면 null이다. */
+  exchangeSend: (
+    name: string,
+    orderId: string | null,
+    presetRevisionId: string | null,
+  ) =>
+    call<string | null>("exchange_send", { name, orderId, presetRevisionId }),
+  exchangeReceive: (projectId: string) =>
+    call<Unpacked | null>("exchange_receive", { projectId }),
   pipelineRecipe: (presetRevisionId: string) =>
     call<Recipe>("pipeline_recipe", { presetRevisionId }),
   pipelinePreview: (revisionId: string, recipe: Recipe) =>

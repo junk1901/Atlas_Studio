@@ -49,6 +49,7 @@ import type { SourceOrigin } from "./bindings/SourceOrigin";
 import type { StylePreset } from "./bindings/StylePreset";
 import type { TurnFrame } from "./bindings/TurnFrame";
 import type { TurnVerdict } from "./bindings/TurnVerdict";
+import type { Unpacked } from "./bindings/Unpacked";
 import type { UpAxis } from "./bindings/UpAxis";
 import type { UserAction } from "./bindings/UserAction";
 import type { VideoInfo } from "./bindings/VideoInfo";
@@ -1445,6 +1446,18 @@ export const stepsText = (recipe: Recipe) =>
         : STEP_NAME[n.key];
     })
     .join(", ");
+
+/** 파일에서 가져온 것을 알리는 말. */
+export function unpackedText(u: Unpacked): string {
+  const named = (kind: string, list: { name: string }[]) =>
+    list.map((one) => `${kind} “${one.name}”`);
+  const all = [
+    ...named("순서", u.orders),
+    ...named("규격", u.presets),
+    ...(u.palettes ? [`팔레트 ${u.palettes}개`] : []),
+  ];
+  return `가져왔습니다: ${all.join(", ")}`;
+}
 
 /** `taken`과 겹치지 않는 이름. */
 export function freeName(name: string, taken: string[]): string {

@@ -147,6 +147,8 @@ fn main() {
             commands::order_save,
             commands::order_delete,
             commands::order_preview,
+            commands::exchange_send,
+            commands::exchange_receive,
             commands::pipeline_recipe,
             commands::pipeline_preview,
             commands::pipeline_run,

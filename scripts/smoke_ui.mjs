@@ -867,6 +867,43 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
     await shot("order-list");
     check("TC-M17-06 지운 순서를 되돌린다", true);
   }
+  // 순서와 규격을 파일로 주고받기 (T4-02). 있던 것은 그대로 두고, 이름이 겹치면 번호를 붙인다.
+  {
+    const file = join(temp, "공 도트.atlas.json");
+    pick(file);
+    await run(`await press("작업 순서"); await press("공 도트 파일로 보내기"); await see("이 프로젝트의 규격도 함께 넣기")`);
+    await shot("order-send");
+    await run(`await press("저장할 곳 고르기"); await see('"공 도트.atlas.json" 파일을 만들었습니다')`);
+    const sent = JSON.parse(readFileSync(file, "utf8"));
+    const counts = () => run(`return [(await cmd("order_list")).length, (await cmd("preset_list")).length]`);
+    const before = await counts();
+    await run(`await press("파일에서 가져오기"); await see("가져왔습니다: 순서 “공 도트”, 규격")`);
+    const same = await counts();
+    check("TC-M04-04 보낸 파일을 다시 열어도 늘지 않는다", sent.orders[0].name === "공 도트" && sent.presets.length === 1 && String(before) === String(same), { sent, before, same });
+    // 다른 PC에서 온 것처럼 내용과 팔레트를 바꾼다.
+    sent.orders[0].value.nodes.find((n) => n.type === "outline").params.color = [9, 9, 9];
+    for (const n of sent.orders[0].value.nodes) if (n.type === "palette_map") n.params.palette_revision_id = "다른 PC";
+    sent.presets[0].value.palette_revision_id = "다른 PC";
+    sent.palettes = { "다른 PC": { file: "친구의 색.hex", text: "102030\nfafafa\n" } };
+    writeFileSync(file, JSON.stringify(sent));
+    await run(`await press("파일에서 가져오기"); await see("순서 “공 도트 2”"); await see("팔레트 1개"); await wait("새 순서", () => button("공 도트 2 열기"))`);
+    await shot("order-receive");
+    const got = await run(`const p = (await cmd("preset_list")).find((p) => p.name === ${JSON.stringify(`${sent.presets[0].name} 2`)}); const page = await cmd("asset_list", { filter: { project_id: (await cmd("project_list")).find((p) => p.name === "시험").id, category: "palette", rights: null, state: null, text: "친구의 색" }, after: null }); return { palette: p?.spec.palette_revision_id, made: page.rows.map((r) => [r.revision_id, r.name]) }`);
+    check("TC-M04-04 이름이 겹치면 따로 두고 팔레트를 이어 준다", got.made.length === 1 && got.palette === got.made[0][0], got);
+    writeFileSync(file, '{"frames":{}}');
+    await run(`await press("파일에서 가져오기"); await see("ATLAS STUDIO에서 보낸 파일이 아닙니다")`);
+    check("TC-M04-04 다른 파일은 까닭을 알리고 가져오지 않는다", String(await counts()) === String([before[0] + 1, before[1] + 1]));
+    // 규격 창에서도 주고받는다. 가져온 규격이 바로 골라진다.
+    sent.presets[0].name = "친구의 규격";
+    sent.presets[0].value.anchor.x += 1;
+    writeFileSync(file, JSON.stringify({ ...sent, orders: [] }));
+    await run(`await press("처음으로"); await press("규격 바꾸기"); await press("파일에서 가져오기"); await see("가져왔습니다: 규격 “친구의 규격”")`);
+    await shot("preset-receive");
+    const back = await run(`await press("이 규격을 파일로 보내기"); await see('"공 도트.atlas.json" 파일을 만들었습니다'); const s = await control("규격"); return s.selectedOptions[0].text`);
+    const again = JSON.parse(readFileSync(file, "utf8"));
+    check("TC-M04-04 규격 창에서도 주고받는다", back.startsWith("친구의 규격") && again.presets[0].name === "친구의 규격" && Object.keys(again.palettes).length === 1, { back, again });
+    await run(`document.querySelector("dialog[open]").close()`);
+  }
   const unknown = problems.filter((p) => p !== known);
   check("화면 오류와 막힌 요청이 없다", unknown.length === 0, unknown);
 }, { testServer: `http://127.0.0.1:${fake.address().port}` });
