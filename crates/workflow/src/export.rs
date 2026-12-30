@@ -21,7 +21,7 @@ use studio_core::{
     path::{WORK_PREFIX, check_relative, safe_file_name},
     recipe::Op,
 };
-use studio_processing::{atlas::AseSheet, encode_png, godot, mesh};
+use studio_processing::{atlas::AseSheet, encode_png, engine, godot, mesh, unity};
 use studio_storage::{
     Library, Source, asset, export, preset, project, revision, rusqlite::Connection,
 };
@@ -47,10 +47,12 @@ pub fn plan(lib: &Library, request: &ExportRequest) -> Result<ExportPlan> {
             i.map_paths = maps.iter().map(|m| map_path(i, m)).collect();
         }
     }
-    if request.engine == ExportEngine::Godot {
+    if matches!(request.engine, ExportEngine::Godot | ExportEngine::Unity) {
         for i in items.iter_mut().filter(|i| ends(&i.path, ".png")) {
             let sprite = sprite(lib, &load(lib, &i.revision_id)?, &request.project_id)?;
-            i.engine_path = sprite.scene().then(|| format!("{}.tscn", stem(&i.path)));
+            let suffixes = sprite.engine_files(request.engine);
+            let own = suffixes.map(|s| format!("{}{s}", stem(&i.path)));
+            i.engine_paths = own.collect();
         }
     }
     if items.is_empty() {
@@ -97,7 +99,7 @@ fn files_of(i: &ExportPlanItem) -> impl Iterator<Item = &str> {
         .sheet_path
         .iter()
         .chain(&i.map_paths)
-        .chain(&i.engine_path);
+        .chain(&i.engine_paths);
     std::iter::once(&i.path).chain(more).map(String::as_str)
 }
 
@@ -177,7 +179,7 @@ fn resolve_items(db: &Connection, request: &ExportRequest) -> Result<Vec<ExportP
                 path,
                 sheet_path,
                 map_paths: vec![],
-                engine_path: None,
+                engine_paths: vec![],
                 rights,
             })
         })
@@ -215,9 +217,20 @@ struct Sprite {
 }
 
 impl Sprite {
-    /// 장면으로 만들 만한가. 움직이거나 기준점이 있는 그림이다. 아이콘 같은 나머지는 그림만으로 충분하다.
-    fn scene(&self) -> bool {
-        self.measured.is_none() && (self.sheet.is_some() || self.anchor.is_some())
+    /// 엔진에서 바로 쓰게 그림과 함께 둘 파일의 이름 끝. 값을 담은 그림은 그대로만 준다.
+    fn engine_files(&self, engine: ExportEngine) -> impl Iterator<Item = &'static str> + use<> {
+        let all: (&[_], &[_]) = match engine {
+            _ if self.measured.is_some() => (&[], &[]),
+            // 움직이거나 기준점이 있는 그림만 장면으로 만든다. 나머지는 그림만으로 충분하다.
+            ExportEngine::Godot if self.sheet.is_some() || self.anchor.is_some() => {
+                (&[".tscn"], &[])
+            }
+            // Unity는 그림마다 설정이 있어야 도트가 흐려지지 않는다.
+            ExportEngine::Unity if self.sheet.is_some() => (&[unity::PICTURE], &unity::SHEET),
+            ExportEngine::Unity => (&[unity::PICTURE], &[]),
+            _ => (&[], &[]),
+        };
+        all.0.iter().chain(all.1).copied()
     }
 }
 
@@ -482,17 +495,27 @@ fn write_item(
     let about = json!({ "width": image.width(), "height": image.height(), "color_space": color_space, "alpha": "straight" });
     let feet = own.anchor.as_ref().map(|a| (a.x, a.y));
     let mut entry = entry(lib, i, work, &png, ("image", about), own.anchor)?;
-    if let Some(path) = &i.engine_path {
-        let scene = godot::scene(&godot::Sprite {
+    if !i.engine_paths.is_empty() {
+        let sprite = engine::Sprite {
             name: &i.asset_name,
             image: name,
             side: own.side,
             sheet: own.sheet.as_ref(),
             anchor: feet,
             looped: own.looped,
-        });
-        work.add(path, scene.as_bytes())?;
-        entry["engine_file"] = json!({ "path": path, "sha256": sha256(scene.as_bytes()) });
+        };
+        let base = stem(&i.path);
+        let seed = format!("{}/{base}", i.asset_id);
+        let mut files = vec![];
+        for path in &i.engine_paths {
+            let text = match &path[base.len()..] {
+                ".tscn" => godot::scene(&sprite),
+                suffix => unity::file(suffix, &sprite, image.dimensions(), &seed),
+            };
+            work.add(path, text.as_bytes())?;
+            files.push(json!({ "path": path, "sha256": sha256(text.as_bytes()) }));
+        }
+        entry["engine_files"] = json!(files);
     }
     if let Some((_, geometry)) = own.measured {
         entry["geometry"] = geometry;
@@ -1313,7 +1336,7 @@ mod tests {
         };
         let p = plan(&c.env.lib, &godot).unwrap();
         let scene = "character/투수.tscn";
-        assert_eq!(p.items[0].engine_path.as_deref(), Some(scene));
+        assert_eq!(p.items[0].engine_paths, [scene]);
         c.run(&godot, false).unwrap();
         assert_eq!(c.files(), [MANIFEST, "character/투수.png", scene]);
         let text = fs::read_to_string(c.out.join(scene)).unwrap();
@@ -1321,7 +1344,7 @@ mod tests {
         assert!(text.contains("offset = Vector2(-64, -116)"), "{text}");
         let m = c.manifest();
         assert_eq!(
-            (&m["engine"], &m["items"][0]["engine_file"]["path"]),
+            (&m["engine"], &m["items"][0]["engine_files"][0]["path"]),
             (&json!("godot"), &json!(scene))
         );
 
@@ -1344,6 +1367,29 @@ mod tests {
         assert!(again.conflicts.iter().any(|p| p == scene));
         fs::write(c.out.join(scene), "바뀜").unwrap();
         assert!(!check().status.success());
+    }
+
+    /// 움직이지 않는 그림에는 설정만, 시트에는 프리팹과 애니메이터까지 함께 나간다.
+    #[test]
+    fn tc_m23_05_pictures_go_out_with_unity_settings() {
+        let c = case("투수.png");
+        let unity = ExportRequest {
+            engine: ExportEngine::Unity,
+            ..c.request()
+        };
+        c.run(&unity, false).unwrap();
+        let meta = "character/투수.png.meta";
+        assert_eq!(c.files(), [MANIFEST, "character/투수.png", meta]);
+        let read = || fs::read_to_string(c.out.join(meta)).unwrap();
+        let first = read();
+        assert!(
+            first.contains("spritePivot: {x: 0.5, y: 0.09375}"),
+            "{first}"
+        );
+        assert_eq!(c.manifest()["items"][0]["engine_files"][0]["path"], meta);
+        // 다시 내보내도 같은 파일이라 게임에서 이어 둔 것이 끊기지 않는다.
+        c.run(&unity, true).unwrap();
+        assert_eq!(read(), first);
     }
 
     #[test]
@@ -1391,9 +1437,11 @@ mod tests {
                 "character/투수.png".into(),
             ];
             all.extend(want.clone());
-            if engine == ExportEngine::Godot {
-                // 모델은 GLB를 그대로 읽으므로 그림에만 장면이 생긴다.
-                all.push("character/투수.tscn".into());
+            // 모델은 GLB를 그대로 읽으므로 그림에만 엔진의 파일이 생긴다.
+            match engine {
+                ExportEngine::Godot => all.push("character/투수.tscn".into()),
+                ExportEngine::Unity => all.push("character/투수.png.meta".into()),
+                _ => {}
             }
             all.sort();
             assert_eq!(c.files(), all);

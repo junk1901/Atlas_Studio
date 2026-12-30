@@ -159,6 +159,8 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await shot("export");
   await run(`await tick("기존 파일"); await press("2개 내보내기"); await see("폴더로 내보냈습니다")`);
   check("확인하면 다시 내보낸다", true);
+  await run(`await fill("쓸 게임 엔진", "Unity"); await see("Unity 설정 파일도 함께 둡니다"); await see("Assets 폴더에 넣고"); await fill("쓸 게임 엔진", "Godot"); await see("Godot 장면 파일도 함께 둡니다")`);
+  check("TC-M23-05 엔진을 바꾸면 함께 둘 파일도 바뀐다", true);
 
   // 가져오기: 새 그림, 이미 있는 그림, 깨진 그림, 팔레트
   const file = (name, bytes) => (writeFileSync(join(temp, name), bytes), join(temp, name));

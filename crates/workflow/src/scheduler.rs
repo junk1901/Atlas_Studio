@@ -278,7 +278,8 @@ mod tests {
                     network: m.1.network.max(sum.network),
                 };
             }
-            std::thread::sleep(Duration::from_millis(10));
+            // PC가 바빠 다음 스레드가 늦게 떠도 서로 겹칠 만큼 기다린다.
+            std::thread::sleep(Duration::from_millis(60));
             let mut m = self.0.lock().unwrap();
             let at = m.0.iter().position(|x| *x == a).unwrap();
             m.0.remove(at);

@@ -72,7 +72,7 @@ def problems(folder: Path) -> list[str]:
             # Vorbis의 첫 머리말에는 채널 수와 표본율이 있다.
             at = data.index(b"\x01vorbis") + 11
             actual["channels"], actual["sample_rate"] = struct.unpack("<BI", data[at : at + 5])
-        for t in [*item.get("textures", []), *([item["engine_file"]] if "engine_file" in item else [])]:
+        for t in [*item.get("textures", []), *item.get("engine_files", [])]:
             own = folder / t["path"]
             if not own.is_file():
                 found.append(f"{t['path']}: 파일이 없습니다")

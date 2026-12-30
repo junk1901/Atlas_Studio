@@ -11,6 +11,6 @@ sheet_path: string | null,
  */
 map_paths: Array<string>, 
 /**
- * 그림을 게임 엔진에서 바로 쓰게 하는 파일의 경로. Godot이면 장면이다.
+ * 그림을 게임 엔진에서 바로 쓰게 하는 파일의 경로. Godot이면 장면, Unity면 설정과 프리팹이다.
  */
-engine_path: string | null, rights: Rights, };
+engine_paths: Array<string>, rights: Rights, };
