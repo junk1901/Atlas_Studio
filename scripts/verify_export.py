@@ -68,16 +68,16 @@ def problems(folder: Path) -> list[str]:
         elif "model" in item:
             # GLB의 머리말에는 전체 길이가 있다.
             actual["size"] = struct.unpack("<I", data[8:12])[0]
-            for t in item["textures"]:
-                own = folder / t["path"]
-                if not own.is_file():
-                    found.append(f"{t['path']}: 파일이 없습니다")
-                elif hashlib.sha256(own.read_bytes()).hexdigest() != t["sha256"]:
-                    found.append(f"{t['path']}: 내용이 다릅니다")
         else:
             # Vorbis의 첫 머리말에는 채널 수와 표본율이 있다.
             at = data.index(b"\x01vorbis") + 11
             actual["channels"], actual["sample_rate"] = struct.unpack("<BI", data[at : at + 5])
+        for t in [*item.get("textures", []), *([item["engine_file"]] if "engine_file" in item else [])]:
+            own = folder / t["path"]
+            if not own.is_file():
+                found.append(f"{t['path']}: 파일이 없습니다")
+            elif hashlib.sha256(own.read_bytes()).hexdigest() != t["sha256"]:
+                found.append(f"{t['path']}: 내용이 다릅니다")
         stated = {**item, **(item.get("image") or item.get("audio") or {})}
         found += [f"{item['path']}: {k} {stated[k]} != {v}" for k, v in actual.items() if stated[k] != v]
     found += [f"{n}: 파일이 없습니다" for n in manifest["notices"] if not (folder / n).is_file()]

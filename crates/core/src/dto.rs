@@ -509,7 +509,7 @@ pub struct ExportRequest {
     pub project_id: String,
     pub target_dir: String,
     pub usage: ExportUsage,
-    /// 3D 모델을 쓸 곳.
+    /// 내보낸 것을 쓸 곳.
     #[serde(default)]
     pub engine: ExportEngine,
     /// 비우면 프로젝트의 승인된 그림, OGG, GLB를 모두 내보낸다.
@@ -527,6 +527,8 @@ pub struct ExportPlanItem {
     pub sheet_path: Option<String>,
     /// 모델이면 엔진에 따로 넣는 텍스처의 경로.
     pub map_paths: Vec<String>,
+    /// 그림을 게임 엔진에서 바로 쓰게 하는 파일의 경로. Godot이면 장면이다.
+    pub engine_path: Option<String>,
     pub rights: Rights,
 }
 

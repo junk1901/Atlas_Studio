@@ -17,11 +17,11 @@ use sha2::{Digest, Sha256};
 use studio_core::{
     Anchor, AppError, ErrorCode, ExportEngine, ExportItemRequest, ExportPlan, ExportPlanItem,
     ExportRequest, ExportUsage, JobOutput, Notice, RenderLook, Result, Revision, RevisionState,
-    RightsState, new_id,
+    RightsState, SheetMeta, new_id,
     path::{WORK_PREFIX, check_relative, safe_file_name},
     recipe::Op,
 };
-use studio_processing::{atlas::AseSheet, encode_png, mesh};
+use studio_processing::{atlas::AseSheet, encode_png, godot, mesh};
 use studio_storage::{
     Library, Source, asset, export, preset, project, revision, rusqlite::Connection,
 };
@@ -45,6 +45,12 @@ pub fn plan(lib: &Library, request: &ExportRequest) -> Result<ExportPlan> {
             let r = lib.read(|c| revision::get(c, &i.revision_id))?;
             let maps = mesh::maps(&lib.read_blob(&r.hash)?, request.engine)?;
             i.map_paths = maps.iter().map(|m| map_path(i, m)).collect();
+        }
+    }
+    if request.engine == ExportEngine::Godot {
+        for i in items.iter_mut().filter(|i| ends(&i.path, ".png")) {
+            let sprite = sprite(lib, &load(lib, &i.revision_id)?, &request.project_id)?;
+            i.engine_path = sprite.scene().then(|| format!("{}.tscn", stem(&i.path)));
         }
     }
     if items.is_empty() {
@@ -87,7 +93,11 @@ pub fn plan(lib: &Library, request: &ExportRequest) -> Result<ExportPlan> {
 
 /// 결과 하나로 쓰는 파일들.
 fn files_of(i: &ExportPlanItem) -> impl Iterator<Item = &str> {
-    let more = i.sheet_path.iter().chain(&i.map_paths);
+    let more = i
+        .sheet_path
+        .iter()
+        .chain(&i.map_paths)
+        .chain(&i.engine_path);
     std::iter::once(&i.path).chain(more).map(String::as_str)
 }
 
@@ -167,6 +177,7 @@ fn resolve_items(db: &Connection, request: &ExportRequest) -> Result<Vec<ExportP
                 path,
                 sheet_path,
                 map_paths: vec![],
+                engine_path: None,
                 rights,
             })
         })
@@ -175,6 +186,87 @@ fn resolve_items(db: &Connection, request: &ExportRequest) -> Result<Vec<ExportP
 
 fn ends(path: &str, ext: &str) -> bool {
     path.to_lowercase().ends_with(ext)
+}
+
+/// 확장자를 뺀 경로.
+fn stem(path: &str) -> &str {
+    path.rsplit_once('.').map_or(path, |p| p.0)
+}
+
+/// 만든 방법까지 읽은 리비전.
+fn load(lib: &Library, id: &str) -> Result<Revision> {
+    lib.read(|c| {
+        Ok(Revision {
+            recipe: revision::recipe(c, id)?,
+            ..revision::get(c, id)?
+        })
+    })
+}
+
+/// 그림을 게임에서 쓸 때 필요한 것.
+struct Sprite {
+    sheet: Option<SheetMeta>,
+    /// 프레임 하나의 크기. 서로 다르면 0이다.
+    size: (u32, u32),
+    anchor: Option<Anchor>,
+    looped: bool,
+    /// 색이 아니라 깊이나 표면 방향을 담았다면, 무엇을 어떻게 쟀는지.
+    measured: Option<(RenderLook, Value)>,
+}
+
+impl Sprite {
+    /// 장면으로 만들 만한가. 움직이거나 기준점이 있는 그림이다. 아이콘 같은 나머지는 그림만으로 충분하다.
+    fn scene(&self) -> bool {
+        self.measured.is_none() && (self.sheet.is_some() || self.anchor.is_some())
+    }
+}
+
+fn sprite(lib: &Library, r: &Revision, project_id: &str) -> Result<Sprite> {
+    // 모델에서 잰 것과 그림에서 짐작한 것을 구분한다.
+    let nodes = r.recipe.as_ref().map_or(&[][..], |r| &r.nodes);
+    let first = nodes.first().map(|n| &n.op);
+    let measured = match first {
+        Some(Op::ModelRender(view)) if view.look != RenderLook::Color => {
+            Some((view.look, json!({ "provenance": "rendered", "view": view })))
+        }
+        Some(Op::DepthEstimate(model)) => {
+            let look = match nodes.len() {
+                1 => RenderLook::Depth,
+                _ => RenderLook::Normal,
+            };
+            Some((
+                look,
+                json!({ "provenance": "estimated", "look": look, "depth_scale": "relative", "model": model }),
+            ))
+        }
+        _ => None,
+    };
+    let looped = match first {
+        Some(Op::ModelRender(view)) => view.clip.as_ref().is_none_or(|c| c.looped),
+        _ => true,
+    };
+    let sheet = sheet::meta(lib, &r.id)?;
+    // 기준점은 프레임 안의 자리다. 프레임의 크기가 서로 다르면 정할 수 없다.
+    let size = match &sheet {
+        Some(meta) => {
+            let mut sizes = meta.frames.iter().map(|f| (f.width, f.height));
+            let first = sizes.next().unwrap_or_default();
+            if sizes.all(|s| s == first) {
+                first
+            } else {
+                (0, 0)
+            }
+        }
+        None => (r.width.unwrap_or(0), r.height.unwrap_or(0)),
+    };
+    let anchor = lib.read(|c| anchor(c, r, project_id, size))?;
+    Ok(Sprite {
+        sheet,
+        size,
+        anchor,
+        looped,
+        measured,
+    })
 }
 
 /// 모델과 함께 둘 텍스처의 경로.
@@ -347,12 +439,7 @@ fn write_item(
     i: &ExportPlanItem,
     work: &mut Work,
 ) -> Result<Value> {
-    let r = lib.read(|c| {
-        Ok(Revision {
-            recipe: revision::recipe(c, &i.revision_id)?,
-            ..revision::get(c, &i.revision_id)?
-        })
-    })?;
+    let r = load(lib, &i.revision_id)?;
     if let Some(audio) = &r.audio {
         let bytes = lib.read_blob(&r.hash)?;
         return entry(lib, i, work, &bytes, ("audio", json!(audio)), None);
@@ -377,59 +464,41 @@ fn write_item(
         return Ok(entry);
     }
     let image = load_image(lib, &i.revision_id)?;
-    // 참고 그림은 16비트 값을 지키도록 저장한 그대로 내보낸다. 모델에서 잰 것과 그림에서 짐작한 것을 구분한다.
-    let nodes = r.recipe.as_ref().map_or(&[][..], |r| &r.nodes);
-    let measured = match nodes.first().map(|n| &n.op) {
-        Some(Op::ModelRender(view)) if view.look != RenderLook::Color => {
-            Some((view.look, json!({ "provenance": "rendered", "view": view })))
-        }
-        Some(Op::DepthEstimate(model)) => {
-            let look = match nodes.len() {
-                1 => RenderLook::Depth,
-                _ => RenderLook::Normal,
-            };
-            Some((
-                look,
-                json!({ "provenance": "estimated", "look": look, "depth_scale": "relative", "model": model }),
-            ))
-        }
-        _ => None,
-    };
-    let png = match &measured {
+    let own = sprite(lib, &r, &request.project_id)?;
+    // 참고 그림은 16비트 값을 지키도록 저장한 그대로 내보낸다.
+    let png = match &own.measured {
         Some(_) => lib.read_blob(&r.hash)?,
         None => encode_png(&image)?,
     };
-    let sheet = sheet::meta(lib, &i.revision_id)?;
-    if let (Some(meta), Some(path)) = (&sheet, &i.sheet_path) {
-        let name = i.path.rsplit('/').next().unwrap_or_default();
+    let name = i.path.rsplit('/').next().unwrap_or_default();
+    if let (Some(meta), Some(path)) = (&own.sheet, &i.sheet_path) {
         let ase = AseSheet::new(meta, name, image.dimensions());
         work.add(path, &serde_json::to_vec_pretty(&ase)?)?;
     }
-    // 기준점은 프레임 안의 자리다. 프레임의 크기가 서로 다르면 정할 수 없다.
-    let size = match &sheet {
-        Some(meta) => {
-            let mut sizes = meta.frames.iter().map(|f| (f.width, f.height));
-            let first = sizes.next().unwrap_or_default();
-            if sizes.all(|s| s == first) {
-                first
-            } else {
-                (0, 0)
-            }
-        }
-        None => image.dimensions(),
-    };
-    let anchor = lib.read(|c| anchor(c, &r, &request.project_id, size))?;
     // 깊이와 표면 방향은 색이 아니라 값이다.
-    let color_space = match measured.as_ref().map(|m| m.0) {
+    let color_space = match own.measured.as_ref().map(|m| m.0) {
         Some(RenderLook::Depth | RenderLook::Normal) => "linear",
         _ => "srgb",
     };
     let about = json!({ "width": image.width(), "height": image.height(), "color_space": color_space, "alpha": "straight" });
-    let mut entry = entry(lib, i, work, &png, ("image", about), anchor)?;
-    if let Some((_, geometry)) = measured {
+    let feet = own.anchor.as_ref().map(|a| (a.x, a.y));
+    let mut entry = entry(lib, i, work, &png, ("image", about), own.anchor)?;
+    if let Some(path) = &i.engine_path {
+        let scene = godot::scene(&godot::Sprite {
+            name: &i.asset_name,
+            image: name,
+            size: own.size,
+            sheet: own.sheet.as_ref(),
+            anchor: feet,
+            looped: own.looped,
+        });
+        work.add(path, scene.as_bytes())?;
+        entry["engine_file"] = json!({ "path": path, "sha256": sha256(scene.as_bytes()) });
+    }
+    if let Some((_, geometry)) = own.measured {
         entry["geometry"] = geometry;
     }
-    if let Some(meta) = &sheet {
+    if let Some(meta) = &own.sheet {
         entry["sheet"] = json!({
             "data": i.sheet_path,
             "frames": meta.frames.iter().map(|f| json!({
@@ -1237,6 +1306,48 @@ mod tests {
 
     /// 승인한 모델도 나가고, 엔진마다 텍스처의 이름과 채널과 색 공간이 규격표와 같다.
     #[test]
+    fn tc_m23_04_pictures_go_out_as_godot_scenes() {
+        let c = case("투수.png");
+        let godot = ExportRequest {
+            engine: ExportEngine::Godot,
+            ..c.request()
+        };
+        let p = plan(&c.env.lib, &godot).unwrap();
+        let scene = "character/투수.tscn";
+        assert_eq!(p.items[0].engine_path.as_deref(), Some(scene));
+        c.run(&godot, false).unwrap();
+        assert_eq!(c.files(), [MANIFEST, "character/투수.png", scene]);
+        let text = fs::read_to_string(c.out.join(scene)).unwrap();
+        assert!(text.contains("path=\"투수.png\""), "{text}");
+        assert!(text.contains("offset = Vector2(-64, -116)"), "{text}");
+        let m = c.manifest();
+        assert_eq!(
+            (&m["engine"], &m["items"][0]["engine_file"]["path"]),
+            (&json!("godot"), &json!(scene))
+        );
+
+        let script = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../scripts/verify_export.py"
+        );
+        let check = || {
+            let mut python = Command::new("python");
+            python.args(["-I", script]).arg(&c.out).output().unwrap()
+        };
+        let said = check();
+        assert!(
+            said.status.success(),
+            "{}",
+            String::from_utf8_lossy(&said.stdout)
+        );
+        // 다시 내보내면 장면도 바뀌는 파일로 알린다. 확인 스크립트는 바뀐 장면을 찾는다.
+        let again = plan(&c.env.lib, &godot).unwrap();
+        assert!(again.conflicts.iter().any(|p| p == scene));
+        fs::write(c.out.join(scene), "바뀜").unwrap();
+        assert!(!check().status.success());
+    }
+
+    #[test]
     fn tc_m08_06_models_go_out_with_what_the_engine_reads() {
         let c = case("투수.png");
         let bytes = fs::read("../../tests/fixtures/model/robot.glb").unwrap();
@@ -1257,6 +1368,7 @@ mod tests {
         let name = |p: &str| format!("character/로봇{p}");
         for (engine, want) in [
             (ExportEngine::Generic, vec![]),
+            (ExportEngine::Godot, vec![]),
             (
                 ExportEngine::Unity,
                 vec!["_BaseMap.png", "_MetallicSmoothness.png", "_Occlusion.png"],
@@ -1280,6 +1392,10 @@ mod tests {
                 "character/투수.png".into(),
             ];
             all.extend(want.clone());
+            if engine == ExportEngine::Godot {
+                // 모델은 GLB를 그대로 읽으므로 그림에만 장면이 생긴다.
+                all.push("character/투수.tscn".into());
+            }
             all.sort();
             assert_eq!(c.files(), all);
             let saved = c.env.lib.read(|t| revision::get(t, &id)).unwrap();

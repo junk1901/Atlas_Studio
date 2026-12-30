@@ -475,8 +475,8 @@ mod tests {
     use super::*;
     use crate::{export, jobs::JobSpec, license, review::decide, testing::Env};
     use studio_core::{
-        Decision, DecisionRequest, ExportRequest, ExportUsage, RevisionOrigin, RightsState,
-        SheetRow, SourceInfo, SourceOrigin,
+        Decision, DecisionRequest, ExportEngine, ExportRequest, ExportUsage, RevisionOrigin,
+        RightsState, SheetRow, SourceInfo, SourceOrigin,
     };
     use studio_processing::{Rgba, pixel};
 
@@ -825,8 +825,8 @@ mod tests {
         assert_eq!(meta.frames.len(), 14);
     }
 
-    #[test]
-    fn tc_m12_03_exported_json_and_manifest_describe_the_frames() {
+    /// 두 방향으로 걷는 시트를 프리셋대로 바꿔 내보낸다.
+    fn export_walking(engine: ExportEngine) -> (Env, ExportRequest) {
         let env = Env::new();
         let preset = env.use_preset();
         let palette = preset.spec.palette_revision_id.clone().unwrap();
@@ -853,7 +853,7 @@ mod tests {
         let request = ExportRequest {
             project_id: env.project.clone(),
             target_dir: out.to_string_lossy().into_owned(),
-            engine: studio_core::ExportEngine::Generic,
+            engine,
             usage: ExportUsage::Commercial,
             items: vec![],
         };
@@ -863,7 +863,66 @@ mod tests {
             Some("character/걷기.json")
         );
         export::run(&env.lib, &request, &plan.plan_hash, false, &item(&env)).unwrap();
+        (env, request)
+    }
 
+    /// 실제 Godot로 열어 본다. 실행: `STUDIO_GODOT`에 godot 콘솔 실행 파일의 경로를 넣고 `--ignored`.
+    #[test]
+    #[ignore = "Godot가 깔린 PC에서만 실행한다"]
+    fn tc_m23_04_real_godot_reads_directions_animations_and_feet() {
+        let exe = std::env::var_os("STUDIO_GODOT").expect("STUDIO_GODOT가 필요합니다");
+        let (_env, request) = export_walking(ExportEngine::Godot);
+        let game = std::path::Path::new(&request.target_dir);
+        std::fs::write(game.join("project.godot"), "config_version=5\n").unwrap();
+        let script = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/godot/check.gd"
+        );
+        std::fs::copy(script, game.join("check.gd")).unwrap();
+        let godot = |args: &[&str]| {
+            let mut godot = std::process::Command::new(&exe);
+            let made = godot.arg("--headless").arg("--path").arg(game).args(args);
+            let made = made.output().unwrap();
+            let said = [made.stdout, made.stderr].concat();
+            String::from_utf8_lossy(&said).into_owned()
+        };
+        let first = godot(&["--import"]);
+        let said = godot(&["--script", "res://check.gd"]);
+        for text in [&first, &said] {
+            assert!(
+                !text.contains("ERROR") && !text.contains("WARNING"),
+                "{text}"
+            );
+        }
+        let read = said.lines().find_map(|l| l.strip_prefix("STUDIO "));
+        let read: serde_json::Value = serde_json::from_str(read.expect(&said)).unwrap();
+        assert_eq!(read["type"], "AnimatedSprite2D");
+        assert_eq!(read["name"], "걷기");
+        assert_eq!(read["offset"], serde_json::json!([-64.0, -116.0]));
+        assert_eq!(
+            (&read["centered"], &read["nearest"]),
+            (&false.into(), &true.into())
+        );
+        assert_eq!(read["autoplay"], "walk_S");
+        let all = read["animations"].as_object().unwrap();
+        assert_eq!(all.keys().collect::<Vec<_>>(), ["walk_N", "walk_S"]);
+        for (name, row) in [("walk_S", 0.0), ("walk_N", 128.0)] {
+            assert_eq!(all[name]["loop"], 1);
+            let frames = all[name]["frames"].as_array().unwrap();
+            assert_eq!(frames.len(), 4);
+            for (i, f) in frames.iter().enumerate() {
+                assert_eq!(f["size"], serde_json::json!([128, 128]));
+                assert_eq!(f["region"], serde_json::json!([128.0 * i as f64, row]));
+                assert_eq!(f["empty"], false);
+                assert!(f["seconds"].as_f64().unwrap() > 0.0);
+            }
+        }
+    }
+
+    #[test]
+    fn tc_m12_03_exported_json_and_manifest_describe_the_frames() {
+        let (env, request) = export_walking(ExportEngine::Generic);
+        let out = std::path::Path::new(&request.target_dir);
         let read = |path: &str| -> serde_json::Value {
             serde_json::from_slice(&std::fs::read(out.join(path)).unwrap()).unwrap()
         };
@@ -894,7 +953,7 @@ mod tests {
         );
         let checked = std::process::Command::new("python")
             .arg(script)
-            .arg(&out)
+            .arg(out)
             .output()
             .unwrap();
         assert!(

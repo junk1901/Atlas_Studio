@@ -135,7 +135,7 @@ fn sheets(json: &Value) -> Option<[Option<u64>; 4]> {
 /// 엔진에 따로 넣을 그림들. GLB를 그대로 읽는 엔진이거나, 텍스처를 한 벌로 굽지 않은 모델이면 없다.
 pub fn maps(glb: &[u8], engine: ExportEngine) -> Result<Vec<&'static Map>> {
     let all: &[Map] = match engine {
-        ExportEngine::Generic => &[],
+        ExportEngine::Generic | ExportEngine::Godot => &[],
         ExportEngine::Unity => &UNITY,
         ExportEngine::Unreal => &UNREAL,
     };

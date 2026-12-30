@@ -9,4 +9,8 @@ sheet_path: string | null,
 /**
  * 모델이면 엔진에 따로 넣는 텍스처의 경로.
  */
-map_paths: Array<string>, rights: Rights, };
+map_paths: Array<string>, 
+/**
+ * 그림을 게임 엔진에서 바로 쓰게 하는 파일의 경로. Godot이면 장면이다.
+ */
+engine_path: string | null, rights: Rights, };
