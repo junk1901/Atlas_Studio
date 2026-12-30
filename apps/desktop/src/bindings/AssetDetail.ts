@@ -5,9 +5,10 @@ import type { Generated } from "./Generated";
 import type { License } from "./License";
 import type { Received } from "./Received";
 import type { Revision } from "./Revision";
+import type { SharedFrom } from "./SharedFrom";
 import type { SourceInfo } from "./SourceInfo";
 
-export type AssetDetail = { row: AssetRow, 
+export type AssetDetail = { row: AssetRow, project_id: string, 
 /**
  * 지운 에셋도 되살리거나, 이것으로 만든 그림의 출처를 고치러 열 수 있다.
  */
@@ -39,4 +40,8 @@ received: Received | null,
 /**
  * 기본 모델로 등록했을 때만 있다.
  */
-base: BaseKind | null, };
+base: BaseKind | null, 
+/**
+ * 다른 프로젝트에서 가져왔을 때만 있다.
+ */
+shared: SharedFrom | null, };

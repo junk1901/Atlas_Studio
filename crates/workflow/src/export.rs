@@ -347,7 +347,12 @@ fn write_item(
     i: &ExportPlanItem,
     work: &mut Work,
 ) -> Result<Value> {
-    let r = lib.read(|c| revision::get(c, &i.revision_id))?;
+    let r = lib.read(|c| {
+        Ok(Revision {
+            recipe: revision::recipe(c, &i.revision_id)?,
+            ..revision::get(c, &i.revision_id)?
+        })
+    })?;
     if let Some(audio) = &r.audio {
         let bytes = lib.read_blob(&r.hash)?;
         return entry(lib, i, work, &bytes, ("audio", json!(audio)), None);
@@ -689,7 +694,9 @@ mod tests {
     use super::*;
     use crate::{license, review, testing::Env};
     use std::process::Command;
-    use studio_core::{Decision, DecisionRequest, JobKind, Recipe, SourceInfo, SourceOrigin};
+    use studio_core::{
+        Decision, DecisionRequest, JobKind, Recipe, SourceInfo, SourceOrigin, StylePreset,
+    };
     use studio_storage::job;
 
     struct Case {
@@ -854,6 +861,87 @@ mod tests {
             "내보낼 것이 없다"
         );
         assert!(c.files().is_empty());
+    }
+
+    #[test]
+    fn tc_m03_05_an_approved_asset_is_reused_in_another_project() {
+        let c = case("투수.png");
+        let lib = &c.env.lib;
+        let other = lib.write(|tx| studio_storage::project::create(tx, "다음 게임", ""));
+        let other = other.unwrap().id;
+        let share = |ids: &[&String]| {
+            let ids: Vec<_> = ids.iter().map(|id| id.to_string()).collect();
+            lib.write(|tx| asset::share(tx, &other, &ids))
+        };
+        let read = |id: &str| lib.read(|d| asset::detail(d, id)).unwrap();
+        let (blobs, from) = (c.env.count("blob"), read(&c.asset));
+
+        let taken = share(&[&c.asset]).unwrap();
+        let [copy] = &taken[..] else {
+            panic!("{taken:?}")
+        };
+        assert_eq!(c.env.count("blob"), blobs, "파일은 늘지 않는다");
+        let first = read(copy);
+        assert_eq!(first.row.name, "투수");
+        assert_eq!(first.row.state, RevisionState::Approved);
+        assert_eq!(first.revisions.len(), 1);
+        assert_eq!(first.revisions[0].hash, from.revisions[0].hash);
+        assert!(
+            share(&[&c.asset]).unwrap().is_empty(),
+            "두 번 가져오지 않는다"
+        );
+
+        let same = || {
+            let now = read(copy);
+            assert_eq!(
+                (now.row, now.revisions),
+                (first.row.clone(), first.revisions.clone())
+            );
+        };
+
+        // 원래 프로젝트에서 새로 만들어 쓰기로 하고, 이름을 바꾸고, 지워도 이쪽은 그대로다.
+        let spec = lib.write(|tx| {
+            let mut spec = StylePreset::default();
+            (spec.canvas.width, spec.canvas.height) = (64, 64);
+            (spec.anchor.x, spec.anchor.y) = (32, 60);
+            studio_storage::preset::save(tx, "64px", &spec)
+        });
+        let spec = spec.unwrap();
+        let source = &from.row.base_id;
+        let newer = c
+            .env
+            .convert(source, &Recipe::from_preset(&spec.id, &spec.spec));
+        approve(&c.env, &newer);
+        lib.write(|tx| asset::rename(tx, &c.asset, "타자")).unwrap();
+        same();
+
+        // 새로 쓰기로 한 것은 따로 가져온다.
+        let again = share(&[&c.asset]).unwrap();
+        assert_eq!(read(&again[0]).revisions[0].width, Some(64));
+        lib.write(|tx| asset::set_deleted(tx, &again, true))
+            .unwrap();
+        lib.write(|tx| asset::set_deleted(tx, std::slice::from_ref(&c.asset), true))
+            .unwrap();
+        same();
+
+        // 바로 내보낼 수 있고, 기준점은 그 그림을 만든 규격의 것이다.
+        let request = ExportRequest {
+            project_id: other.clone(),
+            ..c.request()
+        };
+        c.run(&request, false).unwrap();
+        assert_eq!(c.files(), [MANIFEST, "character/투수.png"]);
+        let item = &c.manifest()["items"][0];
+        assert_eq!(item["blake3"], from.revisions[0].hash.as_str());
+        assert_eq!(item["anchor"], serde_json::json!({ "x": 64, "y": 116 }));
+        assert_eq!(item["rights"]["state"], "cleared");
+
+        // 이쪽에서 지워도 원래 에셋은 남는다.
+        lib.write(|tx| asset::set_deleted(tx, std::slice::from_ref(&c.asset), false))
+            .unwrap();
+        lib.write(|tx| asset::set_deleted(tx, &taken, true))
+            .unwrap();
+        assert!(!read(&c.asset).deleted);
     }
 
     #[test]

@@ -754,6 +754,23 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   // 작업 목록에는 모든 프로젝트의 작업이 있다.
   const chosen = await run(`await fill("프로젝트", "대량 목록"); await press("작업"); (await wait("맨 위 작업", () => document.querySelector("tbody button"))).click(); await press("에셋 열기"); await heading("예제 0"); return document.querySelector('[aria-label="프로젝트"]').selectedOptions[0].text`);
   check("작업에서 연 에셋은 그 프로젝트에서 보인다", chosen === "시험", chosen);
+  // 다른 프로젝트에서 가져오기 (REQ-M03-05). 쓰기로 한 것만 나오고, 가져오면 바로 쓸 수 있다.
+  await run(`await fill("프로젝트", "대량 목록"); await see("출처를 확인할 에셋"); await press("가져오기"); await press("다른 프로젝트에서 가져오기"); await heading("다른 프로젝트에서 가져오기"); await fill("가져올 프로젝트", "시험"); await tile("")`);
+  const offered = await run(`return { names: all('[role="option"]').map((o) => o.innerText), step: document.querySelector('[aria-current="step"]').ariaLabel, ready: !!button("가져오기") }`);
+  check("TC-M03-05 다른 프로젝트에서 쓰기로 한 에셋만 고를 수 있다", offered.names.length > 0 && offered.names.every((t) => t.includes("쓰기로 함")) && offered.step === "가져오기", offered);
+  const wanted = await run(`const card = all('[role="option"]')[0]; const name = card.querySelector(".font-semibold").innerText; card.click(); await press("1개 가져오기"); await see("에셋 1개를 가져왔습니다"); await heading("에셋 1개"); return name`);
+  await shot("shared");
+  const came = await run(`all('[role="option"]')[0].click(); await see("쓰기로 했습니다"); await openSide("정보와 출처"); await see("출처와 권리"); return document.querySelector("main").innerText`);
+  check("TC-M03-05 가져온 에셋은 쓰기로 한 채로 오고 어디서 왔는지 보인다", came.includes(`시험 프로젝트의 ${wanted}에서 가져온 것`) && !came.includes("원본은 그대로 쓸 때만"), { wanted, came });
+  await shot("shared-info");
+  // 출처를 고치러 원래 에셋을 열면 그 프로젝트로 옮겨 간다. 이쪽 규격으로 저쪽 에셋을 고치지 않게 한다.
+  const origin = await run(`await press("${wanted}"); await see("쓰기로 했습니다"); await new Promise((r) => setTimeout(r, 500)); return document.querySelector('[aria-label="프로젝트"]').selectedOptions[0].text`);
+  check("TC-M03-05 원래 에셋은 원래 프로젝트에서 열린다", origin === "시험", origin);
+  await run(`await fill("프로젝트", "대량 목록"); await see("출처를 확인할 에셋")`);
+  await run(`await press("가져오기"); await press("다른 프로젝트에서 가져오기"); await fill("가져올 프로젝트", "시험"); (await tile("")).parentElement; all('[role="option"]')[0].click(); await press("1개 가져오기"); await see("이미 모두 가져온 에셋입니다")`);
+  await shot("share");
+  check("TC-M03-05 같은 것을 두 번 가져오지 않는다", true);
+  await run(`await fill("프로젝트", "시험"); await see("모든 에셋")`);
   // 기본 모델 (REQ-M07-06, TC-M07-06). 화면을 보는 시험이라 BLEND의 내용은 시험용 실행 파일이 읽지 않는다.
   const body = join(temp, "몸.blend");
   writeFileSync(body, "BLENDER-v502");

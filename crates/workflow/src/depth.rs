@@ -69,7 +69,7 @@ pub fn need(lib: &Library, hash: &str) -> Amounts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{Env, export_one, tiny};
+    use crate::testing::{Env, export_one, export_shared, tiny};
     use studio_core::{SourceInfo, SourceOrigin};
     use studio_processing::{Rgba, encode_png};
     use studio_storage::asset;
@@ -80,7 +80,7 @@ mod tests {
             eprintln!("onnxruntime.dll이 없어 건너뜁니다");
             return;
         };
-        let env = Env::new();
+        let mut env = Env::new();
         // 시험 모델은 밝은 곳을 가깝다고 한다. 오른쪽으로 갈수록 밝다.
         let im = RgbaImage::from_fn(120, 90, |x, y| {
             let inside = (20..100).contains(&x) && (10..80).contains(&y);
@@ -140,6 +140,24 @@ mod tests {
         for look in [RenderLook::Color, RenderLook::Clay] {
             assert_eq!(make(look).unwrap_err().code, ErrorCode::InvalidInput);
         }
+
+        // 다른 프로젝트로 가져가도 값과 짐작한 것이라는 표시가 남는다 (TC-M03-05).
+        let other = env
+            .lib
+            .write(|tx| studio_storage::project::create(tx, "다음 게임", ""));
+        env.project = other.unwrap().id;
+        let taken = env
+            .lib
+            .write(|tx| asset::share(tx, &env.project, std::slice::from_ref(&row.id)))
+            .unwrap();
+        let copy = env.lib.read(|c| revision::list(c, &taken[0])).unwrap();
+        let (moved, out) = export_shared(&env, &copy[0]);
+        assert_eq!(moved["geometry"], entry["geometry"]);
+        assert_eq!(moved["image"], entry["image"]);
+        assert_eq!(
+            std::fs::read(out.join(moved["path"].as_str().unwrap())).unwrap(),
+            png
+        );
     }
 
     /// 진짜 모델로 만든 깊이를 원래 절차(`transformers`의 전처리)로 만든 깊이와 견준다.

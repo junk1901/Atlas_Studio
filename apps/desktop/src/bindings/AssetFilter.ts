@@ -18,4 +18,8 @@ text: string | null,
 /**
  * 지운 에셋만 본다. 아니면 지우지 않은 것만 본다.
  */
-deleted: boolean, };
+deleted: boolean, 
+/**
+ * 최신 리비전 대신 쓰기로 한 리비전을 본다. 쓰기로 한 것이 없는 에셋은 빠진다.
+ */
+approved: boolean, };

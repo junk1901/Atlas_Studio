@@ -1,5 +1,10 @@
 // Rust가 가진 데이터를 화면에 보관하고, 바뀌었을 때 다시 읽는다.
-import { QueryClient, useQuery } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  QueryClient,
+  useInfiniteQuery,
+  useQuery,
+} from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
 import type { AppError } from "./bindings/AppError";
 import type { AssetFilter } from "./bindings/AssetFilter";
@@ -41,6 +46,7 @@ export const NO_FILTER: AssetFilter = {
   state: null,
   text: null,
   deleted: false,
+  approved: false,
 };
 
 export const useLibrary = () =>
@@ -95,6 +101,23 @@ export const useAssets = (filter: AssetFilter) =>
     queryKey: ["assets", "first", filter],
     queryFn: () => ipc.assetList(filter, null),
   });
+
+/** 조건에 맞는 목록. 보이는 데까지만 이어 읽는다. */
+export function useAssetPages(filter: AssetFilter) {
+  const assets = useInfiniteQuery({
+    queryKey: ["assets", "all", filter],
+    queryFn: ({ pageParam }) => ipc.assetList(filter, pageParam),
+    initialPageParam: null as string | null,
+    getNextPageParam: (page) => page.next,
+    // 글자를 칠 때마다 목록이 비었다 차지 않게 한다.
+    placeholderData: keepPreviousData,
+  });
+  return {
+    assets,
+    rows: assets.data?.pages.flatMap((p) => p.rows) ?? [],
+    total: assets.data?.pages[0]?.total ?? 0,
+  };
+}
 
 /** 조건에 맞는 에셋 ID 전부. */
 export async function allIds(filter: AssetFilter): Promise<string[]> {

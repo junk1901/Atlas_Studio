@@ -1,7 +1,8 @@
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use studio_core::{
     AppError, AssetDetail, AssetFilter, AssetPage, AssetRow, Category, ErrorCode, MediaKind,
-    Motion, Result, RevisionState, RightsState, SourceInfo, SourceOrigin, new_id, now_ms,
+    Motion, Result, RevisionState, RightsState, SharedFrom, SourceInfo, SourceOrigin, new_id,
+    now_ms,
 };
 
 use crate::{base, handoff, job::text, license, paid, revision, tag};
@@ -158,6 +159,71 @@ pub fn insert_made(
     Ok(revision_id)
 }
 
+/// 다른 프로젝트의 에셋에서 쓰기로 한 리비전을 가져와 새 에셋으로 만들고 그 ID를 돌려준다. 저장된 파일을
+/// 함께 가리키므로 용량이 늘지 않고, 그 뒤로 어느 쪽을 고치거나 지워도 다른 쪽은 그대로다. 이미 가져온
+/// 것은 건너뛴다. 권리는 원래 에셋을 따른다.
+pub fn share(db: &Connection, project_id: &str, assets: &[String]) -> Result<Vec<String>> {
+    let mut made = vec![];
+    for id in assets {
+        let (name, category) = label(db, id)?;
+        let from: String = db
+            .query_row(
+                "SELECT r.id FROM revision r JOIN asset a ON a.id = r.asset_id
+                 WHERE a.id = ?1 AND a.deleted_at IS NULL AND r.state = 'approved' AND r.deleted_at IS NULL",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| AppError::new(ErrorCode::NotApproved).with_detail(&name))?;
+        // 가져온 것을 원래 프로젝트로 되가져오는 때도 이미 있는 것이다.
+        let had: bool = db.query_row(
+            "SELECT EXISTS (
+               SELECT 1 FROM revision_input i
+               JOIN revision r ON r.id IN (i.revision_id, i.input_revision_id)
+               JOIN asset a ON a.id = r.asset_id AND a.deleted_at IS NULL
+               JOIN project_asset p ON p.asset_id = a.id AND p.project_id = ?2
+               WHERE i.port = 'shared' AND ?1 IN (i.revision_id, i.input_revision_id))",
+            [&from, project_id],
+            |r| r.get(0),
+        )?;
+        if had || in_project(db, id, project_id)? {
+            continue;
+        }
+        insert_derived(db, project_id, category, &name, |new| {
+            rename(db, new, &name)?;
+            db.execute(
+                "INSERT INTO asset_tag SELECT ?2, tag_id FROM asset_tag WHERE asset_id = ?1",
+                [id, new],
+            )?;
+            base::set(db, new, base::kind(db, id)?)?;
+            made.push(new.to_owned());
+            revision::share(db, &from, new)
+        })?;
+    }
+    Ok(made)
+}
+
+/// 다른 프로젝트에서 가져온 에셋이면 어디서 왔는지.
+fn shared(db: &Connection, id: &str) -> Result<Option<SharedFrom>> {
+    let mut q = db.prepare(
+        "SELECT a.id, p.name, a.display_name FROM revision r
+         JOIN revision_input i ON i.revision_id = r.id AND i.port = 'shared'
+         JOIN revision f ON f.id = i.input_revision_id
+         JOIN asset a ON a.id = f.asset_id
+         JOIN project_asset pa ON pa.asset_id = a.id
+         JOIN project p ON p.id = pa.project_id
+         WHERE r.asset_id = ?1",
+    )?;
+    let one = |r: &Row<'_>| {
+        Ok(SharedFrom {
+            asset_id: r.get(0)?,
+            project: r.get(1)?,
+            asset: r.get(2)?,
+        })
+    };
+    Ok(q.query_row([id], one).optional()?)
+}
+
 fn insert(db: &Connection, n: &NewOriginal<'_>) -> Result<String> {
     let (asset_id, now) = (new_id(), now_ms());
     let file = n.file_name.rsplit('/').next().unwrap_or_default();
@@ -292,8 +358,15 @@ pub fn list(
     after: Option<&str>,
     limit: u32,
 ) -> Result<AssetPage> {
+    let row_of = match f.approved {
+        true => ROW.replace(
+            "x.deleted_at IS NULL",
+            "x.deleted_at IS NULL AND x.state = 'approved'",
+        ),
+        false => ROW.into(),
+    };
     let matching = format!(
-        "{ROW} WHERE (a.deleted_at IS NOT NULL) = ?6
+        "{row_of} WHERE (a.deleted_at IS NOT NULL) = ?6
            AND (?1 IS NULL OR EXISTS (SELECT 1 FROM project_asset p WHERE p.asset_id = a.id AND p.project_id = ?1))
            AND (?2 IS NULL OR a.category = ?2)
            AND (?3 IS NULL OR a.rights_state = ?3)
@@ -369,11 +442,12 @@ pub fn detail(db: &Connection, id: &str) -> Result<AssetDetail> {
         .query_row(&format!("{ROW} WHERE a.id = ?1"), [id], row)
         .optional()?
         .ok_or_else(|| AppError::new(ErrorCode::NotFound).with_detail(id))?;
-    let (original_path, missing, deleted): (_, Option<String>, _) = db.query_row(
-        "SELECT original_path, detail_json ->> '$.missing', deleted_at IS NOT NULL
-         FROM asset_source JOIN asset ON id = asset_id WHERE asset_id = ?1",
+    let (original_path, missing, deleted, project_id): (_, Option<String>, _, _) = db.query_row(
+        "SELECT original_path, detail_json ->> '$.missing', deleted_at IS NOT NULL,
+                (SELECT project_id FROM project_asset p WHERE p.asset_id = a.id)
+         FROM asset_source s JOIN asset a ON a.id = s.asset_id WHERE a.id = ?1",
         [id],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
     )?;
     let files = db
         .prepare(
@@ -385,6 +459,7 @@ pub fn detail(db: &Connection, id: &str) -> Result<AssetDetail> {
         .collect::<rusqlite::Result<_>>()?;
     Ok(AssetDetail {
         row,
+        project_id,
         deleted,
         source: license::source(db, id)?,
         original_path,
@@ -396,6 +471,7 @@ pub fn detail(db: &Connection, id: &str) -> Result<AssetDetail> {
         generated: paid::for_asset(db, id)?,
         received: handoff::for_asset(db, id)?,
         base: base::kind(db, id)?,
+        shared: shared(db, id)?,
     })
 }
 
@@ -534,6 +610,86 @@ pub(crate) mod tests {
             }),
             0
         );
+    }
+
+    #[test]
+    fn tc_m03_05_sharing_takes_the_approved_revision_with_all_it_needs() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::create(&dir.path().join("lib")).unwrap();
+        let [a, b] = ["가", "나"].map(|n| lib.write(|tx| project::create(tx, n, "")).unwrap().id);
+        // 만든 사람이 비어 있어 권리를 확인해야 하는 것.
+        let id = add(&lib, &a, 1, Category::Prop);
+        let share = |to: &str, id: &str| lib.write(|tx| share(tx, to, &[id.into()]));
+        let read = |id: &str| lib.read(|c| detail(c, id)).unwrap();
+        assert_eq!(share(&b, &id).unwrap_err().code, ErrorCode::NotApproved);
+
+        let approved = read(&id).row.revision_id;
+        add(&lib, &a, 2, Category::Prop);
+        lib.write(|tx| {
+            rename(tx, &id, "검 v1.2 / 불")?;
+            tag::change(tx, std::slice::from_ref(&id), &["무기".into()], &[])?;
+            base::set(tx, &id, Some(studio_core::BaseKind::Equipment))?;
+            tx.execute(
+                "INSERT INTO revision_file(revision_id, role, rel_path, blob_hash)
+                 VALUES (?1, 'sidecar', 'a/b.png', ?2)",
+                [&approved, &format!("{:064x}", 2)],
+            )?;
+            let r = revision::get(tx, &approved)?;
+            let waived = ["크기".to_owned()];
+            let (yes, state) = (studio_core::Decision::Approved, RevisionState::Approved);
+            revision::record_decision(tx, &r, yes, state, "일부러", &waived)?;
+            // 그 뒤에 만들었지만 아직 쓰기로 하지 않은 결과.
+            tx.execute(
+                "INSERT INTO revision(id, asset_id, seq, origin, state, created_at)
+                 VALUES ('새 결과', ?1, 2, 'original', 'in_review', 0)",
+                [&id],
+            )?;
+            tx.execute(
+                "INSERT INTO revision_file(revision_id, role, rel_path, blob_hash)
+                 VALUES ('새 결과', 'primary', 'x.png', ?1)",
+                [&format!("{:064x}", 2)],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        // 고를 목록은 더 새 결과가 있어도 쓰기로 한 것을 보여 준다.
+        let filter = AssetFilter {
+            project_id: Some(a.clone()),
+            approved: true,
+            ..Default::default()
+        };
+        let page = lib.read(|c| list(c, &filter, None, 10)).unwrap();
+        assert_eq!(page.total, Some(1));
+        assert_eq!(page.rows[0].revision_id, approved);
+
+        let taken = share(&b, &id).unwrap();
+        let copy = read(&taken[0]);
+        assert_eq!(copy.row.name, "검 v1.2 / 불");
+        assert_eq!(copy.row.tags, ["무기"]);
+        assert_eq!(copy.base, Some(studio_core::BaseKind::Equipment));
+        assert_eq!(copy.files, ["a/b.png"]);
+        assert_eq!(copy.row.width, Some(1));
+        let waived = lib.read(|c| revision::waived_rules(c, &copy.row.revision_id));
+        assert_eq!(waived.unwrap(), ["크기"]);
+        let from = copy.shared.unwrap();
+        assert_eq!((&*from.project, &*from.asset), ("가", "검 v1.2 / 불"));
+        assert_eq!((&from.asset_id, &copy.project_id), (&id, &b));
+        assert_eq!(read(&id).shared, None);
+
+        // 원래 프로젝트로 되가져오거나 제 것을 가져오면 이미 있는 것이다. 지운 뒤에는 다시 가져올 수 있다.
+        assert!(share(&a, &taken[0]).unwrap().is_empty());
+        assert!(share(&a, &id).unwrap().is_empty());
+        lib.write(|tx| set_deleted(tx, &taken, true)).unwrap();
+        let taken = share(&b, &id).unwrap();
+
+        // 권리는 원래 에셋을 따른다.
+        assert_eq!(read(&taken[0]).row.rights, RightsState::Unknown);
+        let mut source = read(&id).source;
+        source.creator = Some("나".into());
+        lib.write(|tx| license::set_source(tx, &id, &source))
+            .unwrap();
+        assert_eq!(read(&taken[0]).row.rights, RightsState::Cleared);
     }
 
     #[test]

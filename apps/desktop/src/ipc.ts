@@ -115,6 +115,9 @@ export const ipc = {
     call<null>("asset_rename", { id, name }),
   assetCategory: (id: string, category: Category) =>
     call<null>("asset_category", { id, category }),
+  /** 다른 프로젝트에서 쓰기로 한 에셋을 가져와 새로 생긴 에셋을 돌려준다. 이미 있는 것은 빠진다. */
+  assetShare: (projectId: string, ids: string[]) =>
+    call<string[]>("asset_share", { projectId, ids }),
   assetDelete: (ids: string[], deleted: boolean) =>
     call<null>("asset_delete", { ids, deleted }),
   revisionDelete: (id: string, deleted: boolean) =>
