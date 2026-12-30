@@ -99,6 +99,7 @@ Asset_Studio/
 | 에셋 | `asset_list`(필터, 커서), `asset_get`, `asset_rename`, `asset_category`, `asset_share`(다른 프로젝트에서 쓰기로 한 것을 새 에셋으로 가져옴) |
 | 권리 | `source_set`, `license_list`, `license_add`, `license_attach`, `license_detach`, `rights_get` |
 | 변환 | `preset_list`, `preset_save`, `pipeline_recipe`, `pipeline_preview`(DB에 남기지 않음), `pipeline_run`, `sheet_info`, `sheet_pack`, `sheet_split`, `sheet_unfold` |
+| 작업 순서 | `order_list`, `order_save`, `order_delete`, `order_preview`(단계마다 거기까지 한 그림. DB에 남기지 않음) |
 | 검토 | `revision_findings`, `revision_compare`(차이 수와 차이 그림), `revision_decide` |
 | 작업 | `job_list`, `job_items`, `job_cancel`, `job_retry`, `job_subscribe`(진행 채널) |
 | 내보내기 | `export_pick`, `export_plan`, `export_run`(계획 해시, 덮어쓰기 확인) |
@@ -181,12 +182,14 @@ BLAKE3( "node-cache/1"
 
 포트 타입은 `Image`, `ImageSeq`, `Mask`, `Palette`, `RefSet`, `GeometryMap`, `Video`, `Model`, `TextureSet`, `Sheet`, `Audio`, `Report`다. 암묵 변환은 하지 않는다.
 
-`workflow::graph`가 실행 전에 노드 종류와 버전, 파라미터, 포트 타입, 필수 입력, 순환을 검사한다. 지금 실행할 수 있는 노드는 레시피의 `alpha_clean`, `pixel_snap`, `crop_trim`, `pixel_resize`, `pad`, `palette_map`이다. 그래프는 `JobSpec::Graph`로 앱의 작업 목록에서 실행된다. 만드는 화면은 T4-01이다.
+`workflow::graph`가 실행 전에 노드 종류와 버전, 파라미터, 포트 타입, 필수 입력, 순환을 검사한다. 지금 실행할 수 있는 노드는 레시피의 `alpha_clean`, `pixel_snap`, `crop_trim`, `pixel_resize`, `pad`, `palette_map`이다. 그래프는 `JobSpec::Graph`로 앱의 작업 목록에서 실행된다.
+
+화면에서 만드는 작업 순서(T4-01)는 그래프가 아니라 갈래가 없는 레시피다. 이름을 붙여 `workflow` 표에 저장하고, 그림에 할 때 프로젝트의 규격을 붙여 `JobSpec::Pipeline`으로 실행한다. `background_cut`은 테두리에서 이어진 한 가지 색을 지운다. 배경이 복잡하면 `pipeline::run_order`가 받아 둔 AI 모델로 먼저 지워 따로 리비전을 남기고, 그 결과에서 순서를 실행한다.
 
 | 분류 | 노드 |
 |---|---|
 | 입력 | `source`, `video_frames` |
-| 이미지 | `alpha_clean`, `crop_trim`, `reference_align`, `background_remove`, `pixel_snap`, `pixel_resize`, `palette_map`, `pixel_cleanup` |
+| 이미지 | `alpha_clean`, `crop_trim`, `reference_align`, `background_remove`, `background_cut`, `pixel_snap`, `pixel_resize`, `palette_map`, `pixel_cleanup` |
 | 레퍼런스 | `silhouette`, `depth_estimate`, `normal_from_depth`, `turntable_select`, `consistency_check`, `reference_select` |
 | 3D | `model_generate`(유료), `mesh_validate`, `mesh_normalize`, `mesh_simplify`, `retopo`, `uv_unwrap`, `bake`, `texture_generate`(유료), `rig_apply`, `attach`, `render_views` |
 | 출력 | `sheet_pack`, `validate`, `review`, `export` |
@@ -295,7 +298,7 @@ C와 E는 모델이 생긴 뒤가 같아 `workflow::character` 하나로 구현�
 | 레퍼런스 보드 | 3B | 방향별 뷰, 충돌 표시, 선택 근거 |
 | 유료 호출 승인 | 3B | 보낼 파일, 예상 비용, 약관 상태 |
 | 베이스 메시 | 3C | 종류, 매개변수, 부착 |
-| 노드 편집기 | 4 | 그래프와 실행 상태 |
+| 작업 순서 | 4 | 단계마다 바뀐 그림, 고른 단계의 설정, 넣기·옮기기·빼기 |
 
 상태는 색과 함께 문구와 아이콘으로 표시한다.
 
