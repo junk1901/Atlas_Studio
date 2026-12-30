@@ -13,6 +13,7 @@ import type { PickFiles, Screen } from "./app";
 import type { AssetFilter } from "./bindings/AssetFilter";
 import type { AssetRow } from "./bindings/AssetRow";
 import type { Category } from "./bindings/Category";
+import type { Order } from "./bindings/Order";
 import type { RevisionState } from "./bindings/RevisionState";
 import type { RightsState } from "./bindings/RightsState";
 import { NO_FILTER, useAction, useAssetPages } from "./data";
@@ -29,6 +30,7 @@ import {
   STATE,
   stepAt,
 } from "./logic";
+import { UseOrderDialog } from "./order";
 import { PresetDialog } from "./preset";
 import { SetDialog } from "./sets";
 import { PackDialog } from "./sheet";
@@ -56,7 +58,7 @@ export function LibraryScreen(
     props;
   const { assets, rows, total } = useAssetPages(filter);
   const [dialog, setDialog] = useState<
-    "source" | "preset" | "sheet" | "set" | "ogg" | "tags" | null
+    "source" | "preset" | "order" | "sheet" | "set" | "ogg" | "tags" | null
   >(null);
   const { busy, error, run } = useAction();
   const filtered = Boolean(
@@ -97,6 +99,19 @@ export function LibraryScreen(
       if (deleted)
         notify(deletedText(ids.length), () => ipc.assetDelete(ids, false));
       else notify(`에셋 ${ids.length}개를 되살렸습니다`);
+    });
+  const follow = (order: Order) =>
+    run(async () => {
+      await ipc.pipelineRun(
+        project.id,
+        images.map((r) => r.base_id),
+        { ...order.recipe, preset_revision_id: project.preset_revision_id },
+      );
+      setDialog(null);
+      clear();
+      notify(
+        `그림 ${images.length}개를 “${order.name}” 순서로 만듭니다. 끝나면 확인하기에 모입니다.`,
+      );
     });
   const convert = () => {
     const preset = project.preset_revision_id;
@@ -282,6 +297,14 @@ export function LibraryScreen(
           <button
             type="button"
             className="btn"
+            disabled={busy || images.length === 0}
+            onClick={() => setDialog("order")}
+          >
+            저장한 순서로 하기
+          </button>
+          <button
+            type="button"
+            className="btn"
             disabled={busy || images.length < 2}
             onClick={() => setDialog("sheet")}
           >
@@ -407,6 +430,17 @@ export function LibraryScreen(
               `소리 ${sounds.length}개를 OGG로 바꿉니다. 끝나면 확인하기에 모입니다.`,
             );
           }}
+        />
+      )}
+      {dialog === "order" && (
+        <UseOrderDialog
+          project={project}
+          count={images.length}
+          busy={busy}
+          error={error}
+          onClose={() => setDialog(null)}
+          onPick={follow}
+          onOpenList={() => go({ at: "orders" })}
         />
       )}
       {dialog === "preset" && (

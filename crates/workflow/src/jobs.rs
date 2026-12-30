@@ -54,6 +54,9 @@ pub enum JobSpec {
         project_id: String,
         inputs: Vec<PipelineInput>,
         recipe: Recipe,
+        /// 배경을 지우는 단계가 못 지우는 그림에 쓴다. 이 PC에서 찾은 파일이고, 화면에서 받지 않는다.
+        #[serde(default)]
+        files: Option<ModelFiles>,
     },
     Export {
         request: ExportRequest,
@@ -315,11 +318,13 @@ impl JobSpec {
         project_id: &str,
         revision_ids: &[String],
         recipe: Recipe,
+        cutter: Option<ModelFiles>,
     ) -> Result<Self> {
         recipe.validate()?;
         Ok(Self::Pipeline {
             project_id: project_id.to_owned(),
             inputs: named(lib, revision_ids)?,
+            files: cutter.filter(|_| recipe.cuts_background()),
             recipe,
         })
     }
@@ -802,6 +807,7 @@ impl JobSpec {
     fn need(&self, lib: &Library, index: usize) -> Amounts {
         match self {
             Self::Import { units, .. } => import::need(&units[index]),
+            Self::Pipeline { files: Some(_), .. } => matte::need(),
             Self::Pipeline { inputs, recipe, .. } => lib
                 .read(|c| revision::get(c, &inputs[index].revision_id))
                 .map_or(Amounts::memory(0), |r| {
@@ -867,8 +873,14 @@ impl JobSpec {
                 ffmpeg,
             } => import_file(lib, &units[index], options, ffmpeg.as_deref(), item)?
                 .error_if_rejected(),
-            Self::Pipeline { inputs, recipe, .. } => {
-                pipeline::run(lib, &inputs[index].revision_id, recipe, item).map(drop)
+            Self::Pipeline {
+                project_id,
+                inputs,
+                recipe,
+                files,
+            } => {
+                let id = &inputs[index].revision_id;
+                pipeline::run_order(lib, project_id, id, recipe, files.as_ref(), item).map(drop)
             }
             Self::Export {
                 request,
@@ -1647,7 +1659,7 @@ mod tests {
             .collect();
         let (jobs, rx) = start(&env.lib);
         let before = env.count("revision");
-        let spec = JobSpec::pipeline(&env.lib, &env.project, &ids, recipe.clone()).unwrap();
+        let spec = JobSpec::pipeline(&env.lib, &env.project, &ids, recipe.clone(), None).unwrap();
         let id = jobs.submit(&spec).unwrap();
         assert_eq!(wait(&rx).state, JobState::Succeeded);
         assert_eq!(env.count("revision"), before + 3);
@@ -1663,7 +1675,8 @@ mod tests {
         let made = env.lib.read(|c| revision::get(c, &revision_id)).unwrap();
         assert_eq!(asset_id.as_ref(), Some(&made.asset_id));
         assert_eq!(made.parent_id.as_ref(), Some(&ids[2]));
-        let e = JobSpec::pipeline(&env.lib, &env.project, &["없음".into()], recipe).unwrap_err();
+        let e =
+            JobSpec::pipeline(&env.lib, &env.project, &["없음".into()], recipe, None).unwrap_err();
         assert_eq!(e.code, ErrorCode::NotFound);
     }
 

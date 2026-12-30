@@ -671,6 +671,25 @@ pub struct PreviewInfo {
     pub findings: Vec<Finding>,
 }
 
+/// 이름을 붙여 저장한 작업 순서. 어느 프로젝트에서나 쓰므로 규격은 할 때 정한다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Order {
+    pub id: String,
+    pub name: String,
+    pub recipe: Recipe,
+    #[ts(type = "number")]
+    pub updated_at: i64,
+}
+
+/// 단계마다 거기까지 한 그림. 하다가 안 되면 그 앞까지의 그림과 까닭이 있다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct OrderPreview {
+    pub steps: Vec<PreviewInfo>,
+    pub error: Option<AppError>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct LibraryInfo {

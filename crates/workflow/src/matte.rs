@@ -9,7 +9,7 @@ use studio_adapters::{
 };
 use studio_core::{AppError, BackgroundRemove, ErrorCode, ModelFile, Result, recipe::Op};
 use studio_processing::matte;
-use studio_storage::Library;
+use studio_storage::{Library, revision};
 
 use crate::{Item, pipeline, scheduler::Amounts, sheet};
 
@@ -87,6 +87,24 @@ pub fn need() -> Amounts {
         threads: u32::MAX,
         ..Amounts::memory(7 << 30)
     }
+}
+
+/// 단색이 아닌 배경을 만났는데 받아 둔 모델이 없을 때.
+pub fn no_model() -> AppError {
+    AppError::new(ErrorCode::InvalidInput).with_detail(
+        "배경이 복잡해 저절로 지우지 못했습니다. 설정에서 배경 제거에 쓸 AI 모델을 받은 뒤 다시 하거나, 배경이 한 가지 색인 그림을 쓰세요",
+    )
+}
+
+/// 같은 모델로 이 그림의 배경을 이미 지웠으면 그 결과.
+pub fn removed(lib: &Library, revision_id: &str, files: &ModelFiles) -> Result<Option<String>> {
+    let list = lib.read(|c| revision::list(c, &revision::get(c, revision_id)?.asset_id))?;
+    let same = |r: &studio_core::Revision| {
+        let op = r.recipe.as_ref().map(|r| &r.nodes[0].op);
+        r.parent_id.as_deref() == Some(revision_id)
+            && matches!(op, Some(Op::BackgroundRemove(p)) if p.sha256 == files.sha256)
+    };
+    Ok(list.into_iter().find(same).map(|r| r.id))
 }
 
 pub fn remove(

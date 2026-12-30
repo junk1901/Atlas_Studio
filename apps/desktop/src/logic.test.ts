@@ -15,6 +15,7 @@ import type { TurnFrame } from "./bindings/TurnFrame";
 import { modelUrl } from "./ipc";
 import {
   AS_IS,
+  addStep,
   adjusted,
   adjustOf,
   approvalProblem,
@@ -42,6 +43,7 @@ import {
   fitSource,
   fitted,
   fitZoom,
+  freeName,
   frontChoices,
   gridSize,
   guessKind,
@@ -61,8 +63,11 @@ import {
   mostUseful,
   motionPicks,
   moveFocus,
+  moveStep,
+  newOrder,
   nextFrame,
   onlyMade,
+  orderOf,
   type Placed,
   parseRows,
   parseTags,
@@ -75,7 +80,9 @@ import {
   receivedText,
   reduceGoals,
   reduceSource,
+  removeStep,
   resized,
+  resultSize,
   retopoGoal,
   retopoSource,
   retryLabel,
@@ -90,6 +97,7 @@ import {
   sideAt,
   sideFrame,
   stepAt,
+  stepsText,
   stepText,
   suggestDot,
   tagNames,
@@ -103,6 +111,7 @@ import {
   wholeOf,
   wholeSize,
   withOutline,
+  withResultSize,
   withSnap,
   withStep,
   withWhole,
@@ -1615,4 +1624,81 @@ test("소리와 팔레트는 이미 그럴 때만 종류로 고를 수 있다", 
   expect(categoriesFor("character")).not.toHaveProperty("audio");
   expect(categoriesFor("character")).not.toHaveProperty("palette");
   expect(categoriesFor("palette")).toHaveProperty("palette");
+});
+
+describe("저장하는 작업 순서", () => {
+  const start = newOrder();
+  const keys = (r: Recipe) => r.nodes.map((n) => n.key).join(" ");
+  const linked = (r: Recipe) =>
+    r.nodes.every(
+      (n, i) =>
+        n.inputs.image === (i ? `${r.nodes[i - 1]?.key}.image` : "$input"),
+    );
+
+  test("누른 자리에 단계를 넣고, 옮기고, 뺀다", () => {
+    expect(keys(start)).toBe("cut alpha trim scale");
+    // 외곽선은 둘레를 비우는 단계와 함께 들어가고 함께 빠진다.
+    const lined = addStep(start, "outline", 4);
+    expect(keys(lined)).toBe("cut alpha trim scale room outline");
+    expect(resultSize(lined)).toEqual({ width: 64, height: 64 });
+    expect(removeStep(lined, "outline")).toEqual(start);
+    // 순서에 정해진 자리가 있어도 누른 곳에 넣는다.
+    const early = addStep(start, "despeckle", 1);
+    expect(keys(early)).toBe("cut despeckle alpha trim scale");
+    const moved = moveStep(early, "despeckle", 1);
+    expect(keys(moved)).toBe("cut alpha despeckle trim scale");
+    expect([lined, early, moved].every(linked)).toBe(true);
+    expect(moveStep(start, "cut", -1)).toEqual(start);
+    expect(addStep(start, "palette", 4, "팔레트").nodes[4]?.params).toEqual({
+      ...{ space: "oklab", palette_revision_id: "팔레트", dither: 0 },
+    });
+  });
+
+  test("결과의 긴 변을 고르면 여백과 도트까지 더해 그 크기가 된다", () => {
+    const big = addStep(
+      addStep(addStep(start, "pad", 4), "outline", 5),
+      "dots",
+      9,
+    );
+    expect(resultSize(big)).toEqual({ width: 128, height: 128 });
+    const small = withResultSize(big, 32);
+    expect(resultSize(small)).toEqual({ width: 32, height: 32 });
+    expect(small.nodes.find((n) => n.key === "room")?.params).toMatchObject({
+      left: 1,
+    });
+    // 여백을 빼도 결과의 크기는 그대로다.
+    expect(resultSize(removeStep(big, "pad"))).toEqual(resultSize(big));
+    expect(resultSize(removeStep(big, "dots"))).toEqual({
+      ...{ width: 64, height: 64 },
+    });
+    // 줄이는 단계가 없으면 결과의 크기는 그림마다 다르다.
+    const free = removeStep(big, "scale");
+    expect(resultSize(free)).toBeNull();
+    expect(free.nodes.some((n) => n.key === "dots")).toBe(false);
+  });
+
+  test("만든 그림에서 저장할 수 있는지 가린다", () => {
+    const rev = (type: string) =>
+      ({ recipe: { nodes: [{ type }] } }) as unknown as Revision;
+    const made = removeStep(start, "cut");
+    expect(orderOf(made, rev("background_remove"))).toEqual({ recipe: start });
+    expect(orderOf(made, rev("sheet_split"))).toEqual({ recipe: made });
+    const whole = withWhole(made, { width: 100, height: 50, dot: 1 });
+    expect(orderOf(whole, rev("x"))).toMatchObject({
+      problem: expect.stringContaining("원본 크기"),
+    });
+    const render = {
+      ...start,
+      nodes: [{ ...start.nodes[0], type: "model_render" }],
+    } as unknown as Recipe;
+    expect(orderOf(render, rev("x"))).toBeNull();
+    expect(stepsText(addStep(start, "outline", 4))).toBe(
+      "배경 지우기, 흐린 곳 정리, 둘레 자르기, 64로 줄이기, 외곽선 두르기",
+    );
+  });
+
+  test("새 순서의 이름은 겹치지 않는다", () => {
+    expect(freeName("새 순서", [])).toBe("새 순서");
+    expect(freeName("새 순서", ["새 순서", "새 순서 2"])).toBe("새 순서 3");
+  });
 });

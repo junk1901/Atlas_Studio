@@ -34,6 +34,8 @@ import type { LicenseTerms } from "./bindings/LicenseTerms";
 import type { ModelAttach } from "./bindings/ModelAttach";
 import type { ModelNormalize } from "./bindings/ModelNormalize";
 import type { Motion } from "./bindings/Motion";
+import type { Order } from "./bindings/Order";
+import type { OrderPreview } from "./bindings/OrderPreview";
 import type { Picked } from "./bindings/Picked";
 import type { PresetRevision } from "./bindings/PresetRevision";
 import type { PreviewInfo } from "./bindings/PreviewInfo";
@@ -198,6 +200,12 @@ export const ipc = {
   presetList: () => call<PresetRevision[]>("preset_list"),
   presetSave: (name: string, spec: StylePreset) =>
     call<PresetRevision>("preset_save", { name, spec }),
+  orderList: () => call<Order[]>("order_list"),
+  orderSave: (id: string | null, name: string, recipe: Recipe) =>
+    call<Order>("order_save", { id, name, recipe }),
+  orderDelete: (id: string) => call<null>("order_delete", { id }),
+  orderPreview: (revisionId: string, recipe: Recipe) =>
+    call<OrderPreview>("order_preview", { revisionId, recipe }),
   pipelineRecipe: (presetRevisionId: string) =>
     call<Recipe>("pipeline_recipe", { presetRevisionId }),
   pipelinePreview: (revisionId: string, recipe: Recipe) =>

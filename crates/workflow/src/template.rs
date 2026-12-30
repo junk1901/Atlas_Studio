@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use studio_core::{AppError, ErrorCode, JobOutput, Result, ToolInfo, TurnPick, new_id};
+use studio_core::{ErrorCode, JobOutput, Result, ToolInfo, TurnPick, new_id};
 use studio_processing::reference::find;
 use studio_storage::{Library, revision};
 
@@ -141,10 +141,9 @@ impl Template {
             // 단색 배경은 다음 단계가 지운다. 다시 실행하면 이미 지운 그림은 지나간다.
             if find(pipeline::load_image(lib, &id)?).is_err() {
                 let Some(files) = files else {
-                    return Err(AppError::new(ErrorCode::InvalidInput).with_detail(format!(
-                        "{}: 배경이 복잡해 저절로 지우지 못했습니다. 설정에서 배경 제거에 쓸 AI 모델을 받은 뒤 다시 하거나, 배경이 한 가지 색인 그림을 쓰세요",
-                        v.label
-                    )));
+                    let e = matte::no_model();
+                    let why = e.detail.clone().unwrap_or_default();
+                    return Err(e.with_detail(format!("{}: {why}", v.label)));
                 };
                 id = matte::remove(lib, &self.project_id, &id, files, &each)?;
             }
@@ -167,8 +166,8 @@ pub(crate) mod tests {
 
     use studio_adapters::ffmpeg;
     use studio_core::{
-        HandoffResult, JobEvent, JobState, NodeState, ReferencePlace, ReferenceSet, ServicePlan,
-        SourceOrigin, ToolKind, recipe::Op,
+        AppError, HandoffResult, JobEvent, JobState, NodeState, ReferencePlace, ReferenceSet,
+        ServicePlan, SourceOrigin, ToolKind, recipe::Op,
     };
     use studio_processing::{Rgba, RgbaImage, encode_png};
     use studio_storage::{asset, reference};

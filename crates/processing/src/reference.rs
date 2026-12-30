@@ -154,6 +154,14 @@ fn cut_flat(im: &RgbaImage) -> Option<(RgbaImage, bool)> {
     Some((out, flat))
 }
 
+/// 한 가지 색인 배경을 지운다. 이미 투명한 그림은 그대로 준다.
+pub fn cut_background(im: &RgbaImage) -> Result<RgbaImage> {
+    find(im.clone()).map(|s| s.image).map_err(|_| {
+        AppError::new(ErrorCode::InvalidInput)
+            .with_detail("배경이 한 가지 색이 아니라 저절로 지우지 못했습니다")
+    })
+}
+
 /// 그림에서 대상을 찾는다. 투명한 곳이 없으면 단색 배경을 지운다.
 pub fn find(im: RgbaImage) -> Result<Subject> {
     let bad = |why: &str| Err(AppError::new(ErrorCode::InvalidInput).with_detail(why));

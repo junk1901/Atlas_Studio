@@ -1062,7 +1062,7 @@ export function approvalProblem(
 
 /** 단계의 순서. 색을 맞추기 전에 떨림을 없애고, 맞춘 뒤에 도트를 다듬는다. */
 const STEPS = [
-  ...["alpha", "snap", "trim", "scale", "room", "pad"],
+  ...["cut", "alpha", "snap", "trim", "scale", "room", "pad"],
   ...["stabilize", "palette", "despeckle", "outline", "dots"],
 ];
 
@@ -1085,10 +1085,15 @@ export function withStep(
     const node = { ...step, key, version: 1, inputs: {} } as Node;
     nodes.splice(at < 0 ? nodes.length : at, 0, node);
   }
+  return linked({ ...recipe, nodes });
+}
+
+/** 단계를 늘어놓은 차례대로 잇는다. */
+function linked(recipe: Recipe): Recipe {
   let from = "$input";
   return {
     ...recipe,
-    nodes: nodes.map((n): Node => {
+    nodes: recipe.nodes.map((n): Node => {
       const inputs = { image: from };
       from = `${n.key}.image`;
       return { ...n, inputs };
@@ -1206,6 +1211,248 @@ export function wholeOf(recipe: Recipe): Whole | null {
   return { width, height, dot: Math.round(width / small.width) };
 }
 const sizeOf = ({ width, height }: Area): Area => ({ width, height });
+
+// ---- 저장하는 작업 순서. 단계의 이름(`key`)은 `STEPS`와 같고 한 번씩만 넣는다.
+
+export const STEP_NAME: Record<string, string> = {
+  cut: "배경 지우기",
+  alpha: "흐린 곳 정리",
+  snap: "도트 칸 맞추기",
+  trim: "둘레 자르기",
+  scale: "도트로 줄이기",
+  room: "둘레 한 칸 비우기",
+  pad: "여백 넣기",
+  stabilize: "깜빡임 줄이기",
+  palette: "색 맞추기",
+  despeckle: "튀는 점 지우기",
+  outline: "외곽선 두르기",
+  dots: "크게 키우기",
+};
+/** 처음 넣을 때의 값. 둘레를 비우는 단계는 외곽선이, 팔레트는 고른 것이 정한다. */
+const FIRST: Record<string, Part> = {
+  cut: { type: "background_cut", params: {} },
+  alpha: { type: "alpha_clean", params: { threshold: 128, mode: "binary" } },
+  snap: { type: "pixel_snap", params: { cell: null } },
+  trim: { type: "crop_trim", params: {} },
+  scale: {
+    type: "pixel_resize",
+    params: {
+      ...{ method: "nearest", width: 64, height: 64 },
+      ...{ fit: "contain", align: "bottom" },
+    },
+  },
+  pad: { type: "pad", params: { left: 4, top: 4, right: 4, bottom: 4 } },
+  stabilize: { type: "stabilize", params: { tolerance: 4 } },
+  despeckle: { type: "despeckle", params: {} },
+  outline: { type: "outline", params: { color: null } },
+  dots: {
+    type: "pixel_resize",
+    params: {
+      ...{ method: "nearest", width: 128, height: 128 },
+      ...{ fit: "stretch", align: "center" },
+    },
+  },
+};
+/** 이 순서에 더 넣을 수 있는 단계. */
+export const stepsToAdd = (recipe: Recipe) =>
+  STEPS.filter((k) => k !== "room" && !recipe.nodes.some((n) => n.key === k));
+
+export const newOrder = (): Recipe =>
+  ["cut", "alpha", "trim", "scale"].reduce<Recipe>(
+    (recipe, key) => withStep(recipe, key, FIRST[key] ?? null),
+    { schema_version: 1, preset_revision_id: null, tools: [], nodes: [] },
+  );
+
+/** `key`인 단계 앞까지 한 그림의 크기. 주지 않으면 결과의 크기다. 그림마다 다르면 null. */
+export function resultSize(recipe: Recipe, key?: string): Area | null {
+  let size: Area | null = null;
+  for (const n of recipe.nodes) {
+    if (n.key === key) break;
+    if (n.type === "crop_trim") size = null;
+    else if (n.type === "pixel_resize") size = sizeOf(n.params);
+    else if (n.type === "pad" && size)
+      size = {
+        width: size.width + n.params.left + n.params.right,
+        height: size.height + n.params.top + n.params.bottom,
+      };
+  }
+  return size;
+}
+
+type Small = Area & { dot: number };
+/** 크게 키우기 전의 크기와, 도트 하나를 몇 배로 키우는지. */
+export function smallOf(recipe: Recipe): Small | null {
+  const small = resultSize(recipe, "dots");
+  const dots = recipe.nodes.find((n) => n.key === "dots");
+  if (!small || dots?.type !== "pixel_resize")
+    return small && { ...small, dot: 1 };
+  const dot = Math.max(1, Math.round(dots.params.width / small.width));
+  return { ...small, dot };
+}
+
+/** 여백과 선이 차지하는 자리를 빼고 줄여서, 다 하면 `to`가 되게 한다. */
+function settle(recipe: Recipe, to: Small | null): Recipe {
+  if (!to) return recipe;
+  const taken = resultSize(recipe, "dots");
+  const scale = recipe.nodes.find((n) => n.key === "scale");
+  if (!taken || scale?.type !== "pixel_resize") return recipe;
+  const size = (key: string, old: Area): Area =>
+    key === "dots"
+      ? { width: to.width * to.dot, height: to.height * to.dot }
+      : {
+          width: Math.max(1, to.width - taken.width + old.width),
+          height: Math.max(1, to.height - taken.height + old.height),
+        };
+  return {
+    ...recipe,
+    nodes: recipe.nodes.map((n) =>
+      n.type === "pixel_resize"
+        ? { ...n, params: { ...n.params, ...size(n.key, n.params) } }
+        : n,
+    ),
+  };
+}
+
+/** 단계의 설정을 바꾼다. 여백을 바꿔도 결과의 크기는 그대로다. */
+export const setParams = (
+  recipe: Recipe,
+  key: string,
+  params: object,
+): Recipe =>
+  settle(
+    {
+      ...recipe,
+      nodes: recipe.nodes.map((n) =>
+        n.key === key
+          ? ({ ...n, params: { ...n.params, ...params } } as Node)
+          : n,
+      ),
+    },
+    key === "scale" ? null : smallOf(recipe),
+  );
+
+/** 결과의 긴 변을 `side`로 바꾼다. 여백은 같은 비율로 줄고, 선이 지나갈 한 칸은 그대로다. */
+export function withResultSize(recipe: Recipe, side: number): Recipe {
+  const small = smallOf(recipe);
+  if (!small) return recipe;
+  const by = side / small.dot / Math.max(small.width, small.height);
+  const to = (n: number) => Math.max(1, Math.round(n * by));
+  const nodes = recipe.nodes.map((n) => {
+    if (n.key !== "pad" || n.type !== "pad") return n;
+    const { left, top, right, bottom } = n.params;
+    const near = (v: number) => Math.round(v * by);
+    const params = {
+      ...{ left: near(left), top: near(top) },
+      ...{ right: near(right), bottom: near(bottom) },
+    };
+    return { ...n, params };
+  });
+  const size = { width: to(small.width), height: to(small.height) };
+  return settle({ ...recipe, nodes }, { ...size, dot: small.dot });
+}
+
+/** 도트 하나를 몇 배로 키울지 바꾼다. */
+export function withDots(recipe: Recipe, dot: number): Recipe {
+  const small = smallOf(recipe);
+  return small ? settle(recipe, { ...small, dot }) : recipe;
+}
+
+/** `at`번째 자리에 단계를 넣는다. */
+export function addStep(
+  recipe: Recipe,
+  key: string,
+  at: number,
+  palette = "",
+): Recipe {
+  const next = recipe.nodes[at]?.key;
+  const step: Part | undefined =
+    key === "palette"
+      ? {
+          type: "palette_map",
+          params: { space: "oklab", palette_revision_id: palette, dither: 0 },
+        }
+      : FIRST[key];
+  if (!step) return recipe;
+  let made =
+    key === "outline"
+      ? withOutline(recipe, { color: null })
+      : key === "snap"
+        ? withSnap(recipe, { cell: null })
+        : withStep(recipe, key, step);
+  const node = made.nodes.find((n) => n.key === key);
+  const rest = made.nodes.filter((n) => n.key !== key);
+  const to = next ? rest.findIndex((n) => n.key === next) : rest.length;
+  if (node) made = linked({ ...made, nodes: rest.toSpliced(to, 0, node) });
+  const small = smallOf(recipe) ?? { width: 64, height: 64, dot: 1 };
+  return settle(made, key === "dots" ? { ...small, dot: 2 } : small);
+}
+
+/** 단계를 왼쪽이나 오른쪽으로 `by`칸 옮긴다. */
+export function moveStep(recipe: Recipe, key: string, by: number): Recipe {
+  const at = recipe.nodes.findIndex((n) => n.key === key);
+  const node = recipe.nodes[at];
+  if (!node || !recipe.nodes[at + by]) return recipe;
+  const nodes = recipe.nodes.toSpliced(at, 1).toSpliced(at + by, 0, node);
+  return linked({ ...recipe, nodes });
+}
+
+/** 단계를 뺀다. 여백이나 외곽선을 빼도 결과의 크기는 그대로다. */
+export function removeStep(recipe: Recipe, key: string): Recipe {
+  if (key === "outline")
+    return settle(withOutline(recipe, null), smallOf(recipe));
+  if (key === "snap") return withSnap(recipe, null);
+  if (key === "scale")
+    return withStep(withStep(recipe, "scale", null), "dots", null);
+  return settle(withStep(recipe, key, null), smallOf(recipe));
+}
+
+/** 이 결과를 만든 순서. 그림을 고치는 순서가 아니면 null이고, 다른 그림에 쓸 수 없으면 까닭이 있다. */
+export function orderOf(
+  recipe: Recipe,
+  base: Revision,
+): { recipe: Recipe } | { problem: string } | null {
+  if (recipe.nodes.some((n) => !(n.key in STEP_NAME) || !isPictureStep(n.type)))
+    return null;
+  const scale = recipe.nodes.find((n) => n.key === "scale");
+  if (
+    wholeOf(recipe) &&
+    scale?.type === "pixel_resize" &&
+    scale.params.fit === "stretch"
+  )
+    return {
+      problem:
+        "원본 크기를 지킨 그림은 그림마다 크기가 달라 순서로 저장할 수 없습니다. “고치기”에서 규격에 맞춰 만든 뒤 저장하세요.",
+    };
+  const cut = base.recipe?.nodes[0]?.type === "background_remove";
+  return {
+    recipe: {
+      ...(cut ? withStep(recipe, "cut", FIRST.cut ?? null) : recipe),
+      preset_revision_id: null,
+    },
+  };
+}
+const isPictureStep = (type: string) =>
+  type === "palette_map" || Object.values(FIRST).some((s) => s.type === type);
+
+/** 순서를 한 줄로 적은 것. 저절로 따라오는 여백은 뺀다. */
+export const stepsText = (recipe: Recipe) =>
+  recipe.nodes
+    .filter((n) => n.type !== "pad")
+    .map((n) => {
+      const size = n.key === "scale" ? resultSize(recipe) : null;
+      return size
+        ? `${Math.max(size.width, size.height)}로 줄이기`
+        : STEP_NAME[n.key];
+    })
+    .join(", ");
+
+/** `taken`과 겹치지 않는 이름. */
+export function freeName(name: string, taken: string[]): string {
+  let n = 1;
+  const named = () => (n === 1 ? name : `${name} ${n}`);
+  while (taken.includes(named())) n++;
+  return named();
+}
 
 /** 너비와 높이를 모두 나누는 도트 크기. 16보다 굵은 것은 쓸 일이 없다. */
 export const dotSizes = ({ width, height }: Area) =>

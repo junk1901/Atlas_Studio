@@ -15,7 +15,8 @@ export function check(name, ok, detail = "") {
 }
 
 /** 가운데에 반투명한 원이 있는 정사각형 PNG. */
-export function png(size) {
+/** 둥근 그림. `paint`를 주면 자리마다 그 색을 칠한다. */
+export function png(size, paint) {
   const chunk = (type, data) => {
     const body = Buffer.concat([Buffer.from(type), data]);
     const out = Buffer.alloc(body.length + 8);
@@ -32,7 +33,7 @@ export function png(size) {
   for (let y = 0; y < size; y++)
     for (let x = 0; x < size; x++) {
       const far = Math.hypot(x - size / 2, y - size / 2) / (size / 2);
-      rows.set([200, x, y, far < 0.7 ? 255 : far < 0.9 ? 150 : 0], y * (size * 4 + 1) + 1 + x * 4);
+      rows.set(paint?.(x, y, far) ?? [200, x, y, far < 0.7 ? 255 : far < 0.9 ? 150 : 0], y * (size * 4 + 1) + 1 + x * 4);
     }
   const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
   return Buffer.concat([signature, chunk("IHDR", head), chunk("IDAT", deflateSync(rows)), chunk("IEND", Buffer.alloc(0))]);
