@@ -142,11 +142,18 @@ export function AssetScreen(
     setInfo: (open: boolean) => void;
     /** 모든 에셋에서 고른 것에서 뺀다. */
     unselect: (id: string) => void;
+    /** 다른 프로젝트로 옮겨 간다. */
+    enter: (projectId: string) => void;
   },
 ) {
-  const { route, go } = props;
+  const { route, go, enter, project } = props;
   const id = route.ids[route.index] ?? "";
   const detail = useAsset(id);
+  // 출처를 따라가면 다른 프로젝트의 에셋이 열린다. 이쪽 규격으로 고치지 않게 그 프로젝트로 옮겨 간다.
+  const home = detail.data?.project_id ?? project.id;
+  useEffect(() => {
+    if (home !== project.id) enter(home);
+  }, [home, project.id, enter]);
   const step = (by: number) => go({ ...route, index: route.index + by });
   const { busy, error, run } = useAction();
   const deleted = detail.data?.deleted ?? false;
@@ -167,6 +174,7 @@ export function AssetScreen(
       <ErrorBox error={error ?? detail.error} />
       {detail.data && (
         <Detail
+          key={project.id}
           {...props}
           detail={detail.data}
           review={route.review}
@@ -691,7 +699,12 @@ function Detail(
                 findings={found}
                 busy={right.model !== null && findings.isPending}
                 error={findings.error}
-                original={image && !preview && right.origin === "original"}
+                original={
+                  image &&
+                  !preview &&
+                  right.origin === "original" &&
+                  right.state !== "approved"
+                }
                 onSpot={(at) => {
                   setFlat(true);
                   setSpot(at);
@@ -861,6 +874,7 @@ function Info(
   },
 ) {
   const { detail, revision, original } = props;
+  const from = detail.shared;
   const rights = useQuery({
     queryKey: ["rights", revision.id],
     queryFn: () => ipc.rightsGet(revision.id),
@@ -889,7 +903,29 @@ function Info(
       <section className="panel space-y-2">
         <h2>출처와 권리</h2>
         <p>
-          얻은 방법: {ORIGIN[detail.source.origin]}
+          얻은 방법:{" "}
+          {from ? (
+            <>
+              {from.project} 프로젝트의{" "}
+              <button
+                type="button"
+                className="link"
+                onClick={() =>
+                  props.go({
+                    at: "asset",
+                    ids: [from.asset_id],
+                    index: 0,
+                    review: false,
+                  })
+                }
+              >
+                {from.asset}
+              </button>
+              에서 가져온 것
+            </>
+          ) : (
+            ORIGIN[detail.source.origin]
+          )}
           {detail.source.creator && `, 제작자 ${detail.source.creator}`}
         </p>
         {detail.source.tool && (

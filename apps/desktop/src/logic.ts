@@ -836,6 +836,7 @@ export type Step = "import" | "make" | "check" | "export";
 /** 화면 `at`이 어느 순서인가. `state`는 보고 있는 에셋이나 거른 목록의 상태다. */
 export function stepAt(at: string, state: RevisionState | null): Step | null {
   if (at === "import" || at === "export") return at;
+  if (at === "share") return "import";
   if (at === "generate" || at === "sets" || at === "bases") return "make";
   if (at !== "asset" && at !== "library") return null;
   if (state === "draft") return "make";
@@ -1245,6 +1246,12 @@ export function resized(
 /** 지운 뒤의 알림. 알림을 닫은 뒤에 되살릴 곳도 알려 준다. */
 export const deletedText = (count: number) =>
   `에셋 ${count}개를 지웠습니다. 모든 에셋의 상태에서 '지운 것'을 고르면 언제든 되살릴 수 있습니다.`;
+
+/** 다른 프로젝트에서 가져온 뒤의 알림. */
+export const sharedText = (made: number, had: number) =>
+  made
+    ? `에셋 ${made}개를 가져왔습니다${had ? `. ${had}개는 이미 가져온 것입니다` : ""}`
+    : "이미 모두 가져온 에셋입니다";
 
 /** 변환을 시작할 리비전. 원본이거나, 프레임으로 나눈 시트거나, SVG를 그리거나 배경을 지운 그림이다. */
 export function baseOf(revisions: Revision[], from: Revision): Revision {

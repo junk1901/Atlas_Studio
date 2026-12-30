@@ -1,4 +1,3 @@
-import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Check } from "lucide-react";
 import {
@@ -16,7 +15,7 @@ import type { AssetRow } from "./bindings/AssetRow";
 import type { Category } from "./bindings/Category";
 import type { RevisionState } from "./bindings/RevisionState";
 import type { RightsState } from "./bindings/RightsState";
-import { NO_FILTER, useAction } from "./data";
+import { NO_FILTER, useAction, useAssetPages } from "./data";
 import { checkAll } from "./home";
 import { ipc } from "./ipc";
 import {
@@ -55,16 +54,7 @@ export function LibraryScreen(
 ) {
   const { project, go, notify, filter, setFilter, selected, setSelected } =
     props;
-  const assets = useInfiniteQuery({
-    queryKey: ["assets", "all", filter],
-    queryFn: ({ pageParam }) => ipc.assetList(filter, pageParam),
-    initialPageParam: null as string | null,
-    getNextPageParam: (page) => page.next,
-    // 글자를 칠 때마다 목록이 비었다 차지 않게 한다.
-    placeholderData: keepPreviousData,
-  });
-  const rows = assets.data?.pages.flatMap((p) => p.rows) ?? [];
-  const total = assets.data?.pages[0]?.total ?? 0;
+  const { assets, rows, total } = useAssetPages(filter);
   const [dialog, setDialog] = useState<
     "source" | "preset" | "sheet" | "set" | "ogg" | "tags" | null
   >(null);
@@ -427,7 +417,7 @@ export function LibraryScreen(
 }
 
 /** 보이는 줄만 그리는 그림 목록. 초점은 목록 하나에 두고 방향키로 옮긴다. */
-function Grid(props: {
+export function Grid(props: {
   rows: AssetRow[];
   total: number;
   selected: Map<string, AssetRow>;

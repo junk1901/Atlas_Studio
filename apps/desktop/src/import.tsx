@@ -4,7 +4,7 @@ import type { Category } from "./bindings/Category";
 import type { ImportReport } from "./bindings/ImportReport";
 import type { JobItem } from "./bindings/JobItem";
 import type { SourceInfo } from "./bindings/SourceInfo";
-import { refresh, useAction, useItems, useJobs } from "./data";
+import { refresh, useAction, useItems, useJobs, useProjects } from "./data";
 import { ipc } from "./ipc";
 import {
   CATEGORY,
@@ -39,6 +39,7 @@ export function ImportScreen(
   const [keep, setKeep] = useState(false);
   const { busy, error, run } = useAction();
   const jobs = useJobs();
+  const projects = useProjects();
   /** 파일 하나만 가져오는 작업. 이 화면에서 시작한 것만 끝나면 바로 연다. */
   const [single, setSingle] = useState<string | null>(null);
   const made = onlyMade(useItems(single).data);
@@ -97,6 +98,15 @@ export function ImportScreen(
         >
           폴더 고르기
         </button>
+        {(projects.data?.length ?? 0) > 1 && (
+          <button
+            type="button"
+            className="btn"
+            onClick={() => go({ at: "share" })}
+          >
+            다른 프로젝트에서 가져오기
+          </button>
+        )}
       </div>
       <ErrorBox error={error} />
       <div className="grid grid-cols-[minmax(0,1fr)_20rem] items-start gap-4">

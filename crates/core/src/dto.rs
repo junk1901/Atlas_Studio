@@ -554,6 +554,9 @@ pub struct AssetFilter {
     /// 지운 에셋만 본다. 아니면 지우지 않은 것만 본다.
     #[serde(default)]
     pub deleted: bool,
+    /// 최신 리비전 대신 쓰기로 한 리비전을 본다. 쓰기로 한 것이 없는 에셋은 빠진다.
+    #[serde(default)]
+    pub approved: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -592,6 +595,7 @@ pub struct AssetPage {
 #[ts(export)]
 pub struct AssetDetail {
     pub row: AssetRow,
+    pub project_id: String,
     /// 지운 에셋도 되살리거나, 이것으로 만든 그림의 출처를 고치러 열 수 있다.
     pub deleted: bool,
     pub source: SourceInfo,
@@ -611,6 +615,17 @@ pub struct AssetDetail {
     pub received: Option<Received>,
     /// 기본 모델로 등록했을 때만 있다.
     pub base: Option<BaseKind>,
+    /// 다른 프로젝트에서 가져왔을 때만 있다.
+    pub shared: Option<SharedFrom>,
+}
+
+/// 다른 프로젝트의 어느 에셋에서 가져왔는지. 둘 다 지금 이름이다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SharedFrom {
+    pub asset_id: String,
+    pub project: String,
+    pub asset: String,
 }
 
 /// 다른 모델의 출발점으로 쓰려고 등록한 모델.

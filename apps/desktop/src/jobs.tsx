@@ -19,7 +19,7 @@ import { ErrorBox, Progress } from "./ui";
 export function Jobs(props: {
   jobId: string | null;
   go: (r: Route) => void;
-  open: (projectId: string | null, assetId: string) => void;
+  open: (assetId: string) => void;
 }) {
   const jobs = useJobs();
   const [picked, pick] = useState(props.jobId);
@@ -71,13 +71,7 @@ export function Jobs(props: {
           </table>
         </div>
       )}
-      {shown && (
-        <Items
-          key={shown.id}
-          job={shown}
-          open={(asset) => props.open(shown.project_id, asset)}
-        />
-      )}
+      {shown && <Items key={shown.id} job={shown} open={props.open} />}
     </div>
   );
 }

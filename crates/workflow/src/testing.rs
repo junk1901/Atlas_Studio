@@ -257,6 +257,11 @@ pub fn export_one(env: &Env, made: &Revision) -> (serde_json::Value, PathBuf) {
         waived_rules: vec![],
     };
     review::decide(&env.lib, &decision).unwrap();
+    export_shared(env, made)
+}
+
+/// 이미 승인한 리비전 하나를 내보낸다.
+pub fn export_shared(env: &Env, made: &Revision) -> (serde_json::Value, PathBuf) {
     let out = env.dir.path().join(new_id());
     fs::create_dir(&out).unwrap();
     let request = ExportRequest {

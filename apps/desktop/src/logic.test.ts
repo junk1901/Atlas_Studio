@@ -85,6 +85,7 @@ import {
   serviceTerms,
   setNotes,
   setStep,
+  sharedText,
   shownModel,
   sideAt,
   sideFrame,
@@ -205,6 +206,7 @@ describe("에셋 상태 문구", () => {
 describe("순서 안내", () => {
   test("화면과 에셋의 상태로 지금 순서를 안다", () => {
     expect(stepAt("import", null)).toBe("import");
+    expect(stepAt("share", null)).toBe("import");
     expect(stepAt("generate", null)).toBe("make");
     expect(stepAt("sets", null)).toBe("make");
     expect(stepAt("export", null)).toBe("export");
@@ -213,6 +215,13 @@ describe("순서 안내", () => {
     expect(stepAt("asset", "approved")).toBe("check");
     expect(stepAt("library", "draft")).toBe("make");
     expect(stepAt("library", "in_review")).toBe("check");
+  });
+  test("이미 가져온 에셋은 빼고 센다", () => {
+    expect(sharedText(3, 0)).toBe("에셋 3개를 가져왔습니다");
+    expect(sharedText(2, 1)).toBe(
+      "에셋 2개를 가져왔습니다. 1개는 이미 가져온 것입니다",
+    );
+    expect(sharedText(0, 2)).toBe("이미 모두 가져온 에셋입니다");
   });
   test("순서와 상관없는 화면에서는 아무것도 짚지 않는다", () => {
     for (const at of ["home", "jobs", "settings", "library", "asset"])

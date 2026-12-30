@@ -36,11 +36,14 @@ import {
 } from "./logic";
 import { SetsScreen } from "./sets";
 import { SettingsScreen } from "./settings";
+import { ShareScreen } from "./share";
 import { Dialog, ErrorBox, Progress, TextField } from "./ui";
 
 export type Route =
   | { at: "home" }
   | { at: "import" }
+  /** 다른 프로젝트에서 쓰기로 한 에셋을 골라 가져온다. */
+  | { at: "share" }
   | { at: "generate" }
   /** 같은 대상을 여러 방향에서 본 그림의 묶음. `jobId`는 지금 그림을 준비하는 작업이다. */
   | { at: "sets"; jobId?: string }
@@ -165,14 +168,17 @@ function Shell({ root, projects }: { root: string; projects: Project[] }) {
     },
     [notify],
   );
-  const enter = (id: string) => {
-    localStorage.setItem(memory, id);
-    setProjectId(id);
-    setSelected(new Map());
-    setBatches([]);
-    setFolder(null);
-    place.current = { scroll: 0, focus: 0 };
-  };
+  const enter = useCallback(
+    (id: string) => {
+      localStorage.setItem(memory, id);
+      setProjectId(id);
+      setSelected(new Map());
+      setBatches([]);
+      setFolder(null);
+      place.current = { scroll: 0, focus: 0 };
+    },
+    [memory],
+  );
   const choose = (id: string) => {
     enter(id);
     go({ at: "home" });
@@ -310,6 +316,7 @@ function Shell({ root, projects }: { root: string; projects: Project[] }) {
           <AssetScreen
             key={asset}
             {...screen}
+            enter={enter}
             onAsk={setAsk}
             info={info}
             setInfo={setInfo}
@@ -323,7 +330,7 @@ function Shell({ root, projects }: { root: string; projects: Project[] }) {
         ) : (
           <div className="min-h-0 flex-1 overflow-y-auto">
             <div
-              className={`mx-auto max-w-[100rem] px-7 py-5 ${route.at === "library" ? "h-full" : ""}`}
+              className={`mx-auto max-w-[100rem] px-7 py-5 ${route.at === "library" || route.at === "share" ? "h-full" : ""}`}
             >
               {route.at === "home" && (
                 <Home key={project.id} {...screen} pick={pick} />
@@ -335,6 +342,9 @@ function Shell({ root, projects }: { root: string; projects: Project[] }) {
                   batches={batches}
                   setBatches={setBatches}
                 />
+              )}
+              {route.at === "share" && (
+                <ShareScreen key={project.id} {...screen} />
               )}
               {route.at === "generate" && (
                 <GenerateScreen key={project.id} {...screen} />
@@ -369,10 +379,7 @@ function Shell({ root, projects }: { root: string; projects: Project[] }) {
               {route.at === "jobs" && (
                 <Jobs
                   go={go}
-                  // 작업 목록에는 모든 프로젝트의 작업이 있다. 에셋은 그 프로젝트의 규격으로 본다.
-                  open={(id, asset) => {
-                    const to = projects.find((p) => p.id === id);
-                    if (to && to !== project) enter(to.id);
+                  open={(asset) => {
                     go({ at: "asset", ids: [asset], index: 0, review: false });
                   }}
                   jobId={route.jobId}

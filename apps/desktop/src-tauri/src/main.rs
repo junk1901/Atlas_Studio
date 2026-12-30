@@ -120,6 +120,7 @@ fn main() {
             commands::asset_get,
             commands::asset_rename,
             commands::asset_category,
+            commands::asset_share,
             commands::asset_delete,
             commands::revision_delete,
             commands::base_list,

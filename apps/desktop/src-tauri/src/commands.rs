@@ -269,6 +269,12 @@ pub fn asset_category(s: S, id: String, category: Category) -> Result<()> {
         .write(|tx| asset::set_category(tx, &id, category))
 }
 
+/// 다른 프로젝트에서 쓰기로 한 에셋을 가져와 새로 생긴 에셋을 돌려준다.
+#[tauri::command(async)]
+pub fn asset_share(s: S, project_id: String, ids: Vec<String>) -> Result<Vec<String>> {
+    s.library()?.write(|tx| asset::share(tx, &project_id, &ids))
+}
+
 /// 라이브러리에서 빼거나 되살린다.
 #[tauri::command(async)]
 pub fn asset_delete(s: S, ids: Vec<String>, deleted: bool) -> Result<()> {

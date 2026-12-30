@@ -158,6 +158,49 @@ pub fn insert_derived(db: &Connection, n: &NewDerived<'_>) -> Result<String> {
     Ok(id)
 }
 
+/// 쓰기로 한 `from`을 에셋 `asset_id`의 첫 리비전으로 가져온다. 파일은 같은 것을 가리키고, 검사 결과와 승인
+/// 기록도 옮겨 온다. 이 에셋에는 만들기 전의 것이 없으므로 만든 방법은 `recipe`로 찾는다.
+pub(crate) fn share(db: &Connection, from: &str, asset_id: &str) -> Result<String> {
+    let id = new_id();
+    db.execute(
+        "INSERT INTO revision(id, asset_id, seq, origin, state, created_at)
+         VALUES (?1, ?2, 1, 'original', 'approved', ?3)",
+        params![id, asset_id, now_ms()],
+    )?;
+    db.execute(
+        "INSERT INTO revision_file(revision_id, role, rel_path, blob_hash, meta_json)
+         SELECT ?2, role, rel_path, blob_hash, meta_json FROM revision_file WHERE revision_id = ?1",
+        [from, &id],
+    )?;
+    db.execute(
+        "INSERT INTO revision_input(revision_id, port, input_revision_id) VALUES (?1, 'shared', ?2)",
+        [&id, from],
+    )?;
+    set_findings(db, &id, &findings(db, from)?)?;
+    db.execute(
+        "INSERT INTO approval(id, revision_id, decision, note, waived_rules_json, decided_at)
+         SELECT ?2, ?3, decision, note, waived_rules_json, decided_at FROM approval
+         WHERE revision_id = ?1 AND decision = 'approved' ORDER BY id DESC LIMIT 1",
+        [from, &new_id(), &id],
+    )?;
+    Ok(id)
+}
+
+/// 이 파일을 만든 방법. 다른 프로젝트에서 가져온 것이면 원래 것의 방법이다.
+pub fn recipe(db: &Connection, id: &str) -> Result<Option<Recipe>> {
+    let from: Option<String> = db
+        .query_row(
+            "SELECT input_revision_id FROM revision_input WHERE revision_id = ?1 AND port = 'shared'",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    match from {
+        Some(from) => recipe(db, &from),
+        None => Ok(get(db, id)?.recipe),
+    }
+}
+
 /// 시트의 프레임 정보를 담은 파일의 해시.
 pub fn sheet(db: &Connection, revision_id: &str) -> Result<Option<String>> {
     Ok(db
