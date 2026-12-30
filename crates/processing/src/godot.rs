@@ -7,7 +7,7 @@ use std::{collections::HashSet, fmt::Write};
 
 use studio_core::{SheetMeta, TagDirection};
 
-/// 이보다 작은 그림은 도트로 보고, 키워도 흐려지지 않게 한다. 화면의 미리보기와 같은 기준이다.
+/// 이보다 작은 그림은 도트로 보고, 키워도 흐려지지 않게 한다. 화면의 미리보기와 같은 값이다.
 const PIXEL_ART: u32 = 256;
 
 /// 장면 하나로 쓸 그림.
@@ -16,8 +16,8 @@ pub struct Sprite<'a> {
     pub name: &'a str,
     /// 장면 파일과 같은 폴더에 있는 그림 파일의 이름.
     pub image: &'a str,
-    /// 프레임 하나의 크기.
-    pub size: (u32, u32),
+    /// 가장 큰 프레임의 긴 쪽.
+    pub side: u32,
     /// 여러 장이면 프레임이 놓인 자리.
     pub sheet: Option<&'a SheetMeta>,
     /// 프레임 안의 기준점. 장면의 원점이 된다. 없으면 그림의 가운데다.
@@ -140,7 +140,7 @@ fn write_scene(out: &mut String, sprite: &Sprite<'_>) -> std::fmt::Result {
     };
     let name = clean(sprite.name, &['.', ':', '@', '/', '"', '%'], "그림");
     writeln!(out, "\n[node name={} type=\"{kind}\"]", quoted(&name))?;
-    if sprite.size.0.max(sprite.size.1) <= PIXEL_ART {
+    if sprite.side <= PIXEL_ART {
         writeln!(out, "texture_filter = 1")?;
     }
     match first {
@@ -219,7 +219,7 @@ mod tests {
             scene(&Sprite {
                 name: "기사 1.5",
                 image: "기사 1.5.png",
-                size: (32, 48),
+                side: 48,
                 sheet: Some(meta),
                 anchor: Some((16, 44)),
                 looped: false,
@@ -247,7 +247,7 @@ mod tests {
         let text = scene(&Sprite {
             name: "성",
             image: "성.png",
-            size: (1024, 512),
+            side: 1024,
             sheet: None,
             anchor: None,
             looped: true,

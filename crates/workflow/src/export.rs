@@ -206,8 +206,8 @@ fn load(lib: &Library, id: &str) -> Result<Revision> {
 /// 그림을 게임에서 쓸 때 필요한 것.
 struct Sprite {
     sheet: Option<SheetMeta>,
-    /// 프레임 하나의 크기. 서로 다르면 0이다.
-    size: (u32, u32),
+    /// 가장 큰 프레임의 긴 쪽.
+    side: u32,
     anchor: Option<Anchor>,
     looped: bool,
     /// 색이 아니라 깊이나 표면 방향을 담았다면, 무엇을 어떻게 쟀는지.
@@ -246,23 +246,22 @@ fn sprite(lib: &Library, r: &Revision, project_id: &str) -> Result<Sprite> {
         _ => true,
     };
     let sheet = sheet::meta(lib, &r.id)?;
-    // 기준점은 프레임 안의 자리다. 프레임의 크기가 서로 다르면 정할 수 없다.
-    let size = match &sheet {
-        Some(meta) => {
-            let mut sizes = meta.frames.iter().map(|f| (f.width, f.height));
-            let first = sizes.next().unwrap_or_default();
-            if sizes.all(|s| s == first) {
-                first
-            } else {
-                (0, 0)
-            }
-        }
-        None => (r.width.unwrap_or(0), r.height.unwrap_or(0)),
+    let whole = (r.width.unwrap_or(0), r.height.unwrap_or(0));
+    let mut sizes = match &sheet {
+        Some(meta) => meta.frames.iter().map(|f| (f.width, f.height)).collect(),
+        None => vec![whole],
     };
-    let anchor = lib.read(|c| anchor(c, r, project_id, size))?;
+    sizes.sort_unstable();
+    sizes.dedup();
+    // 기준점은 프레임 안의 자리다. 프레임의 크기가 서로 다르면 정할 수 없다.
+    let anchor = match sizes[..] {
+        [size] => lib.read(|c| anchor(c, r, project_id, size))?,
+        _ => None,
+    };
+    let side = sizes.iter().map(|s| s.0.max(s.1)).max().unwrap_or(0);
     Ok(Sprite {
         sheet,
-        size,
+        side,
         anchor,
         looped,
         measured,
@@ -487,7 +486,7 @@ fn write_item(
         let scene = godot::scene(&godot::Sprite {
             name: &i.asset_name,
             image: name,
-            size: own.size,
+            side: own.side,
             sheet: own.sheet.as_ref(),
             anchor: feet,
             looped: own.looped,

@@ -16,15 +16,25 @@ const USAGE: Record<ExportUsage, string> = {
   non_commercial: "비상업용",
 };
 
-/** 모델을 내보낼 때만 고른다. */
 const ENGINE: Record<ExportEngine, string> = {
-  generic: "Godot, Blender, 그 밖",
+  godot: "Godot",
   unity: "Unity",
   unreal: "Unreal",
+  generic: "그 밖",
 };
-const ENGINE_ABOUT: Record<ExportEngine, string> = {
+/** 그림을 내보낼 때의 안내. */
+const PICTURE_ABOUT: Record<ExportEngine, string> = {
+  godot:
+    "캐릭터와 움직이는 그림에는 장면 파일(.tscn)을 함께 둡니다. 폴더째 Godot 게임 폴더에 넣고 장면 파일을 끌어다 놓으면 바로 쓸 수 있습니다.",
+  unity: "그림은 PNG로 나갑니다. 동작은 Unity에서 직접 나눠야 합니다.",
+  unreal: "그림은 PNG로 나갑니다. 동작은 Unreal에서 직접 나눠야 합니다.",
+  generic: "그림은 PNG로, 움직이는 그림의 정보는 JSON으로 나갑니다.",
+};
+/** 모델을 내보낼 때의 안내. */
+const MODEL_ABOUT: Record<ExportEngine, string> = {
+  godot: "모델은 GLB 파일을 그대로 끌어다 넣으면 됩니다.",
   generic:
-    "텍스처가 모델 파일(GLB) 안에 들어 있어 그대로 끌어다 넣으면 됩니다.",
+    "모델은 텍스처가 GLB 파일 안에 들어 있어 그대로 끌어다 넣으면 됩니다.",
   unity:
     "Unity가 읽는 방식으로 나눈 텍스처를 모델 옆에 함께 둡니다. Unity에서 GLB를 열려면 glTFast 패키지를 먼저 설치하세요.",
   unreal:
@@ -58,7 +68,7 @@ export function ExportScreen(
   const engineMemory = `engine:${project.id}`;
   const [engine, setEngine] = useState<ExportEngine>(() => {
     const kept = localStorage.getItem(engineMemory);
-    return kept === "unity" || kept === "unreal" ? kept : "generic";
+    return kept !== null && kept in ENGINE ? (kept as ExportEngine) : "godot";
   });
   /** 출처를 고칠 에셋. */
   const [fixing, setFixing] = useState<string[] | null>(null);
@@ -67,6 +77,7 @@ export function ExportScreen(
   // 확인한 목록의 해시. 목록이 달라지면 저절로 풀린다.
   const [agreed, setAgreed] = useState("");
   const [jobId, setJobId] = useState<string | null>(null);
+  const usesMaps = engine === "unity" || engine === "unreal";
   const { busy, error, run } = useAction();
 
   const planOf = (items: { revision_id: string; path: string | null }[]) => ({
@@ -88,7 +99,10 @@ export function ExportScreen(
   const rows = base.data?.items ?? [];
   const chosen = rows.filter((r) => !off.has(r.revision_id));
   const isModel = (path: string) => path.toLowerCase().endsWith(".glb");
-  const hasModel = rows.some((r) => isModel(r.path));
+  const about = [
+    rows.some((r) => r.path.endsWith(".png")) && PICTURE_ABOUT[engine],
+    rows.some((r) => isModel(r.path)) && MODEL_ABOUT[engine],
+  ].filter(Boolean);
   const items = chosen.map((r) => ({
     revision_id: r.revision_id,
     path: names[r.revision_id] ?? null,
@@ -182,11 +196,11 @@ export function ExportScreen(
           ? "게임으로 돈을 벌 때 고릅니다. 출처와 허락이 모두 확인된 에셋만 내보냅니다. 취미나 연습이면 비상업용을 고르세요."
           : "출처를 모르는 에셋도 내보낼 수 있습니다. 어떤 것인지는 함께 나오는 목록 파일에 적어 둡니다. 게임을 팔기 전에는 용도를 상업용으로 바꿔 확인하세요."}
       </p>
-      {hasModel && (
+      {about.length > 0 && (
         <div className="space-y-2">
           <Choice
             inline
-            label="모델을 쓸 게임 엔진"
+            label="쓸 게임 엔진"
             value={engine}
             options={ENGINE}
             onChange={(next) => {
@@ -195,7 +209,7 @@ export function ExportScreen(
               setJobId(null);
             }}
           />
-          <p className="text-soft">{ENGINE_ABOUT[engine]}</p>
+          <p className="text-soft">{about.join(" ")}</p>
         </div>
       )}
       <ErrorBox
@@ -296,7 +310,12 @@ export function ExportScreen(
                         setJobId(null);
                       }}
                     />
-                    {now && isModel(path) && engine !== "generic" && (
+                    {now?.engine_path && (
+                      <span className="block text-soft">
+                        Godot 장면 파일도 함께 둡니다.
+                      </span>
+                    )}
+                    {now && isModel(path) && usesMaps && (
                       <span className="block text-soft">
                         {now.map_paths.length
                           ? `함께 두는 텍스처 ${now.map_paths.length}장`

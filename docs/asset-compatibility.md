@@ -96,15 +96,30 @@
 | 항목 | 범용 | Godot 4 | Unity |
 |---|---|---|---|
 | 단계 | 1 | 5 | 5 |
-| 스프라이트 | PNG + manifest + Aseprite JSON | PNG + `SpriteFrames` `.tres` | PNG + 자동 slice용 에디터 스크립트 |
-| 기준점 | JSON slice | offset으로 변환 | pivot 0~1, 아래가 0 |
-| 필터 | - | 최근접 설정 안내 | Point, 압축 없음 |
+| 스프라이트 | PNG + manifest + Aseprite JSON | PNG + `SpriteFrames`가 든 장면 `.tscn` | PNG + 자동 slice용 에디터 스크립트 |
+| 기준점 | JSON slice | `offset`으로 변환. 발 위치가 장면의 원점이다 | pivot 0~1, 아래가 0 |
+| 필터 | - | 긴 쪽이 256점까지면 장면에 최근접으로 적는다 | Point, 압축 없음 |
 | 3D | GLB(3C에서 구현) | GLB | GLB. 여는 데 glTFast 패키지가 필요하다 |
-| 재질 | glTF | ORM, 노멀 OpenGL | 메탈릭 + 매끄러움, 노멀 OpenGL |
-| 타일 | TSX | 5단계에서 확인 | 5단계에서 확인 |
-| 확인 | 자동 | 지정 버전에서 수동 | 지정 버전에서 수동 |
+| 재질 | glTF | GLB 안의 그대로 | 메탈릭 + 매끄러움, 노멀 OpenGL |
+| 타일 | TSX | T5-02에서 | T5-02에서 |
+| 확인 | 자동 | 4.8로 확인(TC-M23-04) | 지정 버전에서 수동 |
 
-Unreal은 GLB와 함께 DirectX 노멀, ORM 그림을 만든다(T3C-06). 세 엔진 모두 실제로 넣어 보지는 않았다.
+Unreal은 GLB와 함께 DirectX 노멀, ORM 그림을 만든다(T3C-06). Unity와 Unreal에는 실제로 넣어 보지 않았다.
+
+### Godot 장면
+
+기준점이 있거나 프레임이 여럿인 그림에 같은 이름의 `.tscn`을 만든다(`processing::godot`). 그림의 경로는 장면을 기준으로 적으므로 내보낸 폴더를 게임 어디에 두어도 된다.
+
+| 앱 | 장면 |
+|---|---|
+| 프레임이 여럿 | `AnimatedSprite2D`와 `SpriteFrames`. 구간 하나가 동작 하나이고 이름은 `walk_S`처럼 그대로다 |
+| 한 장 | `Sprite2D` |
+| 잘라 낸 여백 | `AtlasTexture`의 `margin` |
+| 프레임 시간 | `speed`는 첫 장, `duration`은 첫 장의 몇 배인지 |
+| 거꾸로, 왕복 | 재생하는 차례대로 프레임을 늘어놓는다 |
+| 반복 | 3D에서 되풀이하지 않게 그린 동작만 한 번 재생한다. 나머지는 되풀이한다 |
+
+깊이와 표면 방향 그림, 기준점이 없는 한 장짜리 그림은 PNG만 나간다.
 
 Unity `.meta` 파일을 직접 만들면 에디터 버전에 따라 깨질 수 있다. 그래서 manifest를 읽어 설정하는 작은 에디터 스크립트를 함께 내보내는 방식을 우선한다. 대상 엔진 버전은 사용자가 정해야 한다.
 
