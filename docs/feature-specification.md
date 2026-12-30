@@ -478,7 +478,7 @@ M19(작업)와 M21(리비전)은 결과물을 만드는 모든 모듈이 사용�
 - **내부 구조**: 계획(파일 목록·충돌) → 사용자 확인 → 임시 폴더에 쓰기 → 해시 확인 → 파일별 이동 → manifest를 마지막에 기록. manifest가 있으면 완료된 export다.
 - **데이터**: `export_profile`, `export_run`, `export_item`.
 - **의존**: M20, M21, M22.
-- **OSS**: oxipng. **직접 구현**: manifest, Godot `.tscn`·Unity 메타 출력. **외부 연동**: Godot는 진짜 프로그램으로 여는 시험이 있고, Unity는 수동 확인.
+- **OSS**: oxipng. **직접 구현**: manifest, Godot `.tscn`, Unity `.meta`·`.prefab`·`.controller`. **외부 연동**: Godot와 Unity는 진짜 프로그램으로 여는 시험이 있다.
 - **오류 처리**: 새 파일과 덮어쓸 기존 파일을 대상 폴더 안의 임시 폴더(`.asset-studio-<ID>`)에 두고, 옮길 목록을 먼저 기록한다. 중간에 실패하면 목록대로 되돌리고, 앱이 꺼졌으면 같은 폴더로 다시 내보낼 때 되돌린다.
 - **테스트 전략**: 앱 코드와 무관한 Python 스크립트로 해시를 다시 계산한다.
 
