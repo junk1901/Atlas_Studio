@@ -582,6 +582,13 @@ fn op(node: &NodeSpec) -> Result<Op> {
             node.key, node.version
         )));
     }
+    // 그대로 지나치면 확인한 줄 안다.
+    if node.kind == "review" {
+        return Err(invalid(format!(
+            "{}: 갈래가 있는 그래프에서는 멈추고 확인할 수 없습니다",
+            node.key
+        )));
+    }
     let json = serde_json::json!({ "type": node.kind, "params": node.params });
     serde_json::from_value(json).map_err(|e| invalid(format!("{}: {e}", node.key)))
 }

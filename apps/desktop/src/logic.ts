@@ -635,18 +635,26 @@ export function characterPlan(to: {
   /** 텍스처 한 벌로 합칠지. */
   texture: boolean;
   draw: boolean;
+  /** 그리기 전에 멈추고 모델을 볼지. 그 앞에서 바뀌는 것이 없으면 묻지 않는다. */
+  look: boolean;
   /** 입힐 동작을 고르지 않았을 때 그릴 동작의 차례. */
   clip: number | null;
   looped: boolean;
-}): { plan: CharacterPlan; todo: string[] } | null {
+}): { plan: CharacterPlan; todo: string[]; changes: boolean } | null {
   const { fit, items, motions, clip, looped } = to;
   const part = to.part === "1" ? null : Number(to.part);
-  const todo = [
+  const changing = [
     ...(fit ? ["모델 맞추기"] : []),
     ...items.map((i) => `${i.name} 붙이기`),
     ...(motions.length ? [`동작 ${motions.length}개 입히기`] : []),
     ...(part ? [`${part}분의 1로 가볍게 하기`] : []),
     ...(to.texture ? ["텍스처 만들기"] : []),
+  ];
+  const changes = changing.length > 0;
+  const look = to.look && to.draw && changes;
+  const todo = [
+    ...changing,
+    ...(look ? ["멈추고 모델 보기"] : []),
     ...(to.draw
       ? [
           "검사하기",
@@ -666,11 +674,12 @@ export function characterPlan(to: {
       made: null,
     })),
     motions: motions.map((m) => ({ motion_id: m.motionId, clip: m.clip })),
+    look,
     part,
     texture: to.texture ? TEXTURE_SIDE : null,
     draw: to.draw ? { clip, looped } : null,
   };
-  return { plan, todo };
+  return { plan, todo, changes };
 }
 
 /** 붙인 자리를 고치는 칸. 옮기는 것은 cm, 돌리는 것은 도, 크기는 %로 적는다. */
@@ -1228,6 +1237,7 @@ export const STEP_NAME: Record<string, string> = {
   despeckle: "튀는 점 지우기",
   outline: "외곽선 두르기",
   dots: "크게 키우기",
+  review: "멈추고 확인하기",
 };
 /** 처음 넣을 때의 값. 둘레를 비우는 단계는 외곽선이, 팔레트는 고른 것이 정한다. */
 const FIRST: Record<string, Part> = {
@@ -1253,10 +1263,14 @@ const FIRST: Record<string, Part> = {
       ...{ fit: "stretch", align: "center" },
     },
   },
+  review: { type: "review", params: {} },
 };
 /** 이 순서에 더 넣을 수 있는 단계. */
 export const stepsToAdd = (recipe: Recipe) =>
-  STEPS.filter((k) => k !== "room" && !recipe.nodes.some((n) => n.key === k));
+  // 멈추는 곳은 정해진 자리가 없어 `STEPS`에 넣지 않는다.
+  [...STEPS, "review"].filter(
+    (k) => k !== "room" && !recipe.nodes.some((n) => n.key === k),
+  );
 
 export const newOrder = (): Recipe =>
   ["cut", "alpha", "trim", "scale"].reduce<Recipe>(

@@ -401,6 +401,7 @@ function Shell({ root, projects }: { root: string; projects: Project[] }) {
               {route.at === "settings" && <SettingsScreen {...screen} />}
               {route.at === "jobs" && (
                 <Jobs
+                  notify={screen.notify}
                   go={go}
                   open={(asset) => {
                     go({ at: "asset", ids: [asset], index: 0, review: false });
@@ -492,11 +493,20 @@ function Steps(props: {
   );
 }
 
-/** 도는 작업이 있으면 "작업" 아래에 얼마나 했는지 보여 준다. */
+/** 도는 작업이 있으면 "작업" 아래에 얼마나 했는지, 멈춰 기다리면 점을 보여 준다. */
 function RunningJob() {
   const jobs = useJobs();
   const progress = useProgress();
   const job = jobs.data?.findLast((j) => isActive(j.state));
+  if (!job && jobs.data?.some((j) => j.state === "awaiting_review"))
+    return (
+      <span
+        role="img"
+        className="absolute top-1 right-1 size-2 rounded-full bg-key"
+        aria-label="확인을 기다리는 작업이 있습니다"
+        title="확인을 기다리는 작업이 있습니다"
+      />
+    );
   if (!job) return null;
   const { done, total } = jobProgress(job, progress);
   const label = `${jobTitle(job)}: ${done} / ${total}`;

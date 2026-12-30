@@ -346,6 +346,13 @@ function Detail(
       `그림 ${sheets.length}개를 만들었습니다. 모델은 "${row.name}"에 있습니다`,
     );
   });
+  // 멈추면 정할 모델을 보여 준다.
+  const { waiting: made } = chain;
+  const seen = useRef<string | null>(null);
+  useEffect(() => {
+    if (made && made !== seen.current) pick(made);
+    seen.current = made;
+  });
   // 가장 새 결과를 보고 있었으면 그다음 결과도 저절로 연다. 옛 결과를 골라 보는 중이면 그대로 둔다.
   const newest = useRef(row.revision_id);
   useEffect(() => {

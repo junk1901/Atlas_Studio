@@ -182,6 +182,8 @@ fn main() {
             commands::job_items,
             commands::job_cancel,
             commands::job_retry,
+            commands::job_decide,
+            commands::job_picture,
             commands::job_subscribe,
             commands::export_pick,
             commands::export_plan,

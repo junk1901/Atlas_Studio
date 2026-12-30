@@ -61,6 +61,8 @@ const ABOUT: Record<string, string> = {
     "혼자 있는 픽셀을 없앱니다. 눈의 빛처럼 한 픽셀짜리 그림도 사라집니다.",
   outline: "대상 둘레에 한 픽셀짜리 선을 긋습니다.",
   dots: "도트 하나를 여러 픽셀로 키웁니다. 모양은 그대로이고 그림만 커집니다.",
+  review:
+    "그림은 바꾸지 않습니다. 만들 때 여기서 기다렸다가, 왼쪽까지 한 그림을 보고 이어서 할지 정합니다. 배경이 잘 지워졌는지 볼 때 좋습니다.",
 };
 
 const within = (s: string, low: number, high: number) =>
@@ -370,6 +372,12 @@ function Editor(props: Screen & { order: Order }) {
       [go],
     ),
   );
+
+  // 멈추면 보고 정하는 화면으로 간다.
+  const paused = job.waiting && job.jobId;
+  useEffect(() => {
+    if (paused) go({ at: "jobs", jobId: paused });
+  }, [paused, go]);
 
   // 고친 차례대로 하나씩 저장한다. 이름이 겹쳐 저장하지 못해도 단계는 저장된다.
   const queue = useRef(Promise.resolve());

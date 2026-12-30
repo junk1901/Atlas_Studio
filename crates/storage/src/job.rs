@@ -7,9 +7,13 @@ use studio_core::{
 
 use crate::project::expect_one;
 
+/// 사람이 확인하기 전까지 하는 노드의 종류. 그 뒤를 하는 노드와 합쳐 항목 하나로 센다.
+pub const UNTIL_REVIEW: &str = "until_review";
+
 const SELECT: &str = "SELECT j.id, j.kind, j.state, j.project_id, j.created_at, j.finished_at,
-       (SELECT count(*) FROM node_run n WHERE n.job_id = j.id),
-       (SELECT count(*) FROM node_run n WHERE n.job_id = j.id AND n.state = 'succeeded'),
+       (SELECT count(*) FROM node_run n WHERE n.job_id = j.id AND n.node_type <> 'until_review'),
+       (SELECT count(*) FROM node_run n WHERE n.job_id = j.id AND n.node_type <> 'until_review'
+          AND n.state = 'succeeded'),
        (SELECT count(*) FROM node_run n WHERE n.job_id = j.id AND n.state = 'failed')
      FROM job j";
 
@@ -55,7 +59,7 @@ pub fn create(
     insert(db, kind, project_id, graph_json, nodes)
 }
 
-/// 그래프 작업을 대기 상태로 만든다. 노드마다 이름, 종류, 버전을 넘긴다.
+/// 노드의 종류가 여럿인 작업을 대기 상태로 만든다. 노드마다 이름, 종류, 버전을 넘긴다.
 pub fn create_graph<'a>(
     db: &Connection,
     project_id: &str,
@@ -238,6 +242,37 @@ pub fn succeed(db: &Connection, a: &Attempt, output: &JobOutput) -> Result<()> {
         [&a.node_id, &serde_json::to_string(output)?],
     )?;
     end(db, a, NodeState::Succeeded, "succeeded", None)
+}
+
+/// 사람이 보고 정할 것을 남기고 기다린다.
+pub fn wait(db: &Connection, a: &Attempt, output: &JobOutput) -> Result<()> {
+    succeed(db, a, output)?;
+    db.execute(
+        "UPDATE node_run SET state = 'awaiting_review' WHERE id = ?1",
+        [&a.node_id],
+    )?;
+    Ok(())
+}
+
+/// 기다리던 항목을 `rejected`만 빼고 모두 이어서 하게 하고, 작업을 다시 대기 상태로 돌린다.
+pub fn decide(db: &Connection, id: &str, rejected: &[String]) -> Result<()> {
+    if !move_state(db, id, JobState::AwaitingReview, JobState::Queued)? {
+        let now = get(db, id)?.state;
+        return Err(AppError::new(ErrorCode::InvalidState).with_detail(now.as_str()));
+    }
+    for n in nodes(db, id)? {
+        if n.state == NodeState::AwaitingReview {
+            let to = match rejected.contains(&n.key) {
+                true => NodeState::Skipped,
+                false => NodeState::Succeeded,
+            };
+            db.execute(
+                "UPDATE node_run SET state = ?2 WHERE id = ?1",
+                [&n.id, to.as_str()],
+            )?;
+        }
+    }
+    Ok(())
 }
 
 pub fn fail(db: &Connection, a: &Attempt, error: &AppError) -> Result<()> {

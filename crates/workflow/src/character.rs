@@ -48,6 +48,8 @@ pub enum Step {
     Texture {
         side: u32,
     },
+    /// 여기까지 만든 모델을 사람이 보고 이어서 할지 정한다.
+    Look,
     /// 잘못된 모델을 오래 그리지 않게 먼저 본다.
     Check,
     Draw {
@@ -121,6 +123,10 @@ pub fn from_model(
         steps.extend([Step::Unwrap, Step::Texture { side }]);
     }
     if let Some(draw) = plan.draw {
+        // 앞에서 한 일이 없으면 이미 보고 있는 모델이다.
+        if plan.look && !steps.is_empty() {
+            steps.push(Step::Look);
+        }
         steps.push(Step::Check);
         let picture = |clip| jobs::picture(lib, project_id, clip, RenderLook::Color);
         let blender = jobs::blender(tool(), script);
@@ -165,6 +171,7 @@ impl Character {
             Step::Reduce { part } => format!("면을 {part}분의 1로 줄이기"),
             Step::Unwrap => "UV 펼치기".to_owned(),
             Step::Texture { .. } => "텍스처 만들기".to_owned(),
+            Step::Look => "모델 확인하기".to_owned(),
             Step::Check => "모델 검사하기".to_owned(),
             Step::Draw { recipe, .. } => match recipe.nodes.first().map(|n| &n.op) {
                 Some(Op::ModelRender(ModelRender { clip: Some(c), .. })) => {
@@ -174,6 +181,35 @@ impl Character {
             },
         };
         self.steps.iter().map(name).collect()
+    }
+
+    /// 이 단계의 결과를 정하는 모든 것. 앞의 단계 가운데 모델을 바꾸는 것만 넣는다. 검사는 지금의 규격으로
+    /// 하므로 늘 다시 한다.
+    pub fn work(&self, index: usize) -> Option<String> {
+        let last = &self.steps[index];
+        if matches!(last, Step::Check) {
+            return None;
+        }
+        let steps: Vec<_> = self.steps[..index]
+            .iter()
+            .filter(|s| !matches!(s, Step::Look | Step::Check | Step::Draw { .. }))
+            .chain([last])
+            .collect();
+        // Blender나 스크립트가 바뀌면 결과도 달라질 수 있다.
+        let tools: Vec<_> = steps
+            .iter()
+            .filter_map(|s| match s {
+                Step::Fit { blender, .. } => blender.as_ref(),
+                Step::Draw { blender, .. } => Some(blender),
+                _ => None,
+            })
+            .flat_map(|b| [&b.exe, &b.script])
+            .map(|path| {
+                let file = std::fs::metadata(path).ok()?;
+                Some((file.len(), file.modified().ok()?))
+            })
+            .collect();
+        serde_json::to_string(&(&self.project_id, &self.input.revision_id, steps, tools)).ok()
     }
 
     pub fn need(&self, lib: &Library, index: usize) -> Amounts {
@@ -222,6 +258,14 @@ impl Character {
             }
             Step::Unwrap => model::unwrap(lib, &now, item).map(drop),
             Step::Texture { side } => model::texture(lib, &now, *side, item).map(drop),
+            Step::Look => lib.write(|tx| {
+                let asset_id = Some(revision::get(tx, &now)?.asset_id);
+                let output = JobOutput::Revision {
+                    revision_id: now,
+                    asset_id,
+                };
+                item.wait(tx, &output)
+            }),
             Step::Check => self.check(lib, now, item),
             Step::Draw {
                 recipe,
@@ -417,6 +461,7 @@ mod tests {
                     fit: None,
                     items: vec![put(&shirt, AttachSlot::Body), put(&hat, AttachSlot::Head)],
                     motions: vec![wear(0), wear(1)],
+                    look: false,
                     part: Some(2),
                     texture: Some(1024),
                     draw: Some(DrawChoice {
@@ -690,6 +735,101 @@ mod tests {
             heard.contains(&("그림 그리기 (2/2)".into(), 2, 3)),
             "{heard:?}"
         );
+    }
+
+    /// 모자를 쓰고 `looped`대로 그리는 순서. `look`이면 그리기 전에 멈춘다.
+    fn hat_and_draw(env: &Env, from: &str, hat: &str, look: bool) -> JobSpec {
+        let all = CharacterPlan {
+            items: vec![put(hat, AttachSlot::Head)],
+            look,
+            draw: Some(DrawChoice {
+                clip: None,
+                looped: true,
+            }),
+            ..Default::default()
+        };
+        plan(env, from, all).unwrap()
+    }
+
+    #[test]
+    fn tc_m17_05_a_model_is_looked_at_before_it_is_drawn() {
+        let env = Env::new();
+        small(&env);
+        let (from, hat) = (mine(&env, "person.glb"), mine(&env, "hat.glb"));
+        let spec = hat_and_draw(&env, &from, &hat, true);
+        let (state, steps, _) = finish(&env, &spec);
+        assert_eq!(state, JobState::AwaitingReview);
+        use NodeState::{AwaitingReview, Pending, Skipped, Succeeded};
+        assert_eq!(steps, [Succeeded, AwaitingReview, Pending, Pending]);
+        let seen = made(&env);
+        assert_eq!(seen[0].id, seen[1].id, "모자를 쓴 모델을 본다");
+
+        let latest = || {
+            let sql = "SELECT id FROM job ORDER BY id DESC";
+            let id = env.lib.read(|c| Ok(c.query_row(sql, [], |r| r.get(0))?));
+            id.unwrap()
+        };
+        let decide = |rejected: Vec<String>| {
+            run(&env, |jobs: &Jobs| {
+                let id: String = latest();
+                jobs.decide(&id, &rejected).unwrap();
+                id
+            })
+        };
+        let (state, steps, error) = decide(vec![]);
+        assert_eq!(state, JobState::Succeeded, "{error:?}");
+        assert_eq!(steps, [Succeeded; 4]);
+        assert_eq!(model_of(&env, &made(&env)[3]), seen[0].id);
+
+        // 다른 모델은 다시 묻고, 그만두면 그리지 않는다. 만든 모델은 남는다.
+        let other = mine(&env, "robot.glb");
+        assert_eq!(
+            finish(&env, &hat_and_draw(&env, &from, &other, true)).0,
+            JobState::AwaitingReview
+        );
+        let (state, steps, _) = decide(vec!["1".into()]);
+        assert_eq!(state, JobState::Cancelled);
+        assert_eq!(steps, [Succeeded, Skipped, Skipped, Skipped]);
+    }
+
+    /// 앞이 같으면 만들어 둔 것을 쓰고, 바뀐 단계부터 한다.
+    #[test]
+    fn only_what_changed_is_made_again() {
+        let env = Env::new();
+        small(&env);
+        let (from, hat) = (mine(&env, "person.glb"), mine(&env, "hat.glb"));
+        let first = hat_and_draw(&env, &from, &hat, false);
+        assert_eq!(finish(&env, &first).0, JobState::Succeeded);
+        let old = made(&env);
+
+        let mut second = first.clone();
+        let JobSpec::Character(chain) = &mut second else {
+            panic!("다른 작업이다")
+        };
+        chain.steps.insert(1, Step::Reduce { part: 2 });
+        assert_eq!(finish(&env, &second).0, JobState::Succeeded);
+        let new = made(&env);
+        assert_eq!(new[0].id, old[0].id, "모자는 다시 붙이지 않는다");
+        assert_eq!(new[1].parent_id.as_ref(), Some(&old[0].id));
+        assert_ne!(new[3].id, old[2].id, "모델이 달라져 다시 그린다");
+
+        // 똑같이 하면 그림도 전의 것이다. 지운 그림이면 새로 그린다.
+        assert_eq!(finish(&env, &first).0, JobState::Succeeded);
+        assert_eq!(made(&env)[2].id, old[2].id);
+        let sheet = [old[2].asset_id.clone()];
+        env.lib
+            .write(|tx| asset::set_deleted(tx, &sheet, true))
+            .unwrap();
+        assert_eq!(finish(&env, &first).0, JobState::Succeeded);
+        let redrawn = made(&env)[2].clone();
+        assert_ne!(redrawn.id, old[2].id);
+
+        // 결과의 파일이 없어졌으면 기록만 믿지 않고 다시 만든다.
+        std::fs::remove_file(env.lib.blob_path(&redrawn.hash).unwrap()).unwrap();
+        assert_eq!(finish(&env, &first).0, JobState::Succeeded);
+        let again = made(&env)[2].clone();
+        assert_ne!(again.id, redrawn.id);
+        assert!(env.lib.read_blob(&again.hash).is_ok());
     }
 
     #[test]

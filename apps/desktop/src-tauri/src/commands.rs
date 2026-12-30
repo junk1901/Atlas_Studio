@@ -535,20 +535,23 @@ pub fn exchange_receive(app: AppHandle, s: S, project_id: String) -> Result<Opti
     exchange::unpack(&*s.library()?, &project_id, &bytes).map(Some)
 }
 
+/// 저장하지 않고 화면에 보여 주기만 하는 그림.
+fn shown(s: &App, image: &RgbaImage) -> Result<PreviewInfo> {
+    let (width, height) = image.dimensions();
+    Ok(PreviewInfo {
+        id: s.keep_preview(encode_png(image)?),
+        width,
+        height,
+        findings: vec![],
+    })
+}
+
 /// 단계마다 거기까지 한 그림. 저장하지 않는다.
 #[tauri::command(async)]
 pub fn order_preview(s: S, revision_id: String, recipe: Recipe) -> Result<OrderPreview> {
     let (made, error) = pipeline::steps(&*s.library()?, &revision_id, &recipe, &Cancel::default())?;
-    let keep = |image| {
-        let (width, height) = RgbaImage::dimensions(image);
-        Ok(PreviewInfo {
-            id: s.keep_preview(encode_png(image)?),
-            width,
-            height,
-            findings: vec![],
-        })
-    };
-    let steps = made.iter().map(keep).collect::<Result<_>>()?;
+    let steps = made.iter().map(|image| shown(&s, image));
+    let steps = steps.collect::<Result<_>>()?;
     Ok(OrderPreview { steps, error })
 }
 
@@ -877,6 +880,19 @@ pub fn job_cancel(s: S, id: String) -> Result<()> {
 #[tauri::command(async)]
 pub fn job_retry(s: S, id: String) -> Result<()> {
     s.jobs()?.retry(&id)
+}
+
+/// 확인을 기다리던 항목을 `rejected`만 빼고 이어서 한다.
+#[tauri::command(async)]
+pub fn job_decide(s: S, id: String, rejected: Vec<String>) -> Result<()> {
+    s.jobs()?.decide(&id, &rejected)
+}
+
+/// 확인할 그림. 그림이 아니라 모델이면 없다.
+#[tauri::command(async)]
+pub fn job_picture(s: S, id: String, key: String) -> Result<Option<PreviewInfo>> {
+    let made = s.jobs()?.picture(&id, &key)?;
+    made.map(|image| shown(&s, &image)).transpose()
 }
 
 /// 진행 이벤트를 받을 채널을 등록한다. 화면은 하나이므로 마지막 채널만 쓴다.

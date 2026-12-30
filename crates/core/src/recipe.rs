@@ -86,6 +86,8 @@ pub enum Op {
     ModelAttach(ModelAttach),
     ModelRender(ModelRender),
     BodyMake(BodyMake),
+    /// 그림은 그대로 두고, 사람이 여기까지 한 것을 보고 이어서 할지 정한다. 결과의 레시피에는 남지 않는다.
+    Review(Review),
 }
 
 macro_rules! params {
@@ -132,6 +134,7 @@ params! {
     BackgroundRemove { model: String, sha256: String }
     /// 테두리에서 이어진 한 가지 색을 투명하게 한다. 이미 투명한 그림은 그대로 둔다.
     BackgroundCut {}
+    Review {}
     /// 모델이 그림 한 장에서 짐작한 깊이. 가까울수록 크고, 실제 거리는 모른다.
     DepthEstimate { model: String, sha256: String }
     /// 짐작한 깊이의 기울기로 구한 면의 방향. `strength`는 대상의 긴 변에 견준 두께로 친 값이다.
@@ -293,6 +296,10 @@ impl ModelRender {
 }
 
 const INPUT: &str = "$input";
+
+fn is_review(node: &Node) -> bool {
+    matches!(node.op, Op::Review(_))
+}
 
 /// 참고 그림 한 장의 긴 변(픽셀).
 const REFERENCE_SIDE: u32 = 1024;
@@ -465,7 +472,7 @@ impl Recipe {
     }
 
     /// 앞의 결과를 다음 처리에 차례로 넘긴다.
-    fn chain(preset_revision_id: Option<&str>, ops: Vec<(&str, Op)>) -> Self {
+    pub fn chain(preset_revision_id: Option<&str>, ops: Vec<(&str, Op)>) -> Self {
         let mut from = INPUT.to_owned();
         let nodes = ops
             .into_iter()
@@ -533,13 +540,43 @@ impl Recipe {
                     | Op::PaletteMap(_)
                     | Op::Despeckle(_)
                     | Op::Outline(_)
+                    | Op::Review(_)
             )
         };
-        if self.nodes.iter().all(|n| picture(&n.op)) {
-            Ok(())
-        } else {
-            Err(AppError::new(ErrorCode::InvalidInput)
-                .with_detail("그림을 고치는 순서만 저장할 수 있습니다"))
+        let bad = |why: &str| Err(AppError::new(ErrorCode::InvalidInput).with_detail(why));
+        if !self.nodes.iter().all(|n| picture(&n.op)) {
+            return bad("그림을 고치는 순서만 저장할 수 있습니다");
+        }
+        match self.nodes.iter().filter(|n| is_review(n)).count() {
+            0 => Ok(()),
+            1 if self.nodes.len() > 1 => Ok(()),
+            1 => bad("확인하기 말고도 할 일을 하나는 넣어 주세요"),
+            _ => bad("확인하기는 한 번만 넣을 수 있습니다"),
+        }
+    }
+
+    /// 사람이 확인할 곳까지의 단계. 확인하는 단계가 없으면 `None`이고, 맨 앞에 있으면 비어 있다.
+    pub fn before_review(&self) -> Option<Self> {
+        let at = self.nodes.iter().position(is_review)?;
+        Some(self.with_nodes(self.nodes[..at].to_vec()))
+    }
+
+    /// 확인하는 단계를 뺀 전체.
+    pub fn without_review(&self) -> Self {
+        let nodes = self.nodes.iter().filter(|n| !is_review(n));
+        self.with_nodes(nodes.cloned().collect())
+    }
+
+    /// 단계를 바꾸고 차례대로 다시 잇는다.
+    fn with_nodes(&self, mut nodes: Vec<Node>) -> Self {
+        let mut from = INPUT.to_owned();
+        for node in &mut nodes {
+            let next = format!("{}.image", node.key);
+            node.inputs = [("image".into(), std::mem::replace(&mut from, next))].into();
+        }
+        Self {
+            nodes,
+            ..self.clone()
         }
     }
 
@@ -654,6 +691,28 @@ mod tests {
         let fitted = Recipe::from_preset("p", &StylePreset::default());
         assert_eq!(fitted.whole_dot(), None, "규격의 칸에 맞춘 그림");
         assert_eq!(whole(vec![("alpha", clean(&StylePreset::default()))]), None);
+    }
+
+    /// 확인하는 단계는 그림을 바꾸지 않으므로 결과의 레시피에는 남기지 않는다.
+    #[test]
+    fn an_order_is_split_where_it_waits_for_a_person() {
+        let trim = || Op::CropTrim(CropTrim {});
+        let look = || Op::Review(Review {});
+        let cut = || Op::BackgroundCut(BackgroundCut {});
+        let order = Recipe::chain(
+            Some("p"),
+            vec![("cut", cut()), ("review", look()), ("trim", trim())],
+        );
+        order.validate_order().unwrap();
+        let first = Recipe::chain(Some("p"), vec![("cut", cut())]);
+        assert_eq!(order.before_review(), Some(first));
+        let whole = Recipe::chain(Some("p"), vec![("cut", cut()), ("trim", trim())]);
+        assert_eq!(order.without_review(), whole);
+        assert_eq!(whole.before_review(), None);
+        let only = Recipe::chain(None, vec![("review", look())]);
+        assert!(only.validate_order().is_err(), "할 일이 없다");
+        let twice = Recipe::chain(None, vec![("a", look()), ("cut", cut()), ("b", look())]);
+        assert!(twice.validate_order().is_err(), "한 번만 멈춘다");
     }
 
     #[test]

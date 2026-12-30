@@ -4,8 +4,8 @@ use std::collections::HashMap;
 
 use serde_json::json;
 use studio_core::{
-    AppError, Cancel, DiffStats, ErrorCode, Finding, Recipe, Result, ScaleMethod, Severity,
-    SheetMeta, StylePreset,
+    AppError, Cancel, DiffStats, ErrorCode, Finding, JobOutput, Recipe, Result, ScaleMethod,
+    Severity, SheetMeta, StylePreset,
     palette::{self, Color},
     recipe::Op,
 };
@@ -155,6 +155,7 @@ pub fn need<'a>(lib: &Library, hash: &str, ops: impl IntoIterator<Item = &'a Op>
             | Op::ModelMotion(_)
             | Op::ModelAttach(_)
             | Op::BodyMake(_)
+            | Op::Review(_)
             | Op::ModelRender(_) => size,
         };
         largest = largest.max(image_memory(size));
@@ -275,25 +276,70 @@ pub fn run_order(
     files: Option<&ModelFiles>,
     item: &Item,
 ) -> Result<String> {
+    let from = cut_first(lib, project_id, revision_id, recipe, files, item)?;
+    run(lib, &from, recipe, item)
+}
+
+/// 레시피를 시작할 그림. 배경을 지우는 단계가 못 지우는 그림이면 AI 모델로 지운 결과다.
+fn cut_first(
+    lib: &Library,
+    project_id: &str,
+    revision_id: &str,
+    recipe: &Recipe,
+    files: Option<&ModelFiles>,
+    item: &Item,
+) -> Result<String> {
     let cuts = |frames: Vec<atlas::Frame>| {
         let mut ok = frames.iter().map(|f| cut_background(&f.image).is_ok());
         ok.all(|ok| ok)
     };
     if !recipe.cuts_background() || cuts(sheet::load(lib, revision_id)?.0) {
-        return run(lib, revision_id, recipe, item);
+        return Ok(revision_id.to_owned());
     }
     let files = files.ok_or_else(matte::no_model)?;
-    let from = match matte::removed(lib, revision_id, files)? {
-        Some(done) => done,
+    match matte::removed(lib, revision_id, files)? {
+        Some(done) => Ok(done),
         None => {
             let first = Item {
                 more: true,
                 ..item.clone()
             };
-            matte::remove(lib, project_id, revision_id, files, &first)?
+            matte::remove(lib, project_id, revision_id, files, &first)
         }
-    };
-    run(lib, &from, recipe, item)
+    }
+}
+
+/// 사람이 확인할 곳까지 해 보고 기다린다. 이어서 할 그림을 돌려준다.
+pub fn until_review(
+    lib: &Library,
+    project_id: &str,
+    revision_id: &str,
+    before: &Recipe,
+    files: Option<&ModelFiles>,
+    item: &Item,
+) -> Result<String> {
+    let from = cut_first(lib, project_id, revision_id, before, files, item)?;
+    paused(lib, &from, before)?;
+    lib.write(|tx| {
+        let output = JobOutput::Revision {
+            asset_id: Some(revision::get(tx, &from)?.asset_id),
+            revision_id: from.clone(),
+        };
+        item.wait(tx, &output)
+    })?;
+    Ok(from)
+}
+
+/// 확인할 곳까지 한 그림. 결정적이고 금방 되므로 저장하지 않고 볼 때마다 만든다.
+pub fn paused(lib: &Library, from: &str, before: &Recipe) -> Result<RgbaImage> {
+    if before.nodes.is_empty() {
+        return Ok(shrink_to_fit(&load_image(lib, from)?, STEP_SIDE));
+    }
+    let (mut made, error) = steps(lib, from, before, &Cancel::default())?;
+    match (error, made.pop()) {
+        (None, Some(image)) => Ok(image),
+        (error, _) => Err(error.unwrap_or(ErrorCode::Internal.into())),
+    }
 }
 
 /// 두 리비전의 픽셀 차이와, 다른 픽셀만 표시한 그림.
@@ -435,6 +481,28 @@ mod tests {
         // 같은 그림을 또 하면 지워 둔 것을 쓴다.
         go(&busy, Some(&files)).unwrap();
         assert_eq!(revisions(&asset), 4);
+    }
+
+    /// 배경이 복잡한 그림은 AI 모델로 지운 것을 보고 정한다. 이어서 할 때 또 지우지 않는다.
+    #[test]
+    fn a_pause_shows_what_the_model_cut() {
+        let Some(files) = tiny() else {
+            eprintln!("onnxruntime.dll이 없어 건너뜁니다");
+            return;
+        };
+        let env = Env::new();
+        let mine = Env::source(SourceOrigin::SelfMade);
+        let (asset, busy) = env.import("얼룩.png", &square(true), mine);
+        let first = Recipe::single("cut", Op::BackgroundCut(BackgroundCut {}), None);
+        let files = Some(&files);
+        let from = until_review(&env.lib, &env.project, &busy, &first, files, &env.item()).unwrap();
+        assert_ne!(from, busy);
+        let shown = paused(&env.lib, &from, &first).unwrap();
+        assert_eq!(shown.dimensions(), (60, 40));
+        let recipe = cut_and_trim();
+        run_order(&env.lib, &env.project, &busy, &recipe, files, &env.item()).unwrap();
+        let all = env.lib.read(|c| revision::list(c, &asset)).unwrap();
+        assert_eq!(all.len(), 3, "원본, 지운 그림, 결과");
     }
 
     #[test]

@@ -294,6 +294,10 @@ export const ipc = {
   jobItems: (id: string) => call<JobItem[]>("job_items", { id }),
   jobCancel: (id: string) => call<null>("job_cancel", { id }),
   jobRetry: (id: string) => call<null>("job_retry", { id }),
+  jobDecide: (id: string, rejected: string[]) =>
+    call<null>("job_decide", { id, rejected }),
+  jobPicture: (id: string, key: string) =>
+    call<PreviewInfo | null>("job_picture", { id, key }),
   jobSubscribe: (onEvent: (event: JobEvent) => void) =>
     call<null>("job_subscribe", { channel: new Channel<JobEvent>(onEvent) }),
 
