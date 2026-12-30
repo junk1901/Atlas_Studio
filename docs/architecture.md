@@ -100,6 +100,7 @@ Asset_Studio/
 | 권리 | `source_set`, `license_list`, `license_add`, `license_attach`, `license_detach`, `rights_get` |
 | 변환 | `preset_list`, `preset_save`, `pipeline_recipe`, `pipeline_preview`(DB에 남기지 않음), `pipeline_run`, `sheet_info`, `sheet_pack`, `sheet_split`, `sheet_unfold` |
 | 작업 순서 | `order_list`, `order_save`, `order_delete`, `order_preview`(단계마다 거기까지 한 그림. DB에 남기지 않음) |
+| 파일로 주고받기 | `exchange_send`(순서와 규격을 고른 자리에 저장), `exchange_receive`(고른 파일을 읽어 등록) |
 | 검토 | `revision_findings`, `revision_compare`(차이 수와 차이 그림), `revision_decide` |
 | 작업 | `job_list`, `job_items`, `job_cancel`, `job_retry`, `job_subscribe`(진행 채널) |
 | 내보내기 | `export_pick`, `export_plan`, `export_run`(계획 해시, 덮어쓰기 확인) |
@@ -129,6 +130,7 @@ pub struct AppError {
 | 웹 화면 → Rust | 임의 명령·경로 | capability 최소화(이벤트 수신만. 대화상자도 Rust가 연다), shell·fs 플러그인 미설치, CSP `default-src 'self'`, 원격 페이지 로드 금지 |
 | 가져온 파일 → 디코더 | 폭탄 이미지, 디코더 결함 | 헤더에서 픽셀 수 확인, `image::Limits`, panic 격리, 크기 상한 |
 | ZIP | 경로 탈출, 폭탄 | 정규화한 상대 경로만 허용, 링크 거부, 전체·개별 크기와 압축비 상한 |
+| 받은 순서·규격 파일 | 큰 파일, 잘못된 값, 경로가 든 이름 | 8MB까지, 형식 표시와 판 확인, 모르는 처리 거부, 저장할 때와 같은 검사, 파일 이름 정리, 모두 통과해야 한 트랜잭션으로 등록 |
 | SVG·glTF·TMX | 외부 참조 | 네트워크·절대 경로·UNC 거부, 묶음 폴더 밖 참조 거부 |
 | 외부 도구 | 인자 주입, 무한 실행 | 인자 배열, 고정 스크립트, 전용 작업 폴더, 시간 제한, Job Object |
 | BLEND 파일 | 내장 Python 실행 | `--factory-startup --disable-autoexec`로만 연다 |
