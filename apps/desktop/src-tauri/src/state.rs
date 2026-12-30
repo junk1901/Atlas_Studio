@@ -36,8 +36,10 @@ struct Open {
     lib: Arc<Library>,
 }
 
-/// 미리보기는 저장하지 않는다. 전후 비교에 필요한 만큼만 둔다.
+/// 미리보기는 저장하지 않는다. 전후 비교에 필요한 만큼은 크기와 상관없이 둔다.
 const PREVIEWS: usize = 4;
+/// 단계마다 보여 주는 작은 그림은 여러 장이라 이만큼까지 더 둔다.
+const PREVIEW_BYTES: usize = 64 << 20;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -217,8 +219,9 @@ impl App {
 
     pub fn keep_preview(&self, png: Vec<u8>) -> String {
         let mut previews = lock(&self.previews);
-        if previews.len() == PREVIEWS {
-            previews.pop_front();
+        let mut bytes = png.len() + previews.iter().map(|(_, p)| p.len()).sum::<usize>();
+        while previews.len() >= PREVIEWS && bytes > PREVIEW_BYTES {
+            bytes -= previews.pop_front().map_or(0, |(_, p)| p.len());
         }
         let id = new_id();
         previews.push_back((id.clone(), png));

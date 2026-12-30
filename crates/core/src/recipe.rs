@@ -69,6 +69,8 @@ pub enum Op {
     SheetAseprite(SheetAseprite),
     SvgRaster(SvgRaster),
     BackgroundRemove(BackgroundRemove),
+    /// 다른 처리와 이어서 할 수 있는 배경 지우기.
+    BackgroundCut(BackgroundCut),
     DepthEstimate(DepthEstimate),
     NormalFromDepth(NormalFromDepth),
     ReferenceAlign(ReferenceAlign),
@@ -128,6 +130,8 @@ params! {
     SvgRaster { side: u32 }
     /// 모델로 배경을 투명하게 한다. 어떤 모델이었는지 파일의 해시로 남긴다.
     BackgroundRemove { model: String, sha256: String }
+    /// 테두리에서 이어진 한 가지 색을 투명하게 한다. 이미 투명한 그림은 그대로 둔다.
+    BackgroundCut {}
     /// 모델이 그림 한 장에서 짐작한 깊이. 가까울수록 크고, 실제 거리는 모른다.
     DepthEstimate { model: String, sha256: String }
     /// 짐작한 깊이의 기울기로 구한 면의 방향. `strength`는 대상의 긴 변에 견준 두께로 친 값이다.
@@ -513,6 +517,32 @@ impl Recipe {
         Ok(())
     }
 
+    /// 이름을 붙여 저장해 두고 다른 그림에 쓸 수 있는지 본다.
+    pub fn validate_order(&self) -> Result<()> {
+        self.validate()?;
+        let picture = |op: &Op| {
+            matches!(
+                op,
+                Op::BackgroundCut(_)
+                    | Op::AlphaClean(_)
+                    | Op::PixelSnap(_)
+                    | Op::CropTrim(_)
+                    | Op::PixelResize(_)
+                    | Op::Pad(_)
+                    | Op::Stabilize(_)
+                    | Op::PaletteMap(_)
+                    | Op::Despeckle(_)
+                    | Op::Outline(_)
+            )
+        };
+        if self.nodes.iter().all(|n| picture(&n.op)) {
+            Ok(())
+        } else {
+            Err(AppError::new(ErrorCode::InvalidInput)
+                .with_detail("그림을 고치는 순서만 저장할 수 있습니다"))
+        }
+    }
+
     /// 규격의 칸에 맞추지 않고 그림 전체를 도트로 바꾸는 레시피면 도트 하나의 크기. 칸에 맞출 때는
     /// 항상 둘레를 잘라 내므로 그 단계가 없는 것으로 안다.
     pub fn whole_dot(&self) -> Option<u32> {
@@ -529,6 +559,11 @@ impl Recipe {
             }
         }
         dots.map(|small: u32| width.checked_div(small).unwrap_or(1).max(1))
+    }
+
+    pub fn cuts_background(&self) -> bool {
+        let cut = |n: &Node| matches!(n.op, Op::BackgroundCut(_));
+        self.nodes.iter().any(cut)
     }
 
     /// 이 레시피가 쓰는 팔레트 리비전.

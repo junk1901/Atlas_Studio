@@ -309,16 +309,7 @@ PRAGMA user_version = 3;
 - 보내기 전에 `submitting`을 저장한다. 앱을 다시 켰을 때 이 상태이면 `unknown`으로 바꾼다.
 - 금액은 100만분의 1달러 단위 정수다. 서비스가 실제 금액을 알려 주지 않으면 `spent_micros`를 비워 둔다.
 
-아래는 아직 만들지 않은 2단계 이후 테이블이다.
-
-```sql
-CREATE TABLE workflow (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL) STRICT;
-CREATE TABLE workflow_revision (
-  id TEXT PRIMARY KEY, workflow_id TEXT NOT NULL REFERENCES workflow(id), seq INTEGER NOT NULL,
-  graph_json TEXT NOT NULL CHECK (json_valid(graph_json)), created_at INTEGER NOT NULL,
-  UNIQUE (workflow_id, seq)
-) STRICT;
-```
+저장한 작업 순서(`workflow`)는 5.8절에 있다.
 
 ### 5.2 3B단계 — 턴테이블
 
@@ -433,6 +424,21 @@ PRAGMA user_version = 7;
 ```
 
 처음 설계에서는 `topology_id`와 골격 프로필을 이 표에 두려 했다. 위상은 에셋이 아니라 리비전마다 다르고 파일 내용만으로 정해지므로, 뼈대의 종류와 함께 `media_meta`의 `model.topology`, `model.skeleton`에 둔다. 뼈 이름의 대응표(`rig_profile`)는 T3C-07에서 표가 아니라 코드에 두었다(판단 229). 붙인 물건(`attachment`)도 표가 아니라 레시피의 `model_attach`에 자리, 부모 본, 위치·회전·크기를 적고, 물건은 `revision_input`으로 잇는다(판단 233). 만든 프로그램과 매개변수는 레시피에 적는다.
+
+### 5.8 저장한 작업 순서 (`0008_workflow.sql`)
+
+```sql
+-- 이름을 붙여 저장한 작업 순서. 결과마다 만든 방법을 따로 남기므로 고치기 전의 순서는 두지 않는다.
+CREATE TABLE workflow (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE,
+  graph_json TEXT NOT NULL CHECK (json_valid(graph_json)),
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+) STRICT;
+
+PRAGMA user_version = 8;
+```
+
+`graph_json`은 7.2절의 레시피이고 `preset_revision_id`는 늘 비어 있다. 처음 설계의 `workflow_revision`은 만들지 않았다(판단 273).
 
 ## 6. 장애 복구와 정리
 

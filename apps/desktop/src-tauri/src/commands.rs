@@ -4,9 +4,9 @@
 
 use studio_adapters::provider::Secret;
 use studio_core::*;
-use studio_processing::encode_png;
+use studio_processing::{RgbaImage, encode_png};
 use studio_storage::{
-    asset, base as bases, license as licenses, preset, project, reference, revision, tag,
+    asset, base as bases, license as licenses, order, preset, project, reference, revision, tag,
 };
 use studio_workflow::{
     base, character, export, handoff, jobs::JobSpec, license, matte::ModelFiles, model, pipeline,
@@ -460,8 +460,44 @@ pub fn pipeline_run(
     revision_ids: Vec<String>,
     recipe: Recipe,
 ) -> Result<String> {
-    let spec = JobSpec::pipeline(&*s.library()?, &project_id, &revision_ids, recipe)?;
+    let cutter = cutter(&s);
+    let spec = JobSpec::pipeline(&*s.library()?, &project_id, &revision_ids, recipe, cutter)?;
     s.jobs()?.submit(&spec)
+}
+
+// ---- 저장한 작업 순서
+
+#[tauri::command(async)]
+pub fn order_list(s: S) -> Result<Vec<Order>> {
+    s.library()?.read(order::list)
+}
+
+#[tauri::command(async)]
+pub fn order_save(s: S, id: Option<String>, name: String, recipe: Recipe) -> Result<Order> {
+    s.library()?
+        .write(|tx| order::save(tx, id.as_deref(), &name, &recipe))
+}
+
+#[tauri::command(async)]
+pub fn order_delete(s: S, id: String) -> Result<()> {
+    s.library()?.write(|tx| order::delete(tx, &id))
+}
+
+/// 단계마다 거기까지 한 그림. 저장하지 않는다.
+#[tauri::command(async)]
+pub fn order_preview(s: S, revision_id: String, recipe: Recipe) -> Result<OrderPreview> {
+    let (made, error) = pipeline::steps(&*s.library()?, &revision_id, &recipe, &Cancel::default())?;
+    let keep = |image| {
+        let (width, height) = RgbaImage::dimensions(image);
+        Ok(PreviewInfo {
+            id: s.keep_preview(encode_png(image)?),
+            width,
+            height,
+            findings: vec![],
+        })
+    };
+    let steps = made.iter().map(keep).collect::<Result<_>>()?;
+    Ok(OrderPreview { steps, error })
 }
 
 /// 시트의 프레임 정보. 시트가 아니면 없다.

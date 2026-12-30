@@ -829,6 +829,44 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   const halted = await run(`await press("모든 에셋"); await openTile("robot fbx"); await heading("robot fbx"); if (button("원본")) await press("원본"); await openSide("자세한 설정"); await wait("고를 것", () => all("label").some((l) => l.innerText.startsWith("motion: "))); const last = () => all('section[aria-label="만든 결과"] button[aria-pressed]').at(-1)?.innerText; const had = last(); await tick("motion: mixamo.com"); await press("한 번에 하기"); await see("끝낸 단계의 결과는 남아 있습니다"); const side = document.querySelector(".side").innerText; await wait("남은 결과", () => last() !== had && last()?.includes("번 결과")); return side`);
   await shot("chain-halted");
   check("TC-M07-11 중간에 멈추면 까닭을 알리고 앞 단계의 결과를 남긴다", halted.includes("뼈"), halted.slice(0, 600));
+  // 작업 순서 (T4-01). 단계마다 그림이 보이고, 저장했다가 다시 열면 똑같고, 다른 그림에도 그대로 한다.
+  {
+    const flat = (at) => png(96, (x, y, far) => (far < 0.7 ? [200, x * 2, y * 2, 255] : at(x, y)));
+    writeFileSync(join(temp, "공 하나.png"), flat(() => [20, 90, 160, 255]));
+    writeFileSync(join(temp, "공 둘.png"), flat(() => [240, 240, 240, 255]));
+    writeFileSync(join(temp, "얼룩 배경.png"), flat((x, y) => [(x * 37 + y * 91) % 255, (x * 53) % 255, (y * 71) % 255, 255]));
+    pick(join(temp, "공 하나.png"), join(temp, "공 둘.png"), join(temp, "얼룩 배경.png"));
+    await run(`await press("모든 에셋"); await press("가져오기"); await press("파일 고르기"); await press("3개 가져오기"); await see("모든 에셋 보기"); await press("작업 순서"); await see("아직 저장한 순서가 없습니다"); await press("새 순서 만들기"); await see("도트로 줄이기 다음");
+      window.strip = () => all('section[aria-label="하는 순서"] button[aria-pressed]').map((b) => b.innerText.trim());
+      window.drawn2 = () => wait("단계마다 그림", () => { const pics = all('section[aria-label="하는 순서"] img'); return pics.length === strip().length && pics.every((i) => i.complete && i.naturalWidth); });
+      window.view = async (name) => { await press("다른 그림으로 보기"); await press(name); await wait("고른 그림", () => !document.querySelector("dialog[open]")); };
+      await view("공 하나"); await drawn2()`);
+    const plain = await run(`return strip()`);
+    await run(`await press("도트로 줄이기 뒤에 단계 넣기"); await see("어떤 단계를 넣을까요?"); all("dialog button").find((b) => b.innerText.startsWith("외곽선 두르기")).click(); await see("외곽선 두르기 다음"); await drawn2()`);
+    const lined = await run(`return strip()`);
+    await shot("order-edit");
+    check("TC-M17-06 누른 자리에 단계를 넣고 단계마다 그림이 보인다", plain[1] === "배경 지우기" && lined.indexOf("외곽선 두르기") === lined.indexOf("도트로 줄이기") + 2, { plain, lined });
+    const taken = await run(`await press("빼기"); await see("단계를 뺐습니다"); const out = strip(); await press("되돌리기"); await see("되돌렸습니다"); return { out, back: strip() }`);
+    check("TC-M17-06 단계를 빼고 되돌린다", taken.out.join() === plain.join() && taken.back.join() === lined.join(), taken);
+    await run(`await view("얼룩 배경"); await wait("멈춘 단계", () => strip()[1].startsWith("멈췄습니다")); all('section[aria-label="하는 순서"] button[aria-pressed]')[1].click(); await see("배경이 한 가지 색이 아니라"); await see("설정에서 받은 AI 모델로 지웁니다"); all('section[aria-label="하는 순서"] button[aria-pressed]')[2].click(); await see("앞의 “배경 지우기”에서 멈춰")`);
+    await shot("order-stopped");
+    check("TC-M17-06 미리 볼 수 없는 단계는 까닭을 알린다", true);
+    const kept = await run(`await view("공 하나"); await drawn2(); const first = (await cmd("order_list"))[0]; const name = await control("순서의 이름"); name.focus(); await fill("순서의 이름", "공 도트"); name.blur(); await press("작업 순서 목록으로"); await press("공 도트 열기"); await drawn2(); const again = (await cmd("order_list"))[0]; return { first, again, strip: strip() }`);
+    check("TC-M17-06 저장한 순서를 다시 열면 똑같다", JSON.stringify(kept.first.recipe) === JSON.stringify(kept.again.recipe) && kept.again.name === "공 도트" && kept.strip.join() === lined.join(), kept);
+    const nodes = JSON.stringify(kept.again.recipe.nodes);
+    const latest = (name) => run(`const p = (await cmd("project_list")).find((p) => p.name === "시험"); const page = await cmd("asset_list", { filter: { project_id: p.id, category: null, rights: null, state: null, text: "${name}" }, after: null }); return (await cmd("asset_get", { id: page.rows[0].id })).revisions[0].recipe`);
+    await run(`await press("이 그림에 하기"); await see("이 그림을 쓸까요?"); await press("이 순서 저장하기"); await wait("단계 그림", () => all("dialog img").length === ${lined.length - 1}); await fill("이름", "결과에서 저장")`);
+    await shot("order-save");
+    const twin = await run(`await press("저장"); await see("순서를 저장했습니다"); return (await cmd("order_list")).find((o) => o.name === "결과에서 저장").recipe`);
+    check("TC-M17-06 만든 그림에서 저장한 순서도 같다", JSON.stringify(twin.nodes) === nodes && JSON.stringify((await latest("공 하나")).nodes) === nodes, twin);
+    await run(`await press("모든 에셋"); await mark("공 둘"); await mark("얼룩 배경"); await press("저장한 순서로 하기"); await see("그림 2개에 할 순서를 고르세요")`);
+    await shot("order-use");
+    const outcome = await run(`all("dialog button").find((b) => b.innerText.startsWith("공 도트")).click(); await see("끝나면 확인하기에 모입니다"); const job = await wait("끝난 작업", async () => { const j = (await cmd("job_list"))[0]; return j.state !== "queued" && j.state !== "running" && j; }); return (await cmd("job_items", { id: job.id })).map((i) => [i.state, i.error?.detail ?? ""])`);
+    check("TC-M17-06 다른 그림에 똑같이 하고, 못 한 그림은 할 일을 알린다", JSON.stringify((await latest("공 둘")).nodes) === nodes && outcome.some(([s]) => s === "succeeded") && outcome.some(([s, why]) => s === "failed" && why.includes("AI 모델을 받은 뒤")), outcome);
+    await run(`await press("작업 순서"); await press("공 도트 지우기"); await see('"공 도트" 순서를 지웠습니다'); await wait("지워짐", () => !button("공 도트 열기")); await press("되돌리기"); await wait("돌아옴", () => button("공 도트 열기"))`);
+    await shot("order-list");
+    check("TC-M17-06 지운 순서를 되돌린다", true);
+  }
   const unknown = problems.filter((p) => p !== known);
   check("화면 오류와 막힌 요청이 없다", unknown.length === 0, unknown);
 }, { testServer: `http://127.0.0.1:${fake.address().port}` });

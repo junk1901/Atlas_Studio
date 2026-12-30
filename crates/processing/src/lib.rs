@@ -30,5 +30,5 @@ pub use decode::{
 };
 pub use image::{Rgba, RgbaImage};
 pub use probe::{Probe, probe};
-pub use recipe::{run_frames, run_op, run_recipe};
+pub use recipe::{run_frames, run_op, run_recipe, run_steps};
 pub use superpixel::superpixel_memory;

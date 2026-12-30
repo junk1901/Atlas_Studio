@@ -102,7 +102,7 @@
 | vitest | 5.1.2 | MIT | 2026-11-25 | 단위 테스트 | 1 |
 | three | 0.188.0 | MIT | 2026-12-21 | 3D 미리보기 | 3A |
 | @types/three | 0.188.0 | MIT | 2026-12-21 | 타입 | 3A |
-| @xyflow/react | 13.1.0 | MIT | 2026-12-10 | 노드 편집 | 4 |
+| @xyflow/react | 13.1.0 | MIT | 2026-12-10 | 노드 편집. 갈래를 그리지 않기로 해 쓰지 않는다(판단 272) | - |
 | wavesurfer.js | 8.1.6 | BSD-3-Clause | 2026-12-23 | 파형 | 5 |
 
 Vite가 쓰는 `lightningcss`는 MPL-2.0, `graceful-fs` 계열은 BlueOak-1.0.0이다. 둘 다 빌드 때만 쓰이고 배포본에 들어가지 않는다.

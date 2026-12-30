@@ -11,11 +11,20 @@ use studio_core::{
 };
 use studio_processing::{
     Limits, RgbaImage, atlas, check_image, contrast_memory, decode, dimensions, guard,
-    image_memory, pixel, run_frames, superpixel_memory,
+    image_memory, pixel, pixel::shrink_to_fit, reference::cut_background, run_frames, run_steps,
+    superpixel_memory,
 };
 use studio_storage::{Library, preset, revision};
 
-use crate::{Item, scheduler::Amounts, sheet};
+use crate::{
+    Item,
+    matte::{self, ModelFiles},
+    scheduler::Amounts,
+    sheet,
+};
+
+/// 단계를 보여 주는 그림의 긴 변. 화면에서 반으로 나눈 자리에 놓는다.
+const STEP_SIDE: u32 = 768;
 
 /// 저장하지 않은 변환 결과.
 #[derive(Debug)]
@@ -132,6 +141,7 @@ pub fn need<'a>(lib: &Library, hash: &str, ops: impl IntoIterator<Item = &'a Op>
             | Op::SheetAseprite(_)
             | Op::SvgRaster(_)
             | Op::BackgroundRemove(_)
+            | Op::BackgroundCut(_)
             | Op::DepthEstimate(_)
             | Op::NormalFromDepth(_)
             | Op::ReferenceAlign(_)
@@ -153,6 +163,30 @@ pub fn need<'a>(lib: &Library, hash: &str, ops: impl IntoIterator<Item = &'a Op>
     Amounts::memory(file + image_memory(input).max(largest))
 }
 
+/// 단계마다 거기까지 한 그림. 하다가 안 되면 그 앞까지의 그림과 까닭을 준다. 시트는 첫 프레임을 보여 준다.
+pub fn steps(
+    lib: &Library,
+    revision_id: &str,
+    recipe: &Recipe,
+    cancel: &Cancel,
+) -> Result<(Vec<RgbaImage>, Option<AppError>)> {
+    let (frames, _) = sheet::load(lib, revision_id)?;
+    let images = frames.into_iter().map(|f| f.image).collect();
+    let palettes = load_palettes(lib, recipe)?;
+    let mut shown = vec![];
+    let made = run_steps(recipe, images, &palettes, cancel, |frames| {
+        shown.push(shrink_to_fit(&frames[0], STEP_SIDE));
+    });
+    Ok((shown, made.err()))
+}
+
+fn load_palettes(lib: &Library, recipe: &Recipe) -> Result<HashMap<String, Vec<Color>>> {
+    recipe
+        .palettes()
+        .map(|id| Ok((id.to_owned(), load_palette(lib, id)?)))
+        .collect()
+}
+
 /// 결과를 계산만 한다. 설정을 바꾸며 미리 볼 때 쓴다.
 pub fn preview(
     lib: &Library,
@@ -161,10 +195,7 @@ pub fn preview(
     cancel: &Cancel,
 ) -> Result<Preview> {
     let (mut frames, meta) = sheet::load(lib, revision_id)?;
-    let palettes: HashMap<_, _> = recipe
-        .palettes()
-        .map(|id| Ok((id.to_owned(), load_palette(lib, id)?)))
-        .collect::<Result<_>>()?;
+    let palettes = load_palettes(lib, recipe)?;
     let images = frames
         .iter_mut()
         .map(|f| std::mem::take(&mut f.image))
@@ -235,6 +266,36 @@ pub fn run(lib: &Library, revision_id: &str, recipe: &Recipe, item: &Item) -> Re
     })
 }
 
+/// `run`과 같지만, 배경을 지우는 단계가 못 지우는 그림은 AI 모델로 먼저 지운다.
+pub fn run_order(
+    lib: &Library,
+    project_id: &str,
+    revision_id: &str,
+    recipe: &Recipe,
+    files: Option<&ModelFiles>,
+    item: &Item,
+) -> Result<String> {
+    let cuts = |frames: Vec<atlas::Frame>| {
+        let mut ok = frames.iter().map(|f| cut_background(&f.image).is_ok());
+        ok.all(|ok| ok)
+    };
+    if !recipe.cuts_background() || cuts(sheet::load(lib, revision_id)?.0) {
+        return run(lib, revision_id, recipe, item);
+    }
+    let files = files.ok_or_else(matte::no_model)?;
+    let from = match matte::removed(lib, revision_id, files)? {
+        Some(done) => done,
+        None => {
+            let first = Item {
+                more: true,
+                ..item.clone()
+            };
+            matte::remove(lib, project_id, revision_id, files, &first)?
+        }
+    };
+    run(lib, &from, recipe, item)
+}
+
 /// 두 리비전의 픽셀 차이와, 다른 픽셀만 표시한 그림.
 pub fn compare(lib: &Library, a: &str, b: &str) -> Result<(DiffStats, RgbaImage)> {
     pixel::diff(&load_image(lib, a)?, &load_image(lib, b)?)
@@ -243,8 +304,12 @@ pub fn compare(lib: &Library, a: &str, b: &str) -> Result<(DiffStats, RgbaImage)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::Env;
-    use studio_core::{AppError, ErrorCode, RevisionOrigin, RevisionState, SourceOrigin};
+    use crate::testing::{Env, tiny};
+    use studio_core::{
+        AppError, BackgroundCut, ErrorCode, RevisionOrigin, RevisionState, SourceOrigin,
+        recipe::CropTrim,
+    };
+    use studio_processing::{Rgba, encode_png};
     use studio_storage::asset;
 
     #[test]
@@ -291,6 +356,85 @@ mod tests {
             0,
             "복사만 한다"
         );
+    }
+
+    /// 한 가지 색 위의 밝은 사각형. `busy`면 배경이 얼룩덜룩하다.
+    fn square(busy: bool) -> Vec<u8> {
+        encode_png(&RgbaImage::from_fn(60, 40, |x, y| {
+            let inside = (20..40).contains(&x) && (10..30).contains(&y);
+            let dark = if busy {
+                ((x * 37 + y * 91) % 120) as u8
+            } else {
+                5
+            };
+            Rgba(match inside {
+                true => [250, 240, 230, 255],
+                false => [dark, dark / 2, 120 - dark, 255],
+            })
+        }))
+        .unwrap()
+    }
+
+    fn cut_and_trim() -> Recipe {
+        let mut recipe = Recipe::single("cut", Op::BackgroundCut(BackgroundCut {}), None);
+        let mut trim = recipe.nodes[0].clone();
+        trim.key = "trim".into();
+        trim.op = Op::CropTrim(CropTrim {});
+        trim.inputs = [("image".into(), "cut.image".into())].into();
+        recipe.nodes.push(trim);
+        recipe
+    }
+
+    #[test]
+    fn tc_m17_06_every_step_shows_what_it_did() {
+        let env = Env::new();
+        let mine = || Env::source(SourceOrigin::SelfMade);
+        let look = |id: &str| steps(&env.lib, id, &cut_and_trim(), &Cancel::default()).unwrap();
+        let (_, plain) = env.import("단색.png", &square(false), mine());
+        let (made, error) = look(&plain);
+        assert!(error.is_none(), "{error:?}");
+        let sizes: Vec<_> = made.iter().map(RgbaImage::dimensions).collect();
+        assert_eq!(sizes, [(60, 40), (20, 20)]);
+        assert_eq!(made[0].get_pixel(0, 0).0[3], 0);
+        assert_eq!(made[0].get_pixel(30, 20).0, [250, 240, 230, 255]);
+
+        let (_, busy) = env.import("얼룩.png", &square(true), mine());
+        let (made, error) = look(&busy);
+        assert!(made.is_empty());
+        assert!(error.unwrap().detail.unwrap().contains("한 가지 색이"));
+    }
+
+    #[test]
+    fn a_background_that_is_not_plain_is_removed_by_the_model_first() {
+        let Some(files) = tiny() else {
+            eprintln!("onnxruntime.dll이 없어 건너뜁니다");
+            return;
+        };
+        let env = Env::new();
+        let mine = || Env::source(SourceOrigin::SelfMade);
+        let recipe = cut_and_trim();
+        let go = |id: &str, files: Option<&ModelFiles>| {
+            run_order(&env.lib, &env.project, id, &recipe, files, &env.item())
+        };
+        let revisions = |asset: &str| {
+            let list = env.lib.read(|c| revision::list(c, asset)).unwrap();
+            list.len()
+        };
+        let (asset, plain) = env.import("단색.png", &square(false), mine());
+        go(&plain, Some(&files)).unwrap();
+        assert_eq!(revisions(&asset), 2, "단색은 모델 없이 지운다");
+
+        let (asset, busy) = env.import("얼룩.png", &square(true), mine());
+        let e = go(&busy, None).unwrap_err();
+        assert!(e.detail.unwrap().contains("AI 모델을 받은 뒤"));
+        let made = go(&busy, Some(&files)).unwrap();
+        assert_eq!(revisions(&asset), 3, "지운 그림도 남는다");
+        let made = env.lib.read(|c| revision::get(c, &made)).unwrap();
+        assert_ne!(made.parent_id.as_deref(), Some(&*busy));
+        assert_eq!(made.recipe.as_ref(), Some(&recipe));
+        // 같은 그림을 또 하면 지워 둔 것을 쓴다.
+        go(&busy, Some(&files)).unwrap();
+        assert_eq!(revisions(&asset), 4);
     }
 
     #[test]

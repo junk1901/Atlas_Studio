@@ -1,4 +1,11 @@
-import { Images, ListChecks, Plus, Settings, X } from "lucide-react";
+import {
+  Images,
+  ListChecks,
+  ListOrdered,
+  Plus,
+  Settings,
+  X,
+} from "lucide-react";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { AssetScreen } from "./asset";
 import { BasesScreen } from "./bases";
@@ -34,6 +41,7 @@ import {
   type Step,
   stepAt,
 } from "./logic";
+import { OrderScreen, OrdersScreen } from "./order";
 import { SetsScreen } from "./sets";
 import { SettingsScreen } from "./settings";
 import { ShareScreen } from "./share";
@@ -56,6 +64,9 @@ export type Route =
   /** 비우면 쓰기로 한 에셋을 모두 내보낸다. */
   | { at: "export"; revisionIds: string[] }
   | { at: "jobs"; jobId: string | null }
+  /** 이름을 붙여 저장한 작업 순서의 목록과, 그 하나를 고치는 화면. */
+  | { at: "orders" }
+  | { at: "order"; id: string }
   | { at: "settings" };
 
 /** 파일이나 폴더를 골라 가져오기 화면을 연다. */
@@ -78,6 +89,7 @@ const STEPS: [Step, string, Route][] = [
   ["export", "내보내기", { at: "export", revisionIds: [] }],
 ];
 const MENU: [Route["at"], string, typeof Images, Route][] = [
+  ["orders", "작업 순서", ListOrdered, { at: "orders" }],
   ["library", "모든 에셋", Images, { at: "library", only: {} }],
   ["jobs", "작업", ListChecks, { at: "jobs", jobId: null }],
   ["settings", "설정", Settings, { at: "settings" }],
@@ -269,7 +281,11 @@ function Shell({ root, projects }: { root: string; projects: Project[] }) {
               type="button"
               aria-label={name}
               title={name}
-              aria-current={route.at === key ? "page" : undefined}
+              aria-current={
+                route.at === key || (key === "orders" && route.at === "order")
+                  ? "page"
+                  : undefined
+              }
               className="relative flex h-9 items-center gap-2 rounded-md px-2.5 text-mid hover:bg-raised hover:text-ink aria-[current]:text-ink"
               onClick={() => go(to)}
             >
@@ -327,6 +343,12 @@ function Shell({ root, projects }: { root: string; projects: Project[] }) {
               )
             }
           />
+        ) : route.at === "order" ? (
+          <OrderScreen
+            key={`${project.id}${route.id}`}
+            {...screen}
+            id={route.id}
+          />
         ) : (
           <div className="min-h-0 flex-1 overflow-y-auto">
             <div
@@ -352,6 +374,7 @@ function Shell({ root, projects }: { root: string; projects: Project[] }) {
               {route.at === "sets" && (
                 <SetsScreen key={project.id} {...screen} jobId={route.jobId} />
               )}
+              {route.at === "orders" && <OrdersScreen {...screen} />}
               {route.at === "bases" && (
                 <BasesScreen key={project.id} {...screen} />
               )}

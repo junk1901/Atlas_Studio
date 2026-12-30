@@ -55,6 +55,8 @@ export const useProjects = (enabled = true) =>
   useQuery({ queryKey: ["projects"], queryFn: ipc.projectList, enabled });
 export const usePresets = () =>
   useQuery({ queryKey: ["presets"], queryFn: ipc.presetList });
+export const useOrders = () =>
+  useQuery({ queryKey: ["orders"], queryFn: ipc.orderList });
 export const useJobs = (enabled = true) =>
   useQuery({ queryKey: ["jobs"], queryFn: ipc.jobList, enabled });
 export const useProgress = () =>

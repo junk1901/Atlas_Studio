@@ -9,6 +9,7 @@ pub mod job;
 mod library;
 pub mod license;
 mod migrate;
+pub mod order;
 pub mod paid;
 pub mod preset;
 pub mod project;

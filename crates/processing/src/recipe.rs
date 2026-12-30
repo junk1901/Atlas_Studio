@@ -8,7 +8,7 @@ use studio_core::{
     recipe::{Fit, Node, Op, PixelResize},
 };
 
-use crate::{finish, pixel, snap::pixel_snap};
+use crate::{finish, pixel, reference::cut_background, snap::pixel_snap};
 
 /// 레시피를 순서대로 실행한다. 같은 입력이면 항상 같은 결과가 나온다.
 pub fn run_recipe(
@@ -25,9 +25,20 @@ pub fn run_recipe(
 /// 프레임이 들어가는 자리로 함께 자른다.
 pub fn run_frames(
     recipe: &Recipe,
+    frames: Vec<RgbaImage>,
+    palettes: &HashMap<String, Vec<Color>>,
+    cancel: &Cancel,
+) -> Result<Vec<RgbaImage>> {
+    run_steps(recipe, frames, palettes, cancel, |_| ())
+}
+
+/// `run_frames`와 같고, 단계가 끝날 때마다 거기까지의 그림을 `each`에 보여 준다.
+pub fn run_steps(
+    recipe: &Recipe,
     mut frames: Vec<RgbaImage>,
     palettes: &HashMap<String, Vec<Color>>,
     cancel: &Cancel,
+    mut each: impl FnMut(&[RgbaImage]),
 ) -> Result<Vec<RgbaImage>> {
     recipe.validate()?;
     for (i, node) in recipe.nodes.iter().enumerate() {
@@ -39,6 +50,7 @@ pub fn run_frames(
             Op::Stabilize(p) => {
                 same_size(&frames)?;
                 finish::stabilize(&mut frames, p.tolerance);
+                each(&frames);
                 continue;
             }
             // 프레임마다 다른 색을 고르면 선이 깜빡인다.
@@ -57,6 +69,7 @@ pub fn run_frames(
                 }
             })
             .collect::<Result<_>>()?;
+        each(&frames);
     }
     Ok(frames)
 }
@@ -116,6 +129,7 @@ pub fn run_op(
     palettes: &HashMap<String, Vec<Color>>,
 ) -> Result<RgbaImage> {
     Ok(match op {
+        Op::BackgroundCut(_) => cut_background(im)?,
         Op::AlphaClean(p) => pixel::clean_alpha(im, p.threshold, p.mode),
         Op::PixelSnap(p) => pixel_snap(im, p.cell)?,
         Op::CropTrim(_) => {

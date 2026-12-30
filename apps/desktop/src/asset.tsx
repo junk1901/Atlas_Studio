@@ -63,6 +63,7 @@ import {
   money,
   ORIGIN,
   openErrors,
+  orderOf,
   placesOf,
   RIGHTS,
   receivedText,
@@ -95,7 +96,8 @@ import {
   TexturePanel,
   UnwrapPanel,
 } from "./model";
-import { ALPHA, PresetDialog, SCALE } from "./preset";
+import { SaveOrderDialog, StepFields } from "./order";
+import { PresetDialog, SCALE } from "./preset";
 import { StartPanel } from "./sets";
 import {
   AsepritePanel,
@@ -121,7 +123,6 @@ import {
   type MoreProps,
   Side,
   Status,
-  TextField,
   Thumb,
 } from "./ui";
 import { TurnPanel, VideoView } from "./video";
@@ -253,7 +254,9 @@ function Detail(
   const [spot, setSpot] = useState<Spot | null>(null);
   /** 3D 화면에서 짚어 보는 검사 규칙. */
   const [marked, setMarked] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<"source" | "tags" | null>(null);
+  const [dialog, setDialog] = useState<"source" | "tags" | "order" | null>(
+    null,
+  );
   const [moreOpen, setMoreOpen] = useState(
     needsMore(revisions.find((r) => r.id === row.revision_id)),
   );
@@ -389,6 +392,7 @@ function Detail(
     (right.model !== null && findings.data !== undefined);
   const makeable =
     (image && !measured) || (right.model !== null && !waiting) || sound;
+  const order = right.recipe && orderOf(right.recipe, base);
   const FilePanel = right.format === "svg" ? VectorPanel : SheetPanel;
   const toggle = (which: "info" | "more") =>
     setSide(side === which ? null : which);
@@ -751,6 +755,17 @@ function Detail(
           }
           more={(image && !makeable) || waiting ? more : undefined}
         >
+          {order && (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setDialog("order")}
+              >
+                이 순서 저장하기
+              </button>
+            </div>
+          )}
           {woven && (
             <WovenGuide revision={right} waiting={waiting} report={measured} />
           )}
@@ -840,6 +855,20 @@ function Detail(
             {panels}
           </Side>
         )}
+      {dialog === "order" && order && (
+        <SaveOrderDialog
+          order={order}
+          base={base}
+          name={row.name}
+          onClose={() => setDialog(null)}
+          onSaved={(saved) => {
+            setDialog(null);
+            props.notify(
+              `“${saved.name}” 순서를 저장했습니다. 모든 에셋에서 그림을 여러 개 고르고 “저장한 순서로 하기”를 누르면 똑같이 합니다.`,
+            );
+          }}
+        />
+      )}
       {dialog === "tags" && (
         <TagDialog
           rows={[row]}
@@ -1481,15 +1510,6 @@ const FIT: Record<Fit, string> = {
   original: "크기 유지",
 };
 
-const within = (s: string, low: number, high: number) =>
-  Math.min(high, Math.max(low, Math.trunc(Number(s)) || low));
-const toHex = (color: [number, number, number]) =>
-  `#${color.map((c) => c.toString(16).padStart(2, "0")).join("")}`;
-const fromHex = (hex: string): [number, number, number] => {
-  const n = Number.parseInt(hex.slice(1), 16);
-  return [n >> 16, (n >> 8) & 255, n & 255];
-};
-
 /** `base`에서 다시 변환한다. 저장하기 전에는 아무것도 남지 않는다. */
 function Settings(props: {
   project: Project;
@@ -1519,8 +1539,6 @@ function Settings(props: {
   });
   const [edited, setEdited] = useState<Recipe | null>(null);
   const [choosing, setChoosing] = useState(false);
-  // 소수점을 찍는 도중의 글자도 그대로 보여 준다.
-  const [cell, setCell] = useState<string | null>(null);
   const { error, run } = useAction();
   const job = useRevisionJob(onSaved);
   const turn = useRef(0);
@@ -1588,8 +1606,6 @@ function Settings(props: {
     setEdited(next);
     if (props.previewing) look(next);
   };
-  const setSnap = (value: { cell: number | null } | null) =>
-    update(withSnap(recipe, value));
   const change = (key: string, params: object) =>
     update({
       ...recipe,
@@ -1694,29 +1710,10 @@ function Settings(props: {
           <section className="panel space-y-3">
             <h2>도트로 바꾸는 방법</h2>
             <div className="space-y-3">
-              {alpha?.type === "alpha_clean" && (
-                <>
-                  <TextField
-                    label="투명도 임계값"
-                    type="number"
-                    value={String(alpha.params.threshold)}
-                    onChange={(s) =>
-                      change(alpha.key, {
-                        threshold: Math.min(
-                          255,
-                          Math.max(0, Math.trunc(Number(s))),
-                        ),
-                      })
-                    }
-                  />
-                  <Choice
-                    label="투명도"
-                    value={alpha.params.mode}
-                    options={ALPHA}
-                    onChange={(mode) => change(alpha.key, { mode })}
-                  />
-                </>
-              )}
+              <StepFields
+                node={alpha}
+                change={(params) => change("alpha", params)}
+              />
               {scale?.type === "pixel_resize" && !kept && (
                 <Choice
                   label="맞춤"
@@ -1730,47 +1727,23 @@ function Settings(props: {
               <>
                 <CheckBox
                   checked={snap !== undefined}
-                  onChange={(on) => {
-                    setCell(null);
-                    setSnap(on ? { cell: null } : null);
-                  }}
+                  onChange={(on) =>
+                    update(withSnap(recipe, on ? { cell: null } : null))
+                  }
                 >
                   가짜 도트의 격자 맞추기 (AI가 크게 그린 도트를 실제 크기로
                   줄입니다)
                 </CheckBox>
-                {snap?.type === "pixel_snap" && (
-                  <TextField
-                    label="칸 크기 (비우면 자동)"
-                    value={cell ?? String(snap.params.cell ?? "")}
-                    onChange={(s) => {
-                      setCell(s);
-                      // 숫자가 아니면 0을 보내 허용 범위를 안내받는다.
-                      setSnap({
-                        cell: s.trim() === "" ? null : Number(s) || 0,
-                      });
-                    }}
-                  />
-                )}
+                <StepFields
+                  node={snap}
+                  change={(params) => change("snap", params)}
+                />
               </>
             )}
-            {palette?.type === "palette_map" && (
-              <CheckBox
-                checked={palette.params.dither > 0}
-                onChange={(on) => change("palette", { dither: on ? 50 : 0 })}
-              >
-                디더링 (팔레트에 없는 색을 두 색의 무늬로 나타냅니다)
-              </CheckBox>
-            )}
-            {palette?.type === "palette_map" && palette.params.dither > 0 && (
-              <TextField
-                label="디더링 세기 (1~100)"
-                type="number"
-                value={String(palette.params.dither)}
-                onChange={(s) =>
-                  change("palette", { dither: within(s, 1, 100) })
-                }
-              />
-            )}
+            <StepFields
+              node={palette}
+              change={(params) => change("palette", params)}
+            />
             <CheckBox
               checked={has("despeckle")}
               onChange={(on) =>
@@ -1793,36 +1766,10 @@ function Settings(props: {
             >
               외곽선 두르기
             </CheckBox>
-            {outline?.type === "outline" && (
-              <div className="flex flex-wrap items-center gap-3">
-                <CheckBox
-                  checked={outline.params.color === null}
-                  onChange={(on) =>
-                    update(
-                      withOutline(recipe, { color: on ? null : [0, 0, 0] }),
-                    )
-                  }
-                >
-                  가장 어두운 색으로
-                </CheckBox>
-                {outline.params.color && (
-                  <label className="flex items-center gap-2">
-                    외곽선 색
-                    <input
-                      type="color"
-                      value={toHex(outline.params.color)}
-                      onChange={(e) =>
-                        update(
-                          withOutline(recipe, {
-                            color: fromHex(e.target.value),
-                          }),
-                        )
-                      }
-                    />
-                  </label>
-                )}
-              </div>
-            )}
+            <StepFields
+              node={outline}
+              change={(params) => change("outline", params)}
+            />
             {sheet.data && (
               <CheckBox
                 checked={stabilize !== undefined}
@@ -1841,16 +1788,10 @@ function Settings(props: {
                 프레임 사이의 깜빡임 줄이기
               </CheckBox>
             )}
-            {stabilize?.type === "stabilize" && (
-              <TextField
-                label="깜빡임으로 볼 색 차이 (1~20)"
-                type="number"
-                value={String(stabilize.params.tolerance)}
-                onChange={(s) =>
-                  change("stabilize", { tolerance: within(s, 1, 20) })
-                }
-              />
-            )}
+            <StepFields
+              node={stabilize}
+              change={(params) => change("stabilize", params)}
+            />
           </section>
           {props.children}
         </Side>
