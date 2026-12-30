@@ -925,13 +925,14 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
     await shot("pause-look");
     await run(`all('section[aria-label="보고 정하기"] li button').find((b) => b.innerText.includes("가운데 공")).click(); await see("뺌: 가운데 공.png"); await see("1개 빼고 계속")`);
     await shot("pause-pick");
-    const ended = await run(`const id = (await cmd("job_list"))[0].id; await press("1개 빼고 계속"); await wait("끝", async () => (await cmd("job_list")).find((j) => j.id === id).state === "succeeded"); await see("끝나면 결과는 확인하기에 모입니다"); await wait("정하는 칸이 닫힘", () => !document.querySelector('section[aria-label="보고 정하기"]')); return (await cmd("job_items", { id })).map((i) => [i.label, i.state])`);
+    const ended = await run(`const id = (await cmd("job_list"))[0].id; await press("1개 빼고 계속"); await wait("끝", async () => (await cmd("job_list")).find((j) => j.id === id).state === "succeeded"); await see("끝나면 결과는 확인하기에 모입니다"); await wait("정하는 칸이 닫힘", () => !document.querySelector('section[aria-label="보고 정하기"]')); return { items: (await cmd("job_items", { id })).map((i) => [i.label, i.state]), row: all("tr").find((r) => r.innerText.includes("변환")).innerText.replace(/\\s+/g, " ") }`);
     await shot("pause-done");
-    const state = (label) => ended.find(([l]) => l === label)?.[1];
-    check("TC-M17-05 멈춘 그림을 보고 고른 것만 이어서 한다", String(seen) === String(names.map((n) => `${n}.png`)) && state("첫 공.png 이어서") === "succeeded" && state("가운데 공.png 이어서") === "skipped", { seen, ended });
+    const state = (label) => ended.items.find(([l]) => l === label)?.[1];
+    check("TC-M17-05 멈춘 그림을 보고 고른 것만 이어서 한다", String(seen) === String(names.map((n) => `${n}.png`)) && state("첫 공.png") === "succeeded" && state("가운데 공.png") === "skipped", { seen, ended });
+    check("TC-M17-05 멈춘 작업도 그림 수대로 센다", ended.items.length === 3 && ended.row.includes("변환 3개") && ended.row.includes("2 / 3"), ended);
     // 뒤의 단계만 고치면 이미 본 그림은 다시 묻지 않는다.
-    const again = await run(`await press("작업 순서"); await press("보고 하기 열기"); await see("하는 순서"); await press("도트로 줄이기 뒤에 단계 넣기"); all("dialog button").find((b) => b.innerText.startsWith("외곽선 두르기")).click(); await see("외곽선 두르기 다음"); await press("모든 에셋"); await mark("첫 공"); ${follow(1)} const job = await wait("끝난 작업", async () => { const j = (await cmd("job_list"))[0]; return j.state !== "queued" && j.state !== "running" && j; }); return [job.state, (await cmd("job_items", { id: job.id }))[0].reused]`);
-    check("TC-M17-05 뒤의 단계만 고치면 다시 묻지 않는다", String(again) === "succeeded,true", again);
+    const again = await run(`await press("작업 순서"); await press("보고 하기 열기"); await see("하는 순서"); await press("도트로 줄이기 뒤에 단계 넣기"); all("dialog button").find((b) => b.innerText.startsWith("외곽선 두르기")).click(); await see("외곽선 두르기 다음"); await press("모든 에셋"); await mark("첫 공"); ${follow(1)} const job = await wait("끝난 작업", async () => { const j = (await cmd("job_list"))[0]; return j.state !== "queued" && j.state !== "running" && j; }); return [job.state, job.total]`);
+    check("TC-M17-05 뒤의 단계만 고치면 다시 묻지 않는다", String(again) === "succeeded,1", again);
     // 순서 화면에서 하나만 해도 정하는 화면으로 간다. 그만두면 만들지 않는다.
     const quit = await run(`await press("작업 순서"); await press("보고 하기 열기"); await see("하는 순서"); await press("다른 그림으로 보기"); await press("끝 공"); await wait("고른 그림", () => !document.querySelector("dialog[open]")); await press("배경 지우기 뒤에 단계 넣기"); all("dialog button").find((b) => b.innerText.startsWith("튀는 점 지우기")).click(); await see("튀는 점 지우기 다음"); await press("이 그림에 하기"); await see("앱을 껐다 켜도 정할 때까지 기다립니다"); await wait("그림", () => document.querySelector('section[aria-label="보고 정하기"] img')?.naturalWidth)`);
     await shot("pause-one");

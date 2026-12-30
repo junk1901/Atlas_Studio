@@ -7,9 +7,13 @@ use studio_core::{
 
 use crate::project::expect_one;
 
+/// 사람이 확인하기 전까지 하는 노드의 종류. 그 뒤를 하는 노드와 합쳐 항목 하나로 센다.
+pub const UNTIL_REVIEW: &str = "until_review";
+
 const SELECT: &str = "SELECT j.id, j.kind, j.state, j.project_id, j.created_at, j.finished_at,
-       (SELECT count(*) FROM node_run n WHERE n.job_id = j.id),
-       (SELECT count(*) FROM node_run n WHERE n.job_id = j.id AND n.state = 'succeeded'),
+       (SELECT count(*) FROM node_run n WHERE n.job_id = j.id AND n.node_type <> 'until_review'),
+       (SELECT count(*) FROM node_run n WHERE n.job_id = j.id AND n.node_type <> 'until_review'
+          AND n.state = 'succeeded'),
        (SELECT count(*) FROM node_run n WHERE n.job_id = j.id AND n.state = 'failed')
      FROM job j";
 
@@ -55,7 +59,7 @@ pub fn create(
     insert(db, kind, project_id, graph_json, nodes)
 }
 
-/// 그래프 작업을 대기 상태로 만든다. 노드마다 이름, 종류, 버전을 넘긴다.
+/// 노드의 종류가 여럿인 작업을 대기 상태로 만든다. 노드마다 이름, 종류, 버전을 넘긴다.
 pub fn create_graph<'a>(
     db: &Connection,
     project_id: &str,

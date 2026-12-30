@@ -766,10 +766,6 @@ impl JobSpec {
     fn labels(&self) -> Vec<String> {
         match self {
             Self::Import { units, .. } => units.iter().map(|u| u.label.clone()).collect(),
-            Self::Pipeline { inputs, recipe, .. } if recipe.before_review().is_some() => {
-                let rest = inputs.iter().map(|i| format!("{} 이어서", i.label));
-                inputs.iter().map(|i| i.label.clone()).chain(rest).collect()
-            }
             Self::Pipeline { inputs, .. }
             | Self::Ogg { inputs, .. }
             | Self::RemoveBackground { inputs, .. } => {
@@ -1185,6 +1181,16 @@ impl Jobs {
             self.shared
                 .lib
                 .write(|tx| job::create_graph(tx, project_id, &json, g.rows()))?
+        } else if let (Some(first), Some(project)) = (spec.after_review(), spec.project_id()) {
+            let keys: Vec<_> = (0..first * 2).map(|i| i.to_string()).collect();
+            let nodes = keys.iter().enumerate().map(|(i, key)| {
+                let rest = spec.kind().as_str();
+                let kind = if i < first { job::UNTIL_REVIEW } else { rest };
+                (key.as_str(), kind, 1)
+            });
+            self.shared
+                .lib
+                .write(|tx| job::create_graph(tx, project, &json, nodes))?
         } else {
             self.shared.lib.write(|tx| {
                 let id = job::create(tx, spec.kind(), spec.project_id(), &json, labels.len())?;
@@ -1257,14 +1263,24 @@ impl Jobs {
     }
 
     pub fn items(&self, id: &str) -> Result<Vec<JobItem>> {
-        let (graph, nodes) = self
+        let (graph, mut nodes) = self
             .shared
             .lib
             .read(|c| Ok((job::graph(c, id)?, job::nodes(c, id)?)))?;
-        let labels = serde_json::from_str::<JobSpec>(&graph)?.labels();
+        let spec: JobSpec = serde_json::from_str(&graph)?;
+        if let Some(first) = spec.after_review() {
+            // 확인한 것은 이어서 하는 쪽의 상태를 보여 준다. 이름은 확인할 때 쓰는 앞의 것이다.
+            let rest = nodes.split_off(first);
+            for (node, rest) in nodes.iter_mut().zip(rest) {
+                if node.state == NodeState::Succeeded {
+                    let key = std::mem::take(&mut node.key);
+                    *node = job::Node { key, ..rest };
+                }
+            }
+        }
         Ok(nodes
             .into_iter()
-            .zip(labels)
+            .zip(spec.labels())
             .map(|(n, label)| JobItem {
                 key: n.key,
                 label,
@@ -1325,17 +1341,18 @@ impl Shared {
             .lib
             .read(|c| Ok((job::graph(c, id)?, job::nodes(c, id)?)))?;
         let spec: JobSpec = serde_json::from_str(&graph)?;
-        let total = nodes.len() as u32;
-        let mut done = nodes
-            .iter()
-            .filter(|n| n.state == NodeState::Succeeded)
-            .count() as u32;
-        let mut throttle = Throttle::default();
-        self.emit(id, JobState::Running, None, done, total);
-        let mut tick = || {
-            done += 1;
-            if throttle.allow(Instant::now()) {
-                self.emit(id, JobState::Running, None, done, total);
+        // 끝난 수를 알리면서 센다. 확인하는 작업은 앞과 뒤를 따로 센다.
+        let count = |nodes: &[job::Node]| {
+            let ended = |n: &&job::Node| n.state == NodeState::Succeeded;
+            let total = nodes.len() as u32;
+            let mut done = nodes.iter().filter(ended).count() as u32;
+            let mut throttle = Throttle::default();
+            self.emit(id, JobState::Running, None, done, total);
+            move || {
+                done += 1;
+                if throttle.allow(Instant::now()) {
+                    self.emit(id, JobState::Running, None, done, total);
+                }
             }
         };
         let context = Context {
@@ -1344,6 +1361,7 @@ impl Shared {
             cancel: &cancel,
             closing: &self.closing,
         };
+        let total = nodes.len() as u32;
         let state = if let JobSpec::Graph { graph, .. } = &spec {
             // ponytail: 지금은 AI 노드가 없어 고를 것이 없다. T2-13에서 사용자의 선택을 넘긴다.
             let choices = BTreeMap::new();
@@ -1353,11 +1371,12 @@ impl Shared {
                 graph,
                 &PixelNodes(&self.lib),
                 &choices,
-                &mut tick,
+                &mut count(&nodes),
             )?
             .state
         } else if let JobSpec::Template(_) | JobSpec::Character(_) = spec {
             // 앞 단계의 결과로 다음 단계를 한다. 안 되면 거기서 멈추고, 다시 하면 거기서 잇는다.
+            let mut tick = count(&nodes);
             let mut state = JobState::Succeeded;
             for (at, (node, label)) in (0..).zip(nodes.into_iter().zip(spec.labels())) {
                 if node.state == NodeState::Skipped {
@@ -1394,9 +1413,15 @@ impl Shared {
             state
         } else if let Some(first) = spec.after_review() {
             let rest = nodes.split_off(first);
-            let mut go =
-                |nodes| run_items(context, &self.services, id, &spec, nodes, None, &mut tick);
-            let mut state = go(nodes)?;
+            let go = |nodes, tick: &mut dyn FnMut()| {
+                run_items(context, &self.services, id, &spec, nodes, None, tick)
+            };
+            let mut state = JobState::Succeeded;
+            if nodes.iter().any(|n| n.state == NodeState::Pending) {
+                let mut tick = count(&nodes);
+                state = go(nodes, &mut tick)?;
+            }
+            let mut tick = count(&rest);
             let seen = self.lib.read(|c| job::nodes(c, id))?;
             let mut ready = vec![];
             for (seen, node) in seen.iter().zip(rest) {
@@ -1409,7 +1434,7 @@ impl Shared {
                 }
             }
             if state != JobState::Cancelled {
-                state = go(ready)?;
+                state = go(ready, &mut tick)?;
             }
             // 여러 번에 나눠 하므로 이번에 한 것만 보지 않고 모두 본다.
             let now = self.lib.read(|c| job::nodes(c, id))?;
@@ -1423,14 +1448,18 @@ impl Shared {
             }
         } else {
             let report = (total == 1).then(|| self.report(id));
+            let mut tick = count(&nodes);
             run_items(context, &self.services, id, &spec, nodes, report, &mut tick)?
         };
         // 앱을 닫는 중이면 기록을 그대로 두고 다음 시작 때 복구한다.
         if state == JobState::Cancelled && self.closing.load(Ordering::Relaxed) {
             return Ok(());
         }
-        self.lib.write(|tx| job::finish(tx, id, state))?;
-        self.emit(id, state, None, done, total);
+        let job = self.lib.write(|tx| {
+            job::finish(tx, id, state)?;
+            job::get(tx, id)
+        })?;
+        self.emit(id, state, None, job.succeeded + job.failed, job.total);
         Ok(())
     }
 
@@ -1842,7 +1871,7 @@ mod tests {
     #[test]
     fn tc_m17_05_a_paused_job_waits_through_a_restart_and_goes_on_when_approved() {
         use crate::testing::Env;
-        use NodeState::{AwaitingReview, Pending, Skipped, Succeeded};
+        use NodeState::{AwaitingReview, Skipped, Succeeded};
         let mut env = Env::new();
         let ids: Vec<_> = (0..3)
             .map(|i| {
@@ -1857,8 +1886,13 @@ mod tests {
         let id = jobs.submit(&spec).unwrap();
         assert_eq!(wait(&rx).state, JobState::AwaitingReview);
         assert_eq!(env.count("revision"), before, "아직 결과를 만들지 않는다");
-        let waiting = [[AwaitingReview; 3].as_slice(), [Pending; 3].as_slice()].concat();
-        assert_eq!(states(&jobs, &id), waiting);
+        let waiting = [AwaitingReview; 3];
+        assert_eq!(states(&jobs, &id), waiting, "그림 하나가 항목 하나다");
+        let count = |jobs: &Jobs| {
+            let job = jobs.get(&id).unwrap();
+            (job.succeeded, job.failed, job.total)
+        };
+        assert_eq!(count(&jobs), (0, 0, 3), "아직 끝난 그림이 없다");
 
         // 앱을 껐다 켜도 그대로 기다린다.
         drop(jobs);
@@ -1866,20 +1900,18 @@ mod tests {
         let (jobs, rx) = start(&env.lib);
         assert_eq!(jobs.get(&id).unwrap().state, JobState::AwaitingReview);
         assert_eq!(states(&jobs, &id), waiting);
-        assert_eq!(jobs.items(&id).unwrap()[3].label, "0.png 이어서");
         let shown = jobs.picture(&id, "1").unwrap().unwrap();
         assert_eq!(shown.dimensions(), (100, 160), "멈춘 곳까지 한 그림을 본다");
         assert!(jobs.picture(&id, "4").is_err());
 
         // 1번만 빼고 이어서 한다.
         jobs.decide(&id, &["1".into()]).unwrap();
-        assert_eq!(wait(&rx).state, JobState::Succeeded);
-        assert_eq!(
-            states(&jobs, &id),
-            [Succeeded, Skipped, Succeeded, Succeeded, Skipped, Succeeded]
-        );
+        let e = wait(&rx);
+        assert_eq!((e.state, e.done, e.total), (JobState::Succeeded, 2, 3));
+        assert_eq!(states(&jobs, &id), [Succeeded, Skipped, Succeeded]);
+        assert_eq!(count(&jobs), (2, 0, 3));
         assert_eq!(env.count("revision"), before + 2);
-        let Some(JobOutput::Revision { revision_id, .. }) = &jobs.items(&id).unwrap()[5].output
+        let Some(JobOutput::Revision { revision_id, .. }) = &jobs.items(&id).unwrap()[2].output
         else {
             panic!("만든 것이 없다")
         };
@@ -1907,7 +1939,7 @@ mod tests {
         wait(&rx);
         jobs.decide(&id, &["0".into()]).unwrap();
         assert_eq!(wait(&rx).state, JobState::Cancelled);
-        assert_eq!(states(&jobs, &id), [NodeState::Skipped; 2]);
+        assert_eq!(states(&jobs, &id), [NodeState::Skipped]);
         jobs.retry(&id).unwrap();
         assert_eq!(wait(&rx).state, JobState::AwaitingReview);
     }
@@ -1937,11 +1969,14 @@ mod tests {
         let dots = ("despeckle", Op::Despeckle(Despeckle {}));
         let (state, id) = go(&[&a, &b], pausing(vec![trim(), dots]));
         assert_eq!(state, JobState::AwaitingReview, "새 그림만 묻는다");
-        let items = jobs.items(&id).unwrap();
-        assert!(items[0].reused);
-        use NodeState::{AwaitingReview, Pending, Succeeded};
-        let now = [Succeeded, AwaitingReview, Succeeded, Pending];
+        use NodeState::{AwaitingReview, Succeeded};
+        let now = [Succeeded, AwaitingReview];
         assert_eq!(states(&jobs, &id), now, "확인한 그림은 먼저 끝까지 한다");
+        let made = jobs.items(&id).unwrap().remove(0).output;
+        let Some(JobOutput::Revision { revision_id, .. }) = made else {
+            panic!("만든 것이 없다")
+        };
+        assert_ne!(revision_id, a, "넣은 그림이 아니라 만든 그림을 연다");
 
         // 앞의 단계를 바꾸면 다른 그림이라 다시 묻는다.
         let clean = |threshold| {
@@ -1970,8 +2005,10 @@ mod tests {
         assert_eq!(wait(&rx).state, JobState::AwaitingReview);
         jobs.decide(&id, &[]).unwrap();
         assert_eq!(wait(&rx).state, JobState::Failed);
-        use NodeState::{Failed, Skipped, Succeeded};
-        assert_eq!(states(&jobs, &id), [Succeeded, Failed, Succeeded, Skipped]);
+        use NodeState::{Failed, Succeeded};
+        assert_eq!(states(&jobs, &id), [Succeeded, Failed]);
+        let job = jobs.get(&id).unwrap();
+        assert_eq!((job.succeeded, job.failed, job.total), (1, 1, 2));
     }
 
     #[test]
