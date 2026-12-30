@@ -261,6 +261,8 @@ PRAGMA user_version = 1;
 
 `asset.category`에는 T3A-11에서 `background`(배경)를 더했다. 값은 앱이 검사하므로 스키마는 바뀌지 않는다. 위 SQL은 이미 쓰인 마이그레이션이라 고치지 않는다.
 
+`project_asset.pinned_revision_id`는 쓰지 않는다. 다른 프로젝트에서 가져온 에셋(T4-03)은 원래 에셋을 함께 쓰지 않고, 첫 리비전이 같은 blob을 가리키는 새 에셋이다. 어느 리비전을 가져왔는지는 `revision_input`에 `port = 'shared'`로 남는다. 리비전은 바뀌지 않으므로 이 연결이 곧 고정이다. 만든 방법(`recipe_json`)은 옮기지 않고 이 연결을 따라가 찾는다(phase4.md의 267, 268).
+
 ## 5. 이후 단계 스키마
 
 ### 5.1 2단계 — 노드 캐시와 유료 요청
