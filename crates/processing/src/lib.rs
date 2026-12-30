@@ -7,6 +7,7 @@ pub mod consistency;
 pub mod contrast;
 pub mod decode;
 pub mod finish;
+pub mod godot;
 mod layered;
 pub mod links;
 pub mod maps;

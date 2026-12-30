@@ -143,11 +143,14 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   mkdirSync(out);
   pick(out);
   await run(`await press("내보내기"); await press("내보낼 폴더 고르기"); await wait("줄", () => all("tbody tr").length === 2)`);
-  await run(`await fill("예제 1 파일 이름", "../밖.png"); await see("쓸 수 없는 이름입니다")`);
+  await run(`await see("Godot 장면 파일도 함께 둡니다"); await fill("예제 1 파일 이름", "../밖.png"); await see("쓸 수 없는 이름입니다")`);
   check("폴더 밖을 가리키는 이름은 막는다", await run(`return !button("2개 내보내기")`));
   await run(`await fill("예제 1 파일 이름", "영웅/걷기.png"); await press("2개 내보내기"); await see("폴더로 내보냈습니다")`);
   const files = readdirSync(out, { recursive: true }).map(String);
   check("고친 이름으로 파일이 생긴다", existsSync(join(out, "영웅", "걷기.png")), files);
+  // 캐릭터는 Godot가 바로 여는 장면도 함께 나간다 (REQ-M23-04).
+  const scene = join(out, "영웅", "걷기.tscn");
+  check("TC-M23-04 그림 옆에 Godot 장면이 생긴다", existsSync(scene) && readFileSync(scene, "utf8").includes('path="걷기.png"'), files);
   const manifest = files.find((f) => f.endsWith(".json"));
   check("manifest가 함께 생긴다", manifest && readFileSync(join(out, manifest), "utf8").includes("걷기.png"), files);
   await run(`await see("저장함"); await press("처음으로"); await press("내보내기"); await see("폴더 바꾸기"); await fill("예제 1 파일 이름", "영웅/걷기.png"); await see("기존 파일")`);
@@ -182,11 +185,11 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await run(`await press("처음으로"); await press("내보내기"); await see("이 게임으로 돈을 버나요?")`);
   await shot("export-blocked");
   check("권리를 모르는 에셋은 상업용으로 못 내보낸다", await run(`return !button("3개 내보내기")`));
-  await run(`await press("아니요, 취미나 연습입니다"); await wait("풀림", () => button("3개 내보내기") || (!document.body.textContent.includes("돈을 버나요") && document.body.textContent.includes("기존 파일 2개를 바꿉니다"))); await press("처음으로"); await press("내보내기"); await wait("기억한 용도", async () => (await control("용도")).value === "non_commercial")`);
+  await run(`await press("아니요, 취미나 연습입니다"); await wait("풀림", () => button("3개 내보내기") || (!document.body.textContent.includes("돈을 버나요") && /기존 파일 \\d+개를 바꿉니다/.test(document.body.textContent))); await press("처음으로"); await press("내보내기"); await wait("기억한 용도", async () => (await control("용도")).value === "non_commercial")`);
   check("취미라고 답하면 바로 내보낼 수 있고 다음에도 기억한다", true);
   await run(`await fill("용도", "상업용"); await press("네, 출처를 채우겠습니다"); await fill("얻은 방법", "직접 제작"); await fill("제작자", "시험하는 사람")`);
   await shot("source-dialog");
-  await run(`await press("저장"); await wait("풀림", () => button("3개 내보내기") || (!document.body.textContent.includes("돈을 버나요") && document.body.textContent.includes("기존 파일 2개를 바꿉니다"))); await press("모든 에셋"); await openTile("새 그림"); await heading("새 그림"); await openSide("정보와 출처"); await see("상업용으로 쓸 수 있음")`);
+  await run(`await press("저장"); await wait("풀림", () => button("3개 내보내기") || (!document.body.textContent.includes("돈을 버나요") && /기존 파일 \\d+개를 바꿉니다/.test(document.body.textContent))); await press("모든 에셋"); await openTile("새 그림"); await heading("새 그림"); await openSide("정보와 출처"); await see("상업용으로 쓸 수 있음")`);
   check("출처를 채우면 권리가 확인된다", true);
 
   // 시트로 묶기 (REQ-M12-01)
@@ -565,7 +568,7 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   const game = join(temp, "유니티");
   mkdirSync(game);
   pick(game);
-  await run(`await press("돌아가기"); await tick('"삼각형이 9216개'); await tick('"발이 바닥'); await fill("사유", "공이라 떠 있습니다"); await press("이 모델 쓰기"); await press("폴더로 내보내기"); await press(button("폴더 바꾸기") ? "폴더 바꾸기" : "내보낼 폴더 고르기"); await fill("모델을 쓸 게임 엔진", "Unity"); await fill("용도", "비상업용"); await see("함께 두는 텍스처 3장"); await see("glTFast")`);
+  await run(`await press("돌아가기"); await tick('"삼각형이 9216개'); await tick('"발이 바닥'); await fill("사유", "공이라 떠 있습니다"); await press("이 모델 쓰기"); await press("폴더로 내보내기"); await press(button("폴더 바꾸기") ? "폴더 바꾸기" : "내보낼 폴더 고르기"); await fill("쓸 게임 엔진", "Unity"); await fill("용도", "비상업용"); await see("함께 두는 텍스처 3장"); await see("glTFast")`);
   await shot("export-model");
   await run(`await press("1개 내보내기"); await see("폴더로 내보냈습니다")`);
   const sent = readdirSync(game, { recursive: true }).map((f) => basename(String(f)));

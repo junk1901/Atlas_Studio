@@ -5,7 +5,7 @@ import type { ExportUsage } from "./ExportUsage";
 
 export type ExportRequest = { project_id: string, target_dir: string, usage: ExportUsage, 
 /**
- * 3D 모델을 쓸 곳.
+ * 내보낸 것을 쓸 곳.
  */
 engine: ExportEngine, 
 /**

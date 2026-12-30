@@ -15,7 +15,7 @@
       "properties": { "id": { "$ref": "#/$defs/id" }, "name": { "type": "string", "minLength": 1 } }
     },
     "usage": { "enum": ["commercial", "non_commercial"] },
-    "engine": { "enum": ["generic", "unity", "unreal"] },
+    "engine": { "enum": ["generic", "godot", "unity", "unreal"] },
     "items": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/item" } },
     "notices": { "type": "array", "items": { "type": "string" } },
     "tools": {
@@ -144,6 +144,15 @@
               "properties": { "x": { "type": "integer" }, "y": { "type": "integer" } }
             }
           ]
+        },
+        "engine_file": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "sha256"],
+          "properties": {
+            "path": { "type": "string", "pattern": "\\.tscn$" },
+            "sha256": { "$ref": "#/$defs/hash" }
+          }
         },
         "waived_rules": { "type": "array", "items": { "type": "string" } },
         "geometry": {

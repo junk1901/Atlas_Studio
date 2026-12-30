@@ -174,7 +174,7 @@ T3A-03에서 구현했다. 위는 Y축, 앞은 Z축, 바닥은 y=0, 단위는 m�
 | 대상 | 노멀 Y | 묶는 방식 | 확인 상태 |
 |---|---|---|---|
 | glTF | OpenGL | ORM(R=AO, G=러프니스, B=메탈릭) | 규격으로 확인 |
-| Godot 4 | OpenGL | glTF 그대로 또는 ORM | 엔진에서 확인 예정(T5-06) |
+| Godot 4 | OpenGL | glTF 그대로 또는 ORM | 4.8에서 열림. 빛을 비춰 본 것은 아님(T5-06) |
 | Unity URP | OpenGL | 메탈릭(RGB) + 매끄러움(A, 1−러프니스) | 엔진에서 확인 예정(T5-07) |
 | Unreal | DirectX | ORM | 파일은 만들지만 엔진에서 확인하지 않음 |
 

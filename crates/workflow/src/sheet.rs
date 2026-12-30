@@ -475,8 +475,8 @@ mod tests {
     use super::*;
     use crate::{export, jobs::JobSpec, license, review::decide, testing::Env};
     use studio_core::{
-        Decision, DecisionRequest, ExportRequest, ExportUsage, RevisionOrigin, RightsState,
-        SheetRow, SourceInfo, SourceOrigin,
+        Decision, DecisionRequest, ExportEngine, ExportRequest, ExportUsage, Rect, RevisionOrigin,
+        RightsState, SheetRow, SourceInfo, SourceOrigin,
     };
     use studio_processing::{Rgba, pixel};
 
@@ -825,8 +825,19 @@ mod tests {
         assert_eq!(meta.frames.len(), 14);
     }
 
-    #[test]
-    fn tc_m12_03_exported_json_and_manifest_describe_the_frames() {
+    fn approve(env: &Env, id: &str, waived: &[&str]) {
+        let approve = DecisionRequest {
+            revision_id: id.into(),
+            project_id: env.project.clone(),
+            decision: Decision::Approved,
+            note: waived.join(", "),
+            waived_rules: waived.iter().map(|&r| r.into()).collect(),
+        };
+        decide(&env.lib, &approve).unwrap();
+    }
+
+    /// 두 방향으로 걷는 시트를 프리셋대로 바꿔 내보낸다.
+    fn export_walking(engine: ExportEngine) -> (Env, ExportRequest) {
         let env = Env::new();
         let preset = env.use_preset();
         let palette = preset.spec.palette_revision_id.clone().unwrap();
@@ -840,20 +851,13 @@ mod tests {
         let rows = vec![walk(Direction::S), walk(Direction::N)];
         let sheet = split(&env.lib, &env.project, &original, &cells(rows), &item(&env)).unwrap();
         let id = env.convert(&sheet, &Recipe::from_preset(&preset.id, &preset.spec));
-        let approve = DecisionRequest {
-            revision_id: id,
-            project_id: env.project.clone(),
-            decision: Decision::Approved,
-            note: String::new(),
-            waived_rules: vec![],
-        };
-        decide(&env.lib, &approve).unwrap();
+        approve(&env, &id, &[]);
         let out = env.dir.path().join("out");
         std::fs::create_dir(&out).unwrap();
         let request = ExportRequest {
             project_id: env.project.clone(),
             target_dir: out.to_string_lossy().into_owned(),
-            engine: studio_core::ExportEngine::Generic,
+            engine,
             usage: ExportUsage::Commercial,
             items: vec![],
         };
@@ -863,7 +867,130 @@ mod tests {
             Some("character/걷기.json")
         );
         export::run(&env.lib, &request, &plan.plan_hash, false, &item(&env)).unwrap();
+        (env, request)
+    }
 
+    /// 프레임의 크기가 서로 다르면 기준점이 없고, 큰 프레임이 있으면 도트로 보지 않는다.
+    #[test]
+    fn tc_m23_04_frames_of_other_sizes_have_no_feet_and_stay_smooth() {
+        let (env, mut request) = export_walking(ExportEngine::Godot);
+        let import = |name: &str, side| {
+            let im = RgbaImage::from_pixel(side, side, Rgba([9, 9, 9, 255]));
+            env.import(name, &encode_png(&im).unwrap(), mine()).1
+        };
+        let (small, big) = (import("작은.png", 32), import("큰.png", 300));
+        let both = inputs(&env, &[&small, &big]);
+        let made = pack(&env.lib, &env.project, &both, "모음", &TIGHT, &item(&env)).unwrap();
+        approve(&env, &made, &["palette.outside", "size.canvas"]);
+        let one = studio_core::ExportItemRequest {
+            revision_id: made,
+            path: Some("모음.png".into()),
+        };
+        request.items = vec![one];
+        let plan = export::plan(&env.lib, &request).unwrap();
+        export::run(&env.lib, &request, &plan.plan_hash, true, &item(&env)).unwrap();
+        let scene = std::path::Path::new(&request.target_dir).join("모음.tscn");
+        let scene = std::fs::read_to_string(scene).unwrap();
+        assert!(scene.contains("AnimatedSprite2D"), "{scene}");
+        assert!(
+            !scene.contains("offset") && !scene.contains("texture_filter"),
+            "{scene}"
+        );
+    }
+
+    /// 실제 Godot로 열어 본다. 실행: `STUDIO_GODOT`에 godot 콘솔 실행 파일의 경로를 넣고 `--ignored`.
+    #[test]
+    #[ignore = "Godot가 깔린 PC에서만 실행한다"]
+    fn tc_m23_04_real_godot_reads_directions_animations_and_feet() {
+        let exe = std::env::var_os("STUDIO_GODOT").expect("STUDIO_GODOT가 필요합니다");
+        let (env, request) = export_walking(ExportEngine::Godot);
+        let game = std::path::Path::new(&request.target_dir);
+        // 여백을 잘라 다시 모은 시트도 함께 내보낸다. 프레임의 자리와 크기는 장면이 되살려야 한다.
+        let plan = export::plan(&env.lib, &request).unwrap();
+        let id = &plan.items[0].revision_id;
+        let tight = inputs(&env, &[id]);
+        let tight = pack(
+            &env.lib,
+            &env.project,
+            &tight,
+            "잘라 낸 걷기",
+            &TIGHT,
+            &item(&env),
+        );
+        approve(&env, &tight.unwrap(), &[]);
+        let plan = export::plan(&env.lib, &request).unwrap();
+        assert_eq!(plan.items.len(), 2);
+        export::run(&env.lib, &request, &plan.plan_hash, true, &item(&env)).unwrap();
+
+        std::fs::write(game.join("project.godot"), "config_version=5\n").unwrap();
+        let scripts = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/godot");
+        for name in ["check.gd", "draw.gd"] {
+            std::fs::copy(std::path::Path::new(scripts).join(name), game.join(name)).unwrap();
+        }
+        let godot = |args: &[&str]| {
+            let mut godot = std::process::Command::new(&exe);
+            let made = godot.arg("--path").arg(game).args(args).output().unwrap();
+            let said = [made.stdout, made.stderr].concat();
+            let said = String::from_utf8_lossy(&said).into_owned();
+            assert!(
+                !said.contains("ERROR") && !said.contains("WARNING"),
+                "{said}"
+            );
+            said
+        };
+        godot(&["--headless", "--import"]);
+        let said = godot(&["--headless", "--script", "res://check.gd"]);
+        // 그리는 것은 창이 있어야 한다. 1초쯤 떴다가 닫힌다.
+        let gl = ["--rendering-method", "gl_compatibility"];
+        godot(&[&gl[..], &["--script", "res://draw.gd"]].concat());
+        let (frames, _) = load(&env.lib, id).unwrap();
+        for name in ["걷기", "잘라 낸 걷기"] {
+            let drawn = std::fs::read(game.join(format!("{name}-그린 것.png"))).unwrap();
+            let drawn = decode::decode(&drawn, &Limits::default()).unwrap().image;
+            for (i, f) in frames.iter().enumerate() {
+                let (x, y) = (i as u32 % 4 * 128, i as u32 / 4 * 128);
+                let at = Rect {
+                    x,
+                    y,
+                    w: 128,
+                    h: 128,
+                };
+                let own = pixel::crop(&drawn, at).unwrap();
+                // 투명한 점은 색을 따지지 않는다.
+                let same = |(a, b): (&Rgba<u8>, &Rgba<u8>)| a == b || (a.0[3], b.0[3]) == (0, 0);
+                let same = own.pixels().zip(f.image.pixels()).all(same);
+                assert!(same, "{name} {i}번째 프레임");
+            }
+        }
+        let read = said.lines().find_map(|l| l.strip_prefix("STUDIO "));
+        let read: serde_json::Value = serde_json::from_str(read.expect(&said)).unwrap();
+        assert_eq!(read["type"], "AnimatedSprite2D");
+        assert_eq!(read["name"], "걷기");
+        assert_eq!(read["offset"], serde_json::json!([-64.0, -116.0]));
+        assert_eq!(
+            (&read["centered"], &read["nearest"]),
+            (&false.into(), &true.into())
+        );
+        assert_eq!(read["autoplay"], "walk_S");
+        let all = read["animations"].as_object().unwrap();
+        assert_eq!(all.keys().collect::<Vec<_>>(), ["walk_N", "walk_S"]);
+        for (name, row) in [("walk_S", 0.0), ("walk_N", 128.0)] {
+            assert_eq!(all[name]["loop"], 1);
+            let frames = all[name]["frames"].as_array().unwrap();
+            assert_eq!(frames.len(), 4);
+            for (i, f) in frames.iter().enumerate() {
+                assert_eq!(f["size"], serde_json::json!([128, 128]));
+                assert_eq!(f["region"], serde_json::json!([128.0 * i as f64, row]));
+                assert_eq!(f["empty"], false);
+                assert!(f["seconds"].as_f64().unwrap() > 0.0);
+            }
+        }
+    }
+
+    #[test]
+    fn tc_m12_03_exported_json_and_manifest_describe_the_frames() {
+        let (env, request) = export_walking(ExportEngine::Generic);
+        let out = std::path::Path::new(&request.target_dir);
         let read = |path: &str| -> serde_json::Value {
             serde_json::from_slice(&std::fs::read(out.join(path)).unwrap()).unwrap()
         };
@@ -894,7 +1021,7 @@ mod tests {
         );
         let checked = std::process::Command::new("python")
             .arg(script)
-            .arg(&out)
+            .arg(out)
             .output()
             .unwrap();
         assert!(

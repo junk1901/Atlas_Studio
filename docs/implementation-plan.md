@@ -196,7 +196,7 @@ T3B-10은 비워 둔 번호다. Rodin 어댑터가 필요하다고 벤치마크�
 | T5-03 | UI·아이콘·폰트 | T2-07 | processing::ui_assets | M | REQ-M14-01, REQ-M14-02 |
 | T5-04 | 이펙트 시퀀스·Effekseer 등록 | T2-06 | processing::vfx | S | REQ-M15-01, REQ-M15-02 |
 | T5-05 | 오디오 파형과 편집(자르기·음량·반복) | T5-08 | processing::audio | M | REQ-M16-01, REQ-M16-02 |
-| T5-06 | Godot export | T2-05 | export::godot | M | REQ-M23-04 |
+| T5-06 | Godot export (타일은 T5-02에서 이어서) | T2-05 | processing::godot, workflow::export, 내보내기 화면의 엔진 고르기 | M | REQ-M23-04 |
 | T5-07 | Unity export | T2-05 | export::unity | M | REQ-M23-05 |
 | T5-08 | (3A보다 먼저 진행) M4A·MP3·WAV 등록과 OGG 변환 | T2-09, FFmpeg 설치 승인 | adapters::ffmpeg, 소리 변환 작업과 화면 | M | REQ-M16-03, REQ-M16-04 |
 
