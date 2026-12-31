@@ -98,7 +98,8 @@ Asset_Studio/
 | 가져오기 | `pick_files`, `import_start` |
 | 에셋 | `asset_list`(필터, 커서), `asset_get`, `asset_rename`, `asset_category`, `asset_share`(다른 프로젝트에서 쓰기로 한 것을 새 에셋으로 가져옴) |
 | 권리 | `source_set`, `license_list`, `license_add`, `license_attach`, `license_detach`, `rights_get` |
-| 변환 | `preset_list`, `preset_save`, `pipeline_recipe`, `pipeline_preview`(DB에 남기지 않음), `pipeline_run`, `sheet_info`, `sheet_pack`, `sheet_split`, `sheet_unfold`, `layers_preview`(DB에 남기지 않음), `layers_make` |
+| 변환 | `preset_list`, `preset_save`, `pipeline_recipe`, `pipeline_preview`(DB에 남기지 않음), `pipeline_run`, `sheet_info`, `sheet_pack`, `sheet_split`, `sheet_unfold`, `layers_preview`(DB에 남기지 않음), `layers_make`, `effect_look`(DB에 남기지 않음), `sheet_effect` |
+| 외부 편집 | `edit_start`, `edit_state`(화면이 2초마다 물음), `edit_take`(저장한 것을 새 리비전으로), `edit_end` |
 | 작업 순서 | `order_list`, `order_save`, `order_delete`, `order_preview`(단계마다 거기까지 한 그림. DB에 남기지 않음) |
 | 파일로 주고받기 | `exchange_send`(순서와 규격을 고른 자리에 저장), `exchange_receive`(고른 파일을 읽어 등록) |
 | 검토 | `revision_findings`, `revision_compare`(차이 수와 차이 그림), `revision_decide` |
@@ -213,6 +214,7 @@ BLAKE3( "node-cache/1"
 | E 베이스 메시 제작 | source(base) → 매개변수 적용 → 외부 편집 → mesh_validate → attach → uv_unwrap → bake 또는 texture_generate → rig_apply → review | 3C |
 | P04 파츠 조합 | 몸 + 파츠 n개 → sheet_layers → validate → review → export | 5 |
 | P05 타일셋 | source → 타일 분할 → validate → review → export | 5 |
+| P07 이펙트 | source → sheet_pack → sheet_effect → validate → review → export | 5 |
 | P06 오디오 | source → trim·정규화·루프 → validate → review → export | 5 |
 
 파이프라인 C에서 깊이·노멀 맵은 **일관성 검사와 사람의 검토에만** 쓴다. 조사한 세 서비스 모두 깊이·노멀 입력을 받지 않기 때문이다. 근거는 [multi-view-pipeline.md](multi-view-pipeline.md#4-공급자-입력-규격)에 있다.
@@ -255,6 +257,7 @@ C와 E는 모델이 생긴 뒤가 같아 `workflow::character` 하나로 구현�
 - Job Object에 넣어 실행한다. 취소, 시간 제한, 앱 종료 때 그 도구가 띄운 프로세스까지 모두 끝낸다.
 - 도구가 쓴 글은 앞의 1MB만 기억하고, 실패하면 앞의 500자를 오류에 붙인다.
 - 원본의 사본을 `work/<ID>/`에 만들어 주고, 끝나면 폴더를 지운다. 앱이 갑자기 꺼져 남은 것은 다음에 켤 때 지운다.
+- 사람이 다른 프로그램으로 고치는 사본은 `edits/<에셋 ID>/`에 따로 둔다. 그 프로그램은 앱을 꺼도 남고, 폴더는 “고치기 끝내기”를 누를 때만 지운다.
 - `adapters::model`은 받을 수 있는 모델의 주소, 크기, 라이선스, 해시를 코드에 둔다. 승인한 해시는 `settings.json`에 적고, 승인 없이는 내려받는 함수를 부를 수 없게 타입으로 막는다. 파일은 앱 데이터 폴더의 `models/`에 두고 쓰기 직전에 해시를 다시 확인한다.
 - `adapters::onnx`는 받아 둔 `onnxruntime.dll`을 읽어 모델을 실행한다. CPU만 쓴다. 전처리와 마스크 계산은 `processing::matte`에 있다.
 - `adapters::tool`은 사용자가 고른 경로, 없으면 `Program Files`와 `PATH`에서 도구를 찾고 `--version`으로 확인한다. 경로는 PC마다 다르므로 라이브러리가 아니라 `settings.json`에 둔다.
