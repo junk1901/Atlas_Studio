@@ -87,7 +87,8 @@
           "properties": {
             "duration_ms": { "type": "integer", "minimum": 0 },
             "channels": { "type": "integer", "minimum": 1 },
-            "sample_rate": { "type": "integer", "minimum": 1 }
+            "sample_rate": { "type": "integer", "minimum": 1 },
+            "loop": { "const": true }
           }
         },
         "model": {
@@ -199,7 +200,7 @@
             "additionalProperties": false,
             "required": ["path", "sha256"],
             "properties": {
-              "path": { "type": "string", "pattern": "\\.(tscn|tres|tsx|ldtk|meta|prefab|controller)$" },
+              "path": { "type": "string", "pattern": "\\.(tscn|tres|tsx|ldtk|meta|prefab|controller|import)$" },
               "sha256": { "$ref": "#/$defs/hash" }
             }
           }

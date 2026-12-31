@@ -35,7 +35,7 @@ use crate::{
     Item,
     license::rights_in,
     pipeline::load_image,
-    sheet,
+    sheet, sound,
     ui::{self, Scaler},
 };
 
@@ -78,6 +78,16 @@ pub fn plan(lib: &Library, request: &ExportRequest) -> Result<ExportPlan> {
                     true => i.kept_paths.push(path),
                     false => i.engine_paths.push(path),
                 }
+            }
+        }
+    }
+    for i in items.iter_mut().filter(|i| ends(&i.path, ".ogg")) {
+        i.looped = sound::looped(&load(lib, &i.revision_id)?);
+        if i.looped && request.engine == ExportEngine::Godot {
+            let path = format!("{}.import", i.path);
+            match looping(&root, &path)? {
+                Some(_) => i.engine_paths.push(path),
+                None => i.kept_paths.push(path),
             }
         }
     }
@@ -218,6 +228,7 @@ fn resolve_items(db: &Connection, request: &ExportRequest) -> Result<Vec<ExportP
                 scale_paths: vec![],
                 engine_paths: vec![],
                 kept_paths: vec![],
+                looped: false,
                 rights,
             })
         })
@@ -226,6 +237,15 @@ fn resolve_items(db: &Connection, request: &ExportRequest) -> Result<Vec<ExportP
 
 fn ends(path: &str, ext: &str) -> bool {
     path.to_lowercase().ends_with(ext)
+}
+
+/// 소리를 반복하게 할 Godot 설정. 이미 반복하게 되어 있으면 없다.
+fn looping(root: &Path, path: &str) -> Result<Option<String>> {
+    let now = match inspect(root, path)? {
+        Some(_) => Some(fs::read_to_string(root.join(path))?),
+        None => None,
+    };
+    Ok(godot::looping(now.as_deref()))
 }
 
 fn is_font(path: &str) -> bool {
@@ -532,7 +552,17 @@ fn write_item(
     let r = load(lib, &i.revision_id)?;
     if let Some(audio) = &r.audio {
         let bytes = lib.read_blob(&r.hash)?;
-        return entry(lib, i, work, &bytes, ("audio", json!(audio)), None);
+        let mut entry = entry(lib, i, work, &bytes, ("audio", json!(audio)), None)?;
+        if i.looped {
+            entry["audio"]["loop"] = json!(true);
+        }
+        if let [path] = &i.engine_paths[..]
+            && let Some(text) = looping(&work.root, path)?
+        {
+            work.add(path, text.as_bytes())?;
+            entry["engine_files"] = json!([{ "path": path, "sha256": sha256(text.as_bytes()) }]);
+        }
+        return Ok(entry);
     }
     if let Some(font) = &r.font {
         let bytes = lib.read_blob(&r.hash)?;

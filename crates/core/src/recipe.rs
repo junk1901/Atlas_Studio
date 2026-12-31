@@ -102,6 +102,23 @@ macro_rules! params {
     )+};
 }
 
+/// 소리를 고치는 방법. 언제나 원본에서 다시 만들고, 시각은 원본의 처음부터 잰다.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct SoundEdit {
+    pub start_ms: u32,
+    /// 없으면 끝까지다.
+    pub end_ms: Option<u32>,
+    /// 서서히 커지고 작아지는 시간.
+    pub fade_in_ms: u32,
+    pub fade_out_ms: u32,
+    /// 맞출 크기(LUFS). 없으면 그대로 둔다.
+    pub loudness: Option<i32>,
+    /// 반복할 소리면, 이음매가 들리지 않게 끝을 처음과 겹치는 시간. 그만큼 짧아진다.
+    pub loop_ms: Option<u32>,
+}
+
 params! {
     AlphaClean { threshold: u8, mode: AlphaMode }
     /// 가짜 도트를 칸마다 픽셀 하나로 줄인다. `cell`이 없으면 칸 크기를 찾아 쓴다.
@@ -149,7 +166,11 @@ params! {
     /// `(left + x·scale, top + y·scale)`로 간다. `scale`이 1보다 크면 키운 것이다. `cut`이면 단색 배경을 지웠다.
     ReferenceAlign { side: u32, scale: f64, left: f64, top: f64, cut: bool }
     /// 소리를 OGG(Vorbis)로 바꾼다. `quality`는 0~10이고 클수록 좋고 크다. `version`은 그때 쓴 FFmpeg다.
-    OggEncode { quality: u8, version: String }
+    /// `edit`는 바꾸면서 고친 것이고, 그대로 바꾸었으면 없다.
+    OggEncode {
+        quality: u8, version: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")] #[ts(optional)] edit: Option<SoundEdit>,
+    }
     /// 영상에서 1초에 `fps`장으로 셀 때 `frame`번째(0부터) 그림. `version`은 그때 쓴 FFmpeg다.
     VideoFrame { fps: f64, frame: u32, version: String }
     /// 모델을 표준 좌표(m, +Y가 위, +Z가 앞, 바닥이 0)로 맞춘 GLB로 만든다. 파일의 1이 `scale`m이고,

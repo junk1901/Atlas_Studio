@@ -23,6 +23,19 @@ fn node(sprite: &Sprite<'_>) -> String {
     quoted(&clean(sprite.name, &banned, "그림"))
 }
 
+/// 소리를 반복해 틀라고 Godot에 알리는 설정. `now`는 이미 있는 설정이고, 벌써 반복하면 바꿀 것이 없다.
+/// Godot이 그 안에 적어 둔 것은 지킨다.
+pub fn looping(now: Option<&str>) -> Option<String> {
+    let has = |line: &str| now.is_some_and(|n| n.lines().any(|l| l.trim() == line));
+    if has("loop=true") {
+        return None;
+    }
+    Some(match now {
+        Some(now) if has("loop=false") => now.replace("loop=false", "loop=true"),
+        _ => "[remap]\n\nimporter=\"oggvorbisstr\"\ntype=\"AudioStreamOggVorbis\"\n\n[params]\n\nloop=true\n".into(),
+    })
+}
+
 /// 타일셋(`.tres`). 빈 칸은 넣지 않는다.
 pub fn tileset(sprite: &Sprite<'_>, set: &Tileset) -> String {
     let g = set.grid;

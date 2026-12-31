@@ -226,6 +226,11 @@ fn respond_part(request: &Request<Vec<u8>>, mime: &str, body: Vec<u8>) -> Respon
     };
     let accepts = HeaderValue::from_static("bytes");
     reply.headers_mut().insert("accept-ranges", accepts);
+    // 화면이 파형을 그리려면 내용을 읽어야 한다. 이 주소는 앱 안에서만 열린다.
+    let anyone = HeaderValue::from_static("*");
+    reply
+        .headers_mut()
+        .insert("access-control-allow-origin", anyone);
     reply
 }
 

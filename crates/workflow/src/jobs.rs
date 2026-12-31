@@ -18,7 +18,7 @@ use studio_core::{
     AppError, BodyShape, Cancel, Canvas, Category, Clip, ErrorCode, ExportRequest, GenerateRequest,
     ImportOptions, Job, JobEvent, JobItem, JobKind, JobOutput, JobState, ModelAttach,
     ModelNormalize, NineSlice, NodeState, Projection, Recipe, RenderChoice, RenderClip, RenderLook,
-    Result, Revision, SheetPack, SheetSplit, ToolInfo, TurnPick, new_id,
+    Result, Revision, SheetPack, SheetSplit, SoundEdit, ToolInfo, TurnPick, new_id,
 };
 use studio_processing::{Limits, RgbaImage, image_memory};
 use studio_storage::{Library, asset, job, paid, preset, project, revision};
@@ -99,6 +99,8 @@ pub enum JobSpec {
         project_id: String,
         inputs: Vec<PipelineInput>,
         quality: u8,
+        #[serde(default)]
+        edit: SoundEdit,
         /// 설정에서 찾은 프로그램. 화면에서 받지 않는다.
         exe: PathBuf,
     },
@@ -410,7 +412,7 @@ impl JobSpec {
         lib: &Library,
         project_id: &str,
         revision_ids: &[String],
-        quality: u8,
+        (quality, edit): (u8, SoundEdit),
         tool: &ToolInfo,
     ) -> Result<Self> {
         if let Some(problem) = &tool.problem {
@@ -421,12 +423,13 @@ impl JobSpec {
                 .with_detail(format!("품질은 0부터 {}까지입니다", sound::MAX_QUALITY)));
         }
         for id in revision_ids {
-            sound::check(&lib.read(|c| revision::get(c, id))?)?;
+            sound::check(&lib.read(|c| revision::get(c, id))?, &edit)?;
         }
         Ok(Self::Ogg {
             project_id: project_id.to_owned(),
             inputs: named(lib, revision_ids)?,
             quality,
+            edit,
             exe: tool.path.clone().unwrap_or_default().into(),
         })
     }
@@ -985,9 +988,13 @@ impl JobSpec {
             Self::Ogg {
                 inputs,
                 quality,
+                edit,
                 exe,
                 ..
-            } => sound::to_ogg(lib, &inputs[index].revision_id, *quality, exe, item).map(drop),
+            } => {
+                let id = &inputs[index].revision_id;
+                sound::to_ogg(lib, id, (*quality, edit), exe, item).map(drop)
+            }
             Self::Model {
                 input,
                 options,

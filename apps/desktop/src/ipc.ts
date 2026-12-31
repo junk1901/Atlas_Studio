@@ -58,6 +58,7 @@ import type { SettingsView } from "./bindings/SettingsView";
 import type { SheetMeta } from "./bindings/SheetMeta";
 import type { SheetPack } from "./bindings/SheetPack";
 import type { SheetSplit } from "./bindings/SheetSplit";
+import type { SoundEdit } from "./bindings/SoundEdit";
 import type { SourceInfo } from "./bindings/SourceInfo";
 import type { Stance } from "./bindings/Stance";
 import type { StylePreset } from "./bindings/StylePreset";
@@ -281,8 +282,12 @@ export const ipc = {
     call<null>("model_drawn", png, { headers: { revision } }),
   modelRender: (projectId: string, revisionId: string, how: RenderChoice) =>
     call<string>("model_render", { projectId, revisionId, how }),
-  soundOgg: (projectId: string, revisionIds: string[], quality: number) =>
-    call<string>("sound_ogg", { projectId, revisionIds, quality }),
+  soundOgg: (
+    projectId: string,
+    revisionIds: string[],
+    quality: number,
+    edit: SoundEdit,
+  ) => call<string>("sound_ogg", { projectId, revisionIds, quality, edit }),
   /** 영상의 그림마다 본 방향을 짐작한다. 몇 초 걸린다. */
   turntableRead: (revisionId: string) =>
     call<Turntable>("turntable_read", { revisionId }),

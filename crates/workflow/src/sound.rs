@@ -5,7 +5,7 @@ use std::{fs, path::Path};
 use studio_adapters::{ffmpeg, tool};
 use studio_core::{
     AppError, AudioInfo, ErrorCode, Finding, MediaKind, OggEncode, Recipe, Result, Revision,
-    Severity, ToolKind, new_id, recipe::Op,
+    Severity, SoundEdit, ToolKind, new_id, recipe::Op,
 };
 use studio_processing::Limits;
 use studio_storage::{Library, Source, asset, revision};
@@ -22,7 +22,7 @@ const SLACK_MS: u32 = 100;
 
 /// FFmpeg로 읽고 바꿀 수 있는 형식.
 pub fn readable(format: &str) -> bool {
-    ["wav", "mp3", "m4a"].contains(&format)
+    ["wav", "mp3", "m4a", "ogg", "flac"].contains(&format)
 }
 
 /// 파일 저장소에 함께 적을 정보.
@@ -47,7 +47,7 @@ pub fn need(lib: &Library, revision_id: &str) -> Amounts {
 pub fn to_ogg(
     lib: &Library,
     revision_id: &str,
-    quality: u8,
+    (quality, edit): (u8, &SoundEdit),
     exe: &Path,
     item: &Item,
 ) -> Result<String> {
@@ -57,11 +57,27 @@ pub fn to_ogg(
     let max = Limits::default().max_file_bytes;
     let dir = lib.root().join("work").join(new_id());
     fs::create_dir_all(&dir)?;
-    let made = ffmpeg::to_ogg(exe, &bytes, &from.format, quality, &dir, max, &item.cancel);
+    let made = ffmpeg::to_ogg(
+        exe,
+        &bytes,
+        &from.format,
+        (quality, edit),
+        &dir,
+        max,
+        &item.cancel,
+    );
     let _ = fs::remove_dir_all(&dir);
     let made = made?;
-    let recipe = Recipe::single("ogg", Op::OggEncode(OggEncode { quality, version }), None);
-    let findings: Vec<_> = other_length(&made.from, &made.to).into_iter().collect();
+    let done = OggEncode {
+        quality,
+        version,
+        edit: Some(edit.clone()).filter(|e| *e != SoundEdit::default()),
+    };
+    let recipe = Recipe::single("ogg", Op::OggEncode(done), None);
+    let findings: Vec<_> = other_length(made.length_ms, made.to.duration_ms)
+        .into_iter()
+        .chain(quieter(edit.loudness, made.loudness))
+        .collect();
     let sources = [Source::Bytes(&made.bytes)];
     let file_name = format!("{}.ogg", stem(&from.file_name));
     store(
@@ -90,28 +106,58 @@ pub fn to_ogg(
 }
 
 /// 뒤가 끊긴 파일은 오류 없이 앞부분만 바뀐다.
-fn other_length(from: &AudioInfo, to: &AudioInfo) -> Option<Finding> {
-    let seconds = |i: &AudioInfo| f64::from(i.duration_ms) / 1000.0;
-    (from.duration_ms.abs_diff(to.duration_ms) > SLACK_MS).then(|| Finding {
+fn other_length(want: u32, made: u32) -> Option<Finding> {
+    let seconds = |ms: u32| f64::from(ms) / 1000.0;
+    (want.abs_diff(made) > SLACK_MS).then(|| Finding {
         rule_id: "audio.duration".into(),
         rule_version: 1,
         severity: Severity::Warn,
         message: format!(
-            "원본에 적힌 길이는 {:.2}초인데 결과는 {:.2}초입니다. 원본이 끊겼거나 길이가 잘못 적혀 있을 수 있으니 끝까지 들어 보세요",
-            seconds(from),
-            seconds(to)
+            "길이가 {:.2}초여야 하는데 결과는 {:.2}초입니다. 원본이 끊겼거나 길이가 잘못 적혀 있을 수 있으니 끝까지 들어 보세요",
+            seconds(want),
+            seconds(made)
         ),
-        evidence: serde_json::json!({ "from_ms": from.duration_ms, "to_ms": to.duration_ms }),
+        evidence: serde_json::json!({ "from_ms": want, "to_ms": made }),
     })
 }
 
-/// 바꿀 수 있는 원본인지 확인한다.
-pub fn check(file: &Revision) -> Result<()> {
+/// 찢어지지 않게 하느라 바란 크기에 못 미친 소리를 알린다.
+fn quieter(want: Option<i32>, made: Option<f64>) -> Option<Finding> {
+    let (want, made) = (f64::from(want?), made?);
+    let message = match made {
+        m if m < ffmpeg::SILENT => "들리는 소리가 없어 크기를 맞추지 않았습니다".into(),
+        m if m < want - 0.5 => format!(
+            "더 키우면 소리가 찢어져서 고른 크기보다 {:.0}dB 작게 만들었습니다. 다른 소리와 함께 들어 보세요",
+            (want - m).max(1.0)
+        ),
+        _ => return None,
+    };
+    Some(Finding {
+        rule_id: "audio.loudness".into(),
+        rule_version: 1,
+        severity: Severity::Warn,
+        message,
+        evidence: serde_json::json!({ "want_lufs": want, "made_lufs": made }),
+    })
+}
+
+/// 반복해 쓰게 만든 소리인가.
+pub fn looped(r: &Revision) -> bool {
+    r.recipe.iter().flat_map(|r| &r.nodes).any(|n| {
+        matches!(&n.op, Op::OggEncode(o) if o.edit.as_ref().is_some_and(|e| e.loop_ms.is_some()))
+    })
+}
+
+/// 바꿀 수 있는 원본이고, 길이를 안다면 그렇게 고칠 수 있는지 확인한다.
+pub fn check(file: &Revision, edit: &SoundEdit) -> Result<()> {
     if readable(&file.format) {
-        return Ok(());
+        return file
+            .audio
+            .as_ref()
+            .map_or(Ok(()), |a| ffmpeg::check(edit, a));
     }
     Err(AppError::new(ErrorCode::InvalidInput).with_detail(format!(
-        "{}: WAV, MP3, M4A만 OGG로 바꿀 수 있습니다",
+        "{}: WAV, MP3, M4A, FLAC, OGG만 OGG로 바꿀 수 있습니다",
         file.file_name
     )))
 }
@@ -124,9 +170,9 @@ mod tests {
     };
     use std::{path::PathBuf, process::Command};
     use studio_core::{
-        Category, Decision, DecisionRequest, ExportItemRequest, ExportRequest, ExportUsage,
-        ImportOptions, ImportOutcome, ImportReport, RevisionState, SourceInfo, SourceOrigin,
-        SupportGrade, ToolInfo,
+        Category, Decision, DecisionRequest, ExportEngine, ExportItemRequest, ExportRequest,
+        ExportUsage, ImportOptions, ImportOutcome, ImportReport, RevisionState, SourceInfo,
+        SourceOrigin, SupportGrade, ToolInfo,
     };
 
     const TONE: AudioInfo = AudioInfo {
@@ -145,6 +191,15 @@ mod tests {
     fn wav(more: &str) -> Vec<u8> {
         [b"RIFF\0\0\0\0WAVEfmt ", more.as_bytes()].concat()
     }
+
+    const KEEP: SoundEdit = SoundEdit {
+        start_ms: 0,
+        end_ms: None,
+        fade_in_ms: 0,
+        fade_out_ms: 0,
+        loudness: None,
+        loop_ms: None,
+    };
 
     fn ffmpeg(env: &Env) -> PathBuf {
         studio_adapters::ffmpeg::fake(&crate::testing::fake_tool(), &env.dir.path().join("bin"))
@@ -240,7 +295,7 @@ mod tests {
         // 가져올 때 FFmpeg가 없었어도 바꾸면서 길이를 읽는다.
         let first = original(&env, &bring(&env, "종소리.wav", &wav(""), None));
         let exe = ffmpeg(&env);
-        let id = to_ogg(&env.lib, &first.id, 7, &exe, &env.item()).unwrap();
+        let id = to_ogg(&env.lib, &first.id, (7, &KEEP), &exe, &env.item()).unwrap();
         let made = get(&env, &id);
         assert_eq!(
             (made.format.as_str(), made.file_name.as_str(), made.state),
@@ -257,7 +312,8 @@ mod tests {
             *op,
             Op::OggEncode(OggEncode {
                 quality: 7,
-                version
+                version,
+                edit: None
             })
         );
         let after = get(&env, &first.id);
@@ -278,7 +334,7 @@ mod tests {
         let env = Env::new();
         let exe = ffmpeg(&env);
         let first = original(&env, &bring(&env, "잘림.wav", &wav("cut"), Some(&exe)));
-        let id = to_ogg(&env.lib, &first.id, 5, &exe, &env.item()).unwrap();
+        let id = to_ogg(&env.lib, &first.id, (5, &KEEP), &exe, &env.item()).unwrap();
         let found = env.lib.read(|c| revision::findings(c, &id)).unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(
@@ -303,7 +359,7 @@ mod tests {
             (held.exists() && fs::File::open(held).is_err()).then_some(())
         };
         let e = std::thread::scope(|s| {
-            let run = s.spawn(|| to_ogg(&env.lib, &first.id, 5, &exe, &item));
+            let run = s.spawn(|| to_ogg(&env.lib, &first.id, (5, &KEEP), &exe, &item));
             let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
             while started().is_none() {
                 assert!(!run.is_finished(), "취소하기 전에 끝났습니다");
@@ -331,7 +387,7 @@ mod tests {
         all.choose_tool(ToolKind::Ffmpeg, ffmpeg(&env)).unwrap();
         let tool = all.tool(ToolKind::Ffmpeg);
         let spec = |id: &str, quality, tool: &ToolInfo| {
-            JobSpec::ogg(&env.lib, &env.project, &[id.into()], quality, tool)
+            JobSpec::ogg(&env.lib, &env.project, &[id.into()], (quality, KEEP), tool)
         };
         assert!(spec(&sound, 10, &tool).is_ok());
         assert_eq!(
@@ -357,7 +413,7 @@ mod tests {
         let env = Env::new();
         let exe = ffmpeg(&env);
         let first = original(&env, &bring(&env, "종.wav", &wav(""), Some(&exe)));
-        let id = to_ogg(&env.lib, &first.id, 5, &exe, &env.item()).unwrap();
+        let id = to_ogg(&env.lib, &first.id, (5, &KEEP), &exe, &env.item()).unwrap();
         approve(&env, &id);
         let out = env.dir.path().join("나가는 곳");
         fs::create_dir(&out).unwrap();
@@ -405,6 +461,227 @@ mod tests {
         assert_eq!(code(&id, Some("a.ogg")), None);
         approve(&env, &first.id);
         assert_eq!(code(&first.id, None), Some(ErrorCode::InvalidInput));
+    }
+
+    #[test]
+    fn tc_m16_02_edits_are_kept_and_the_original_stays() {
+        let env = Env::new();
+        let exe = ffmpeg(&env);
+        let first = original(&env, &bring(&env, "바람.wav", &wav(""), Some(&exe)));
+        let edit = SoundEdit {
+            start_ms: 100,
+            loop_ms: Some(10),
+            loudness: Some(-10),
+            ..KEEP
+        };
+        let make = |edit: &SoundEdit| {
+            let id = to_ogg(&env.lib, &first.id, (5, edit), &exe, &env.item()).unwrap();
+            get(&env, &id)
+        };
+        let made = make(&edit);
+        assert!(looped(&made) && !looped(&make(&KEEP)) && !looped(&first));
+        let Op::OggEncode(done) = &made.recipe.as_ref().unwrap().nodes[0].op else {
+            panic!("{:?}", made.recipe);
+        };
+        assert_eq!(done.edit.as_ref(), Some(&edit));
+        assert_eq!(get(&env, &first.id).hash, first.hash);
+        // 시험용 프로그램은 언제나 -20 LUFS라고 답하고, 5dB까지만 키울 수 있다.
+        let found = env.lib.read(|c| revision::findings(c, &made.id)).unwrap();
+        let rules: Vec<_> = found.iter().map(|f| f.rule_id.as_str()).collect();
+        assert_eq!(rules, ["audio.duration", "audio.loudness"]);
+        assert!(
+            found[1].message.contains("5dB 작게"),
+            "{}",
+            found[1].message
+        );
+
+        // 할 수 없는 것은 시작하기 전에 알린다.
+        let mut all = Settings::default();
+        all.choose_tool(ToolKind::Ffmpeg, exe.clone()).unwrap();
+        let spec = |end_ms| {
+            let edit = SoundEdit { end_ms, ..KEEP };
+            let ids = [first.id.clone()];
+            let tool = all.tool(ToolKind::Ffmpeg);
+            JobSpec::ogg(&env.lib, &env.project, &ids, (5, edit), &tool)
+        };
+        assert!(spec(Some(500)).is_ok());
+        assert_eq!(spec(Some(501)).unwrap_err().code, ErrorCode::InvalidInput);
+    }
+
+    #[test]
+    fn tc_m16_01_ogg_and_flac_are_read_and_ogg_can_go_as_it_is() {
+        let env = Env::new();
+        let exe = ffmpeg(&env);
+        let ogg = include_bytes!("../../../tests/fixtures/audio/tone.ogg");
+        for (name, bytes) in [("종.ogg", &ogg[..]), ("종.flac", b"fLaC....")] {
+            let r = bring(&env, name, bytes, Some(&exe));
+            assert_eq!(r.outcome, ImportOutcome::Imported, "{name}");
+            let kept = original(&env, &r);
+            assert_eq!(kept.audio, Some(TONE), "{name}");
+            to_ogg(&env.lib, &kept.id, (5, &KEEP), &exe, &env.item()).unwrap();
+            assert!(serve::sound(&env.lib, &format!("/{}", kept.id)).is_ok());
+            // OGG는 다시 바꾸지 않고 받은 그대로 쓸 수 있다.
+            approve(&env, &kept.id);
+            let plan = export::plan(&env.lib, &order(&env, ExportEngine::Generic, &[&kept.id]));
+            assert_eq!(plan.is_ok(), name == "종.ogg", "{plan:?}");
+        }
+    }
+
+    fn order(env: &Env, engine: ExportEngine, ids: &[&str]) -> ExportRequest {
+        let out = env.dir.path().join("게임");
+        fs::create_dir_all(&out).unwrap();
+        let item = |id: &&str| ExportItemRequest {
+            revision_id: (*id).into(),
+            path: None,
+        };
+        ExportRequest {
+            project_id: env.project.clone(),
+            target_dir: out.to_string_lossy().into_owned(),
+            engine,
+            maps: Default::default(),
+            ui_scale: 1,
+            usage: ExportUsage::NonCommercial,
+            items: ids.iter().map(item).collect(),
+        }
+    }
+
+    #[test]
+    fn a_looping_sound_loops_in_godot_without_being_told() {
+        let env = Env::new();
+        let exe = ffmpeg(&env);
+        let first = original(&env, &bring(&env, "바람.wav", &wav(""), Some(&exe)));
+        let edit = SoundEdit {
+            loop_ms: Some(10),
+            ..KEEP
+        };
+        let id = to_ogg(&env.lib, &first.id, (5, &edit), &exe, &env.item()).unwrap();
+        approve(&env, &id);
+        let send = |engine| {
+            let request = order(&env, engine, &[&id]);
+            let plan = export::plan(&env.lib, &request).unwrap();
+            export::run(&env.lib, &request, &plan.plan_hash, true, &env.item()).unwrap();
+            plan.items.into_iter().next().unwrap()
+        };
+        let out = env.dir.path().join("게임");
+        let import = out.join("audio/바람.ogg.import");
+        let plan = send(ExportEngine::Unity);
+        assert!(plan.looped && plan.engine_paths.is_empty() && !import.exists());
+
+        assert_eq!(
+            send(ExportEngine::Godot).engine_paths,
+            ["audio/바람.ogg.import"]
+        );
+        assert!(
+            fs::read_to_string(&import)
+                .unwrap()
+                .ends_with("\nloop=true\n")
+        );
+        let manifest = fs::read(out.join("asset-studio-manifest.json")).unwrap();
+        let manifest: serde_json::Value = serde_json::from_slice(&manifest).unwrap();
+        assert_eq!(manifest["items"][0]["audio"]["loop"], true);
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/verify_export.py");
+        let said = Command::new("python")
+            .arg("-I")
+            .arg(script)
+            .arg(&out)
+            .output()
+            .unwrap();
+        assert!(
+            said.status.success(),
+            "{}",
+            String::from_utf8_lossy(&said.stdout)
+        );
+
+        // Godot이 이미 적어 둔 설정은 반복만 켜고 나머지를 지킨다. 벌써 켜져 있으면 건드리지 않는다.
+        fs::write(&import, "uid=\"uid://a\"\nloop=false\nbpm=90\n").unwrap();
+        assert_eq!(send(ExportEngine::Godot).engine_paths.len(), 1);
+        let on = "uid=\"uid://a\"\nloop=true\nbpm=90\n";
+        assert_eq!(fs::read_to_string(&import).unwrap(), on);
+        let plan = send(ExportEngine::Godot);
+        assert_eq!((plan.engine_paths.len(), plan.kept_paths.len()), (0, 1));
+        assert_eq!(fs::read_to_string(&import).unwrap(), on);
+    }
+
+    /// 실제 FFmpeg로 만든 소리를 실제 Godot로 반복해 튼다. 실행: `STUDIO_FFMPEG`과 `STUDIO_GODOT`(콘솔 실행 파일)의
+    /// 경로를 넣고 `--ignored`.
+    #[test]
+    #[ignore = "FFmpeg와 Godot가 깔린 PC에서만 실행한다"]
+    fn tc_m16_02_real_godot_loops_without_a_click() {
+        let tool = |name| PathBuf::from(std::env::var_os(name).expect("경로가 필요합니다"));
+        let (exe, godot) = (tool("STUDIO_FFMPEG"), tool("STUDIO_GODOT"));
+        let env = Env::new();
+        // 진동수가 딱 떨어지지 않는 1초짜리 사인파.
+        let wave = |i: u32| (f64::from(i) / 44_100.0 * 313.7 * std::f64::consts::TAU).sin();
+        let data: Vec<u8> = (0..44_100)
+            .flat_map(|i| ((wave(i) * 8000.0) as i16).to_le_bytes())
+            .collect();
+        let head = |v: &[u32]| v.iter().flat_map(|n| n.to_le_bytes()).collect::<Vec<_>>();
+        let format = head(&[16, 0x0001_0001, 44_100, 88_200, 0x0010_0002]);
+        let len = data.len() as u32;
+        let parts = [
+            &b"RIFF"[..],
+            &head(&[36 + len]),
+            b"WAVEfmt ",
+            &format,
+            b"data",
+        ];
+        let bytes = [&parts.concat()[..], &head(&[len]), &data].concat();
+        let mut ids = vec![];
+        for (name, loop_ms) in [("바람", Some(100)), ("종", None)] {
+            let first = original(
+                &env,
+                &bring(
+                    &env,
+                    &format!("{name}.wav"),
+                    &[&bytes, name.as_bytes()].concat(),
+                    Some(&exe),
+                ),
+            );
+            let edit = SoundEdit {
+                end_ms: Some(803),
+                loop_ms,
+                ..KEEP
+            };
+            let id = to_ogg(&env.lib, &first.id, (8, &edit), &exe, &env.item()).unwrap();
+            approve(&env, &id);
+            ids.push(id);
+        }
+        let ids: Vec<_> = ids.iter().map(String::as_str).collect();
+        let request = order(&env, ExportEngine::Godot, &ids);
+        let plan = export::plan(&env.lib, &request).unwrap();
+        export::run(&env.lib, &request, &plan.plan_hash, false, &env.item()).unwrap();
+        let dir = env.dir.path().join("게임");
+        fs::write(dir.join("project.godot"), "config_version=5\n").unwrap();
+        fs::copy("../../tests/fixtures/godot/sound.gd", dir.join("sound.gd")).unwrap();
+        for args in [&["--import"][..], &["--script", "res://sound.gd"]] {
+            let mut run = Command::new(&godot);
+            let ran = run
+                .arg("--headless")
+                .arg("--path")
+                .arg(&dir)
+                .args(args)
+                .output()
+                .unwrap();
+            let said = [ran.stdout, ran.stderr].concat();
+            let said = String::from_utf8_lossy(&said);
+            assert!(
+                !said.contains("ERROR") && !said.contains("WARNING"),
+                "{said}"
+            );
+        }
+        let heard = fs::read_to_string(dir.join("heard.txt")).unwrap();
+        let mut lines = heard.lines();
+        let long = 703 * 44_100 / 1000;
+        assert_eq!(lines.next(), Some(&format!("바람 true {long}")[..]));
+        assert_eq!(lines.next(), Some("종 false 35412"));
+        let s: Vec<f32> = lines.map(|l| l.parse().unwrap()).collect();
+        let step = |at: usize| (s[at + 1] - s[at]).abs();
+        let usual = (5000..6000).map(step).fold(0.0, f32::max);
+        for seam in [long, long * 2] {
+            let worst = (seam - 50..seam + 50).map(step).fold(0.0, f32::max);
+            assert!(worst < usual * 1.5, "{seam}: {worst} > {usual}");
+        }
+        assert!(s.len() > long * 2 + 50 && usual > 0.005);
     }
 
     #[test]

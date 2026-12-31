@@ -59,6 +59,14 @@ const SCALES = {
   "4": "4배까지",
 };
 type Scale = keyof typeof SCALES;
+/** 반복하게 만든 소리를 엔진에서 쓰는 방법. */
+const LOOPS: Record<ExportEngine, string> = {
+  generic: "반복하는 소리는 게임 엔진에서도 반복을 켜 주세요.",
+  godot: "반복하는 소리는 Godot에서 저절로 반복하게 설정 파일도 함께 둡니다.",
+  unreal: "반복하는 소리는 Unreal의 Sound Wave에서 Looping을 켜 주세요.",
+  unity: "반복하는 소리는 Unity의 Audio Source에서 Loop를 켜 주세요.",
+};
+
 /** 타일셋을 내보낼 때의 안내. */
 const TILE_ABOUT: Record<ExportEngine, string> = {
   godot:
@@ -167,6 +175,7 @@ export function ExportScreen(
     rows.some((r) => r.tile) && TILE_ABOUT[engine],
     rows.some((r) => isModel(r.path)) && MODEL_ABOUT[engine],
     rows.some((r) => fontRow(r)) && FONT_ABOUT[engine],
+    rows.some((r) => r.looped) && LOOPS[engine],
   ].filter(Boolean);
   const items = chosen.map((r) => ({
     revision_id: r.revision_id,
@@ -479,6 +488,7 @@ export function ExportScreen(
                     {now &&
                       !now.tile &&
                       now.ui_scale === null &&
+                      !now.looped &&
                       now.engine_paths.length > 0 && (
                         <span className="block text-soft">
                           {engine === "godot"
@@ -488,6 +498,11 @@ export function ExportScreen(
                               : "Unity 설정 파일도 함께 둡니다."}
                         </span>
                       )}
+                    {now?.looped && (
+                      <span className="block text-soft">
+                        반복하는 소리입니다.
+                      </span>
+                    )}
                     {now && isModel(path) && usesMaps && (
                       <span className="block text-soft">
                         {now.map_paths.length
