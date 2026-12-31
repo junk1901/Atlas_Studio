@@ -2,12 +2,12 @@
 
 use std::collections::HashSet;
 
-use studio_core::{SheetFrame, SheetMeta, SheetTag, TagDirection};
+use studio_core::{NineSlice, SheetFrame, SheetMeta, SheetTag, TagDirection};
 
 use crate::tiles::Tileset;
 
 /// 이보다 작은 그림은 도트로 보고, 키워도 흐려지지 않게 한다. 화면의 미리보기와 같은 값이다.
-pub(crate) const PIXEL_ART: u32 = 256;
+pub const PIXEL_ART: u32 = 256;
 
 /// 게임에서 하나로 쓸 그림.
 pub struct Sprite<'a> {
@@ -25,6 +25,10 @@ pub struct Sprite<'a> {
     pub looped: bool,
     /// 타일셋이면 칸이 놓인 규칙. 그때 `sheet`는 움직임이 아니라 타일이다.
     pub tiles: Option<&'a Tileset>,
+    /// 늘려 쓰는 그림이면 그대로 둘 테두리.
+    pub nine: Option<NineSlice>,
+    /// 원래 크기의 몇 배로 키운 그림인지.
+    pub scale: u32,
 }
 
 /// 엔진이 이름에 쓰지 못하는 글자를 바꾼다.

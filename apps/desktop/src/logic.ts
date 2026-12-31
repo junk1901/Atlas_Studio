@@ -13,6 +13,7 @@ import type { CharacterPlan } from "./bindings/CharacterPlan";
 import type { Clip } from "./bindings/Clip";
 import type { Direction } from "./bindings/Direction";
 import type { Finding } from "./bindings/Finding";
+import type { FontInfo } from "./bindings/FontInfo";
 import type { Handoff } from "./bindings/Handoff";
 import type { ImportOutcome } from "./bindings/ImportOutcome";
 import type { Job } from "./bindings/Job";
@@ -28,6 +29,7 @@ import type { ModelReduced } from "./bindings/ModelReduced";
 import type { ModelTextured } from "./bindings/ModelTextured";
 import type { ModelUnwrapped } from "./bindings/ModelUnwrapped";
 import type { Motion } from "./bindings/Motion";
+import type { NineSlice } from "./bindings/NineSlice";
 import type { Node } from "./bindings/Node";
 import type { NodeState } from "./bindings/NodeState";
 import type { Permission } from "./bindings/Permission";
@@ -65,15 +67,17 @@ export const CATEGORY: Record<Category, string> = {
   vfx: "효과",
   audio: "소리",
   palette: "팔레트",
+  font: "폰트",
   reference: "참고 자료",
   base_mesh: "베이스 메시",
   other: "기타",
 };
-/** 가져온 뒤에 바꿀 수 있는 종류. 소리와 팔레트는 파일을 보고 정한 것이라 고르게 하지 않는다. */
+const BY_FILE = ["audio", "palette", "font"];
+/** 가져온 뒤에 바꿀 수 있는 종류. 소리와 팔레트와 폰트는 파일을 보고 정한 것이라 고르게 하지 않는다. */
 export const categoriesFor = (now: Category): Partial<typeof CATEGORY> =>
   Object.fromEntries(
     Object.entries(CATEGORY).filter(
-      ([key]) => key === now || (key !== "audio" && key !== "palette"),
+      ([key]) => key === now || !BY_FILE.includes(key),
     ),
   );
 /** 기본 모델의 종류. */
@@ -179,6 +183,8 @@ export const missingText = (missing: string[]) =>
   missing.map((m) => MISSING[m] ?? m).join(", ");
 
 export const isPalette = (format: string) => ["gpl", "hex"].includes(format);
+/** 정보를 읽는 폰트. 그 밖의 폰트는 보관만 한다. */
+export const isFont = (format: string) => ["ttf", "otf"].includes(format);
 export const isAse = (format: string) => ["ase", "aseprite"].includes(format);
 export const isImage = (r: { width: number | null }) => r.width !== null;
 /** OGG로 바꿀 수 있는 원본. Rust의 `sound::readable`과 같아야 한다. */
@@ -574,6 +580,7 @@ export const clipText = (c: Clip) =>
 export function revisionName(r: Revision) {
   if (r.origin === "original") return "원본";
   const node = r.recipe?.nodes[0];
+  if (node?.type === "nine_slice") return `${r.seq}번 늘려 쓰는 그림`;
   if (node?.type === "reference_align") return `${r.seq}번 맞춘 그림`;
   if (node?.type === "model_motion")
     return `${r.seq}번 ${node.params.name} 결과`;
@@ -828,6 +835,58 @@ export function modelFacts(m: ModelInfo): [string, string][] {
   ];
 }
 
+/** 다른 파일에 넣어도 되는지 폰트에 적힌 값. 여럿이면 가장 너그러운 것을 따른다. */
+function embedText(bits: number | null): string {
+  if (bits === null) return "적혀 있지 않음";
+  const main =
+    (bits & 0xe) === 0
+      ? "허용"
+      : bits & 8
+        ? "허용, 폰트를 따로 설치하게 하는 것은 제외"
+        : bits & 4
+          ? "보기와 인쇄만 허용"
+          : "금지, 만든 사람의 허락이 필요함";
+  return bits & 0x100 ? `${main}, 일부 글자만 빼서 넣기는 금지` : main;
+}
+
+const HANGUL = 11172;
+/** 폰트 파일에 적힌 정보를 화면에 놓는 순서대로. */
+export function fontFacts(f: FontInfo): [string, string][] {
+  const count = (n: number) => `${n.toLocaleString()}자`;
+  const hangul =
+    f.hangul === 0
+      ? "없음"
+      : f.hangul >= HANGUL
+        ? "모두 있음"
+        : `${count(f.hangul)} (모두 ${count(HANGUL)})`;
+  return [
+    ["이름", f.family ?? "없음"],
+    [
+      "모양",
+      `${f.style ?? "없음"}${f.variable ? ", 굵기를 바꿀 수 있음" : ""}`,
+    ],
+    ["글자", `${f.glyphs.toLocaleString()}개`],
+    ["한글", hangul],
+    ["게임에 넣기", embedText(f.fs_type)],
+    ["저작권", f.copyright ?? "없음"],
+    ["라이선스", f.license ?? "없음"],
+    ["주소", f.license_url ?? "없음"],
+  ];
+}
+
+/** 늘어나는 부분이 잘못된 까닭. Rust의 `nine::check`와 같아야 한다. */
+export function sliceProblem(
+  width: number,
+  height: number,
+  s: NineSlice,
+): string | null {
+  if (s.left + s.right >= width || s.top + s.bottom >= height)
+    return "늘어나는 가운데가 없습니다. 숫자를 줄여 주세요.";
+  return s.left + s.right + s.top + s.bottom
+    ? null
+    : "모서리를 지킬 곳을 하나는 정해 주세요.";
+}
+
 function lengthText(ms: number): string {
   const tenths = Math.round(ms / 100);
   return tenths < 600
@@ -855,10 +914,13 @@ export function stepAt(at: string, state: RevisionState | null): Step | null {
 }
 
 type Kind = Pick<AssetRow, "format" | "width" | "revision_count">;
-export function kindOf(r: Kind): "2D" | "3D" | "영상" | "소리" | "색" | "파일" {
+export function kindOf(
+  r: Kind,
+): "2D" | "3D" | "영상" | "소리" | "색" | "폰트" | "파일" {
   if (isImage(r)) return "2D";
   if (is3d(r.format)) return "3D";
   if (isPalette(r.format)) return "색";
+  if (isFont(r.format)) return "폰트";
   if (isVideo(r.format)) return "영상";
   return isSound(r.format) || r.format === "ogg" ? "소리" : "파일";
 }
@@ -893,7 +955,8 @@ export function rowStatus(r: AssetRow): string {
   if (isVideo(r.format)) return "영상";
   const model = is3d(r.format);
   if (model && r.state === "draft") return "3D 모델";
-  if (!model && !isImage(r) && !isSoundRow(r)) return "보관만";
+  if (!model && !isImage(r) && !isSoundRow(r) && !isFont(r.format))
+    return "보관만";
   if (r.state !== "approved" || r.rights === "cleared") return STATE[r.state];
   const rights = r.rights === "restricted" ? "사용 제한" : "출처 확인 필요";
   return `${STATE.approved}, ${rights}`;
@@ -927,6 +990,23 @@ export const serviceTerms = (
   share_alike: false,
   terms_captured_at: null,
 });
+
+const OFL = /SIL Open Font License|openfontlicense\.org|sil\.org\/OFL/i;
+/** 폰트에 OFL이라고 적혀 있으면 그 라이선스. 다른 라이선스는 사람이 읽고 적는다. */
+export const fontTerms = (f: FontInfo): LicenseTerms | null =>
+  OFL.test(`${f.license} ${f.license_url}`)
+    ? {
+        name: `SIL Open Font License 1.1 (${f.family ?? "폰트"})`,
+        spdx: "OFL-1.1",
+        source_url: "https://openfontlicense.org",
+        creator: f.copyright,
+        commercial_use: "yes",
+        modification: "yes",
+        attribution_text: f.copyright,
+        share_alike: false,
+        terms_captured_at: null,
+      }
+    : null;
 
 /** Tripo에서 모델을 만들 때의 요금제와 공개 여부. */
 export const PLAN: Record<ServicePlan, string> = {
@@ -1555,7 +1635,8 @@ export function firstAsk(
   review: boolean,
   base: BaseKind | null = null,
 ): Ask {
-  if (r.format === "ogg" || (base && r.format === "glb")) return "decide";
+  if (r.format === "ogg" || isFont(r.format) || (base && r.format === "glb"))
+    return "decide";
   if (r.state !== "draft" && (review || r.state !== "in_review"))
     return "decide";
   const start = r.recipe?.nodes[0];

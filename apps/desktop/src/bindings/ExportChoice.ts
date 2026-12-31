@@ -7,4 +7,8 @@ import type { MapEditor } from "./MapEditor";
 /**
  * 내보내는 화면에서 고른 것.
  */
-export type ExportChoice = { usage: ExportUsage, engine: ExportEngine, maps: MapEditor, items: Array<ExportItemRequest>, };
+export type ExportChoice = { usage: ExportUsage, engine: ExportEngine, maps: MapEditor, 
+/**
+ * 화면용 그림을 몇 배까지 키운 것도 함께 내보낼지. 1이면 원래 크기만이다.
+ */
+ui_scale: number, items: Array<ExportItemRequest>, };

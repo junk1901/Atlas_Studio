@@ -100,8 +100,13 @@ fn picture(out: &mut String, sprite: &Sprite<'_>, (w, h): (u32, u32), seed: &str
     // 빈 타일은 뺀다. 남은 타일의 번호는 그대로다.
     let shown = |i: &usize| sprite.tiles.is_none_or(|t| t.filled[*i]);
     let frames: Vec<_> = (0..all.len()).filter(shown).map(|i| (i, &all[i])).collect();
-    // 타일은 Unity의 격자 한 칸(1)에 꼭 맞아야 한다.
-    let unit = sprite.tiles.map_or(100, |t| t.grid.tile.0);
+    // 타일은 Unity의 격자 한 칸(1)에 꼭 맞아야 한다. 키운 그림은 게임에서 원래 그림과 같은 크기로 보인다.
+    let unit = sprite.tiles.map_or(100 * sprite.scale, |t| t.grid.tile.0);
+    // Unity는 왼쪽, 아래, 오른쪽, 위의 차례로 적는다.
+    let [left, bottom, right, top] = sprite
+        .nine
+        .as_ref()
+        .map_or([0; 4], |s| [s.left, s.bottom, s.right, s.top]);
     let base = sprite.image.strip_suffix(".png").unwrap_or(sprite.image);
     let names: Vec<_> = frames
         .iter()
@@ -151,7 +156,7 @@ fn picture(out: &mut String, sprite: &Sprite<'_>, (w, h): (u32, u32), seed: &str
   alignment: 9
   spritePivot: {{x: {px}, y: {py}}}
   spritePixelsToUnits: {unit}
-  spriteBorder: {{x: 0, y: 0, z: 0, w: 0}}
+  spriteBorder: {{x: {left}, y: {bottom}, z: {right}, w: {top}}}
   spriteGenerateFallbackPhysicsShape: 1
   alphaUsage: 1
   alphaIsTransparency: 1
@@ -508,6 +513,8 @@ mod tests {
             anchor: Some((16, 44)),
             looped: false,
             tiles: None,
+            nine: None,
+            scale: 1,
         };
         file(suffix, &sprite, (30, 64), seed)
     }

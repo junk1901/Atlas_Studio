@@ -283,6 +283,8 @@ mod tests {
             anchor: None,
             looped: true,
             tiles: Some(set),
+            nine: None,
+            scale: 1,
         }
     }
 

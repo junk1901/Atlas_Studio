@@ -156,6 +156,8 @@ fn main() {
             commands::map_info,
             commands::sheet_pack,
             commands::sheet_split,
+            commands::nine_slice_suggest,
+            commands::nine_slice,
             commands::sheet_unfold,
             commands::sheet_aseprite,
             commands::sound_ogg,

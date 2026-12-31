@@ -1,6 +1,7 @@
 // 출처와 라이선스 입력.
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import type { FontInfo } from "./bindings/FontInfo";
 import type { LicenseTerms } from "./bindings/LicenseTerms";
 import type { Permission } from "./bindings/Permission";
 import type { Picked } from "./bindings/Picked";
@@ -9,6 +10,7 @@ import type { SourceInfo } from "./bindings/SourceInfo";
 import { useAction } from "./data";
 import { ipc } from "./ipc";
 import {
+  fontTerms,
   missingText,
   ORIGIN,
   PERMISSION,
@@ -213,6 +215,7 @@ export function SourceDialog(props: {
         />
         {license === "new" && (
           <TermsFields
+            font={detail.data?.revisions[0]?.font ?? null}
             terms={terms}
             setTerms={setTerms}
             proof={proof}
@@ -238,6 +241,7 @@ export function SourceDialog(props: {
 }
 
 function TermsFields(props: {
+  font: FontInfo | null;
   terms: LicenseTerms;
   setTerms: (terms: LicenseTerms) => void;
   proof: Picked | null;
@@ -256,11 +260,24 @@ function TermsFields(props: {
     options: PERMISSION,
     onChange: (p: Permission) => setTerms({ ...terms, [key]: p }),
   });
-  const [filled, setFilled] = useState<Service | null>(null);
+  const [filled, setFilled] = useState<Service | "font" | null>(null);
+  const own = props.font && fontTerms(props.font);
   return (
     <fieldset className="space-y-4 border-l-2 border-line pl-4">
       <div className="flex flex-wrap items-center gap-2">
-        {SERVICES.map((s) => (
+        {own && (
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              setTerms(own);
+              setFilled("font");
+            }}
+          >
+            폰트에 적힌 OFL로 채우기
+          </button>
+        )}
+        {(props.font ? [] : SERVICES).map((s) => (
           <button
             key={s}
             type="button"
@@ -274,7 +291,14 @@ function TermsFields(props: {
           </button>
         ))}
       </div>
-      {filled && (
+      {filled === "font" && (
+        <p className="text-soft">
+          OFL 폰트는 게임에 넣어 팔 수 있지만, 폰트만 따로 팔 수는 없습니다.
+          폰트와 함께 받은 OFL.txt를 증빙 파일로 고르세요. 게임을 나눠 줄 때도
+          그 파일을 함께 넣어야 합니다.
+        </p>
+      )}
+      {filled && filled !== "font" && (
         <p className="text-soft">
           {TERMS_NOTE[filled]} 2026-12-26에 읽은 내용입니다. 아래 라이선스
           주소를 브라우저에서 열어 PDF로 저장한 뒤 증빙 파일로 고르세요.

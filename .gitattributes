@@ -13,3 +13,5 @@
 *.glb binary
 *.fbx binary
 *.bin binary
+*.ttf binary
+*.otf binary

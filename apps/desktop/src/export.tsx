@@ -8,7 +8,7 @@ import type { Picked } from "./bindings/Picked";
 import type { Rights } from "./bindings/Rights";
 import { client, NO_FILTER, useAction, useAssets, useItems } from "./data";
 import { ipc } from "./ipc";
-import { errorAt, missingText } from "./logic";
+import { errorAt, isFont, missingText } from "./logic";
 import { SourceDialog } from "./source";
 import { CheckBox, Choice, ErrorBox } from "./ui";
 
@@ -32,6 +32,33 @@ const PICTURE_ABOUT: Record<ExportEngine, string> = {
   unreal: "그림은 PNG로 나갑니다. 동작은 Unreal에서 직접 나눠야 합니다.",
   generic: "그림은 PNG로, 움직이는 그림의 정보는 JSON으로 나갑니다.",
 };
+/** 버튼, 창, 아이콘을 내보낼 때의 안내. */
+const UI_ABOUT: Record<ExportEngine, string> = {
+  godot:
+    "늘어나는 부분을 정한 화면용 그림에는 장면 파일(.tscn)과 스타일 파일(.tres)을 함께 둡니다. 장면 파일은 끌어다 놓고 크기를 바꾸면 되고, 스타일 파일은 Button이나 Panel의 Theme Overrides > Styles에 넣습니다. 흐리게 보이면 CanvasItem > Texture > Filter를 Nearest로 바꾸세요.",
+  unity:
+    "화면용 그림에는 늘어나는 부분까지 적은 Unity 설정을 함께 둡니다. Image의 Source Image에 넣고 Image Type을 Sliced로 고르세요.",
+  unreal:
+    "화면용 그림은 PNG로 나갑니다. 늘어나는 부분은 함께 나오는 목록 파일에 적혀 있습니다.",
+  generic:
+    "화면용 그림은 PNG로 나갑니다. 늘어나는 부분은 함께 나오는 목록 파일에 적혀 있습니다.",
+};
+/** 폰트를 내보낼 때의 안내. */
+const FONT_ABOUT: Record<ExportEngine, string> = {
+  godot:
+    "폰트는 원본 그대로 나갑니다. Label이나 Button의 Theme Overrides > Fonts에 끌어다 놓으세요.",
+  unity:
+    "폰트는 원본 그대로 나갑니다. Unity에서 폰트를 오른쪽 클릭해 TextMeshPro의 Font Asset을 만들어 쓰세요.",
+  unreal: "폰트는 원본 그대로 나갑니다.",
+  generic: "폰트는 원본 그대로 나갑니다.",
+};
+const SCALES = {
+  "1": "원래 크기만",
+  "2": "2배까지",
+  "3": "3배까지",
+  "4": "4배까지",
+};
+type Scale = keyof typeof SCALES;
 /** 타일셋을 내보낼 때의 안내. */
 const TILE_ABOUT: Record<ExportEngine, string> = {
   godot:
@@ -97,6 +124,12 @@ export function ExportScreen(
     const kept = localStorage.getItem(mapsMemory);
     return kept !== null && kept in MAPS ? (kept as MapEditor) : "engine";
   });
+  const scaleMemory = `uiscale:${project.id}`;
+  const [scale, setScale] = useState<Scale>(() => {
+    const kept = localStorage.getItem(scaleMemory);
+    return kept !== null && kept in SCALES ? (kept as Scale) : "1";
+  });
+  const choice = { usage, engine, maps, ui_scale: Number(scale) };
   /** 출처를 고칠 에셋. */
   const [fixing, setFixing] = useState<string[] | null>(null);
   const [off, setOff] = useState<Set<string>>(new Set());
@@ -108,12 +141,12 @@ export function ExportScreen(
   const { busy, error, run } = useAction();
 
   const planOf = (items: { revision_id: string; path: string | null }[]) => ({
-    queryKey: ["export", project.id, folder?.token, usage, engine, maps, items],
+    queryKey: ["export", project.id, folder?.token, choice, items],
     queryFn: () =>
       ipc.exportPlan({
         projectId: project.id,
         folder: folder?.token ?? "",
-        choice: { usage, engine, maps, items },
+        choice: { ...choice, items },
       }),
     placeholderData: keepPreviousData,
     // 대상 폴더는 앱 밖에서도 바뀌므로 볼 때마다 다시 확인한다.
@@ -127,10 +160,13 @@ export function ExportScreen(
   const chosen = rows.filter((r) => !off.has(r.revision_id));
   const isModel = (path: string) => path.toLowerCase().endsWith(".glb");
   const about = [
-    rows.some((r) => r.path.endsWith(".png") && !r.tile) &&
-      PICTURE_ABOUT[engine],
+    rows.some(
+      (r) => r.path.endsWith(".png") && !r.tile && r.ui_scale === null,
+    ) && PICTURE_ABOUT[engine],
+    rows.some((r) => r.ui_scale !== null) && UI_ABOUT[engine],
     rows.some((r) => r.tile) && TILE_ABOUT[engine],
     rows.some((r) => isModel(r.path)) && MODEL_ABOUT[engine],
+    rows.some((r) => fontRow(r)) && FONT_ABOUT[engine],
   ].filter(Boolean);
   const items = chosen.map((r) => ({
     revision_id: r.revision_id,
@@ -150,6 +186,7 @@ export function ExportScreen(
     rows.some((r) => errorAt(planned.error, names[r.revision_id] ?? null));
   const conflicts = plan?.conflicts ?? [];
   const unsure = chosen.filter((r) => r.rights.state !== "cleared");
+  const fonts = unsure.filter(fontRow);
   const ready =
     plan &&
     chosen.length > 0 &&
@@ -171,7 +208,7 @@ export function ExportScreen(
         await ipc.exportRun({
           projectId: project.id,
           folder: folder.token,
-          choice: { usage, engine, maps, items },
+          choice: { ...choice, items },
           planHash: plan.plan_hash,
           overwrite: conflicts.length > 0,
         }),
@@ -257,6 +294,25 @@ export function ExportScreen(
           <p className="text-soft">{MAPS_ABOUT[maps]}</p>
         </div>
       )}
+      {rows.some((r) => r.ui_scale !== null) && (
+        <div className="space-y-2">
+          <Choice
+            inline
+            label="화면용 그림 크기"
+            value={scale}
+            options={SCALES}
+            onChange={(next) => {
+              localStorage.setItem(scaleMemory, next);
+              setScale(next);
+              setJobId(null);
+            }}
+          />
+          <p className="text-soft">
+            버튼이나 아이콘을 큰 화면에서도 또렷하게 쓰려면 키운 그림을 함께
+            둡니다. 잘 모르겠으면 원래 크기만 고르세요.
+          </p>
+        </div>
+      )}
       <ErrorBox
         error={error ?? base.error ?? (nameError ? null : planned.error)}
       />
@@ -276,7 +332,35 @@ export function ExportScreen(
           </button>
         </div>
       )}
-      {plan?.blocked && (
+      {plan?.blocked && fonts.length > 0 && (
+        <section className="panel space-y-3 border-warn/50">
+          <h2>폰트의 라이선스를 확인해 주세요</h2>
+          <p>
+            라이선스가 확인되지 않은 폰트가 {fonts.length}개 있습니다. 폰트는
+            취미로 만드는 게임에도 허락 없이 넣을 수 없어 내보내지 않습니다.
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setFixing(sourcesOf(fonts))}
+            >
+              라이선스 적기
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                setOff(new Set([...off, ...fonts.map((r) => r.revision_id)]));
+                setJobId(null);
+              }}
+            >
+              폰트 빼고 내보내기
+            </button>
+          </div>
+        </section>
+      )}
+      {plan?.blocked && fonts.length === 0 && (
         <section className="panel space-y-3 border-warn/50">
           <h2>이 게임으로 돈을 버나요?</h2>
           <p>
@@ -375,15 +459,35 @@ export function ExportScreen(
                         )}
                       </span>
                     )}
-                    {now && !now.tile && now.engine_paths.length > 0 && (
+                    {now && now.ui_scale !== null && (
                       <span className="block text-soft">
-                        {engine === "godot"
-                          ? "Godot 장면 파일도 함께 둡니다."
-                          : now.engine_paths.length > 1
-                            ? "Unity 프리팹과 동작도 함께 둡니다."
-                            : "Unity 설정 파일도 함께 둡니다."}
+                        {now.scale_paths.length > 0 &&
+                          `${now.scale_paths.map((_, i) => `${i + 2}배`).join(", ")} 그림도 함께 둡니다. `}
+                        {now.engine_paths.length > 0 &&
+                          (engine === "godot"
+                            ? "늘려 쓰는 Godot 파일도 함께 둡니다."
+                            : "Unity 설정 파일도 함께 둡니다.")}
+                        {now.ui_scale < Number(scale) && (
+                          <span className="block text-warn">
+                            {now.ui_scale === 1
+                              ? "크고 부드러운 그림이라 키우면 흐려져 원래 크기만 둡니다."
+                              : `더 키우면 너무 커져 ${now.ui_scale}배까지만 둡니다.`}
+                          </span>
+                        )}
                       </span>
                     )}
+                    {now &&
+                      !now.tile &&
+                      now.ui_scale === null &&
+                      now.engine_paths.length > 0 && (
+                        <span className="block text-soft">
+                          {engine === "godot"
+                            ? "Godot 장면 파일도 함께 둡니다."
+                            : now.engine_paths.length > 1
+                              ? "Unity 프리팹과 동작도 함께 둡니다."
+                              : "Unity 설정 파일도 함께 둡니다."}
+                        </span>
+                      )}
                     {now && isModel(path) && usesMaps && (
                       <span className="block text-soft">
                         {now.map_paths.length
@@ -455,6 +559,9 @@ export function ExportScreen(
 const ends = (paths: string[]) =>
   paths.map((p) => p.slice(p.lastIndexOf("."))).join(", ");
 
+const fontRow = (r: { path: string }) =>
+  isFont(r.path.slice(r.path.lastIndexOf(".") + 1).toLowerCase());
+
 /** 권리가 막힌 까닭이 된 에셋. 다른 에셋에서 만든 것이면 그 원본이다. */
 const sourcesOf = (rows: { rights: Rights }[]) => [
   ...new Set(rows.flatMap((r) => r.rights.problems.map((p) => p.asset_id))),
@@ -483,9 +590,9 @@ function PathField(props: {
       />
       {props.wrong && (
         <span role="alert" className="text-bad">
-          쓸 수 없는 이름입니다. 그림은 .png, 소리는 .ogg, 모델은 .glb로 끝나야
-          하고, 폴더 밖을 가리키거나 Windows가 금지한 글자를 쓰거나 다른 줄과
-          겹칠 수 없습니다.
+          쓸 수 없는 이름입니다. 그림은 .png, 소리는 .ogg, 모델은 .glb, 폰트는
+          .ttf나 .otf로 끝나야 하고, 폴더 밖을 가리키거나 Windows가 금지한
+          글자를 쓰거나 다른 줄과 겹칠 수 없습니다.
         </span>
       )}
     </>

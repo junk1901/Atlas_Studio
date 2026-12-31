@@ -8,8 +8,8 @@ export type ExportRequest = { project_id: string, target_dir: string, usage: Exp
 /**
  * 내보낸 것을 쓸 곳.
  */
-engine: ExportEngine, maps: MapEditor, 
+engine: ExportEngine, maps: MapEditor, ui_scale: number, 
 /**
- * 비우면 프로젝트의 승인된 그림, OGG, GLB를 모두 내보낸다.
+ * 비우면 프로젝트의 승인된 그림, OGG, GLB, 폰트를 모두 내보낸다.
  */
 items: Array<ExportItemRequest>, };

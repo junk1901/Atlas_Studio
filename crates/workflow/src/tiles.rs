@@ -148,6 +148,7 @@ mod tests {
             target_dir: dir.to_string_lossy().into_owned(),
             engine,
             maps,
+            ui_scale: 1,
             usage: ExportUsage::Commercial,
             items: vec![],
         };

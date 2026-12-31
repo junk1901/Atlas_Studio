@@ -310,6 +310,25 @@ pub struct AudioInfo {
     pub sample_rate: u32,
 }
 
+/// 폰트 파일에 적힌 정보. 만든 사람이 적은 그대로다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct FontInfo {
+    pub family: Option<String>,
+    /// 굵기와 기울기의 이름.
+    pub style: Option<String>,
+    pub glyphs: u32,
+    /// 들어 있는 한글 글자의 수. 모두 있으면 11,172자다.
+    pub hangul: u32,
+    /// 굵기를 바꿔 쓸 수 있다.
+    pub variable: bool,
+    /// 다른 파일에 넣어도 되는지 적은 값(OS/2 표의 fsType). 참고일 뿐이고 라이선스가 먼저다.
+    pub fs_type: Option<u16>,
+    pub copyright: Option<String>,
+    pub license: Option<String>,
+    pub license_url: Option<String>,
+}
+
 /// 영상 파일에 적힌 정보.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -467,6 +486,8 @@ pub struct Revision {
     pub video: Option<VideoInfo>,
     /// 읽을 수 있는 3D 파일만 있다.
     pub model: Option<ModelInfo>,
+    /// 읽을 수 있는 폰트만 있다.
+    pub font: Option<FontInfo>,
     pub created_at: i64,
 }
 
@@ -500,6 +521,8 @@ pub struct ExportChoice {
     pub usage: ExportUsage,
     pub engine: ExportEngine,
     pub maps: MapEditor,
+    /// 화면용 그림을 몇 배까지 키운 것도 함께 내보낼지. 1이면 원래 크기만이다.
+    pub ui_scale: u32,
     pub items: Vec<ExportItemRequest>,
 }
 
@@ -515,7 +538,9 @@ pub struct ExportRequest {
     pub engine: ExportEngine,
     #[serde(default)]
     pub maps: MapEditor,
-    /// 비우면 프로젝트의 승인된 그림, OGG, GLB를 모두 내보낸다.
+    #[serde(default)]
+    pub ui_scale: u32,
+    /// 비우면 프로젝트의 승인된 그림, OGG, GLB, 폰트를 모두 내보낸다.
     pub items: Vec<ExportItemRequest>,
 }
 
@@ -532,6 +557,10 @@ pub struct ExportPlanItem {
     pub map_paths: Vec<String>,
     /// 타일셋이면 타일 하나의 크기.
     pub tile: Option<(u32, u32)>,
+    /// 화면용 그림이면 함께 나가는 가장 큰 배율. 고른 것보다 작으면 더 키우면 흐려지는 그림이다.
+    pub ui_scale: Option<u32>,
+    /// 키운 그림의 경로. 두 배부터 차례대로다.
+    pub scale_paths: Vec<String>,
     /// 그림을 게임 엔진이나 맵 편집기에서 바로 쓰게 하는 파일의 경로. Godot이면 장면, Unity면 설정과 프리팹이다.
     pub engine_paths: Vec<String>,
     /// 같은 까닭의 파일이지만, 이미 있고 사람이 그 안에서 맵이나 충돌을 만들었을 수 있어 그대로 두는 것.

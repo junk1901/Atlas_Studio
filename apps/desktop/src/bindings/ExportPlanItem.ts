@@ -15,6 +15,14 @@ map_paths: Array<string>,
  */
 tile: [number, number] | null, 
 /**
+ * 화면용 그림이면 함께 나가는 가장 큰 배율. 고른 것보다 작으면 더 키우면 흐려지는 그림이다.
+ */
+ui_scale: number | null, 
+/**
+ * 키운 그림의 경로. 두 배부터 차례대로다.
+ */
+scale_paths: Array<string>, 
+/**
  * 그림을 게임 엔진이나 맵 편집기에서 바로 쓰게 하는 파일의 경로. Godot이면 장면, Unity면 설정과 프리팹이다.
  */
 engine_paths: Array<string>, 

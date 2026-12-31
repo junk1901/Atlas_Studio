@@ -980,6 +980,35 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
     await shot("map");
     check("TC-M13-02 맵에 든 것과 모르는 항목, 빠진 파일을 보여 준다", true);
   }
+  // 화면용 그림과 폰트 (T5-03). 늘어나는 부분을 정하고, 큰 그림과 폰트를 함께 내보낸다. 라이선스를 모르는 폰트는 막는다.
+  {
+    // 테두리가 왼쪽 3, 위 2, 오른쪽 5, 아래 4픽셀인 단추.
+    writeFileSync(join(temp, "시작 단추.png"), png(24, (x, y) => (x < 3 || y < 2 || x > 18 || y > 19 ? [30, 30, 40, 255] : [200, 80, 60, 255])));
+    pick(join(temp, "시작 단추.png"));
+    const guess = await run(`await press("모든 에셋"); await press("가져오기"); await press("파일 고르기"); await fill("분류", "UI"); await press("1개 가져오기"); await heading("시작 단추"); await fill("도트 크기", "1픽셀 (이미 도트인 그림)"); await press("도트 그림 만들기"); await see("이 그림을 쓸까요?"); await press("늘어나는 부분 정하기"); await see("선 안쪽만 늘어납니다"); await wait("짐작한 값", () => control("왼쪽")); return Promise.all(["왼쪽", "위", "오른쪽", "아래"].map(async (n) => (await control(n)).value))`);
+    check("TC-M14-01 늘어나는 부분을 그림에서 짐작한다", guess.join() === "3,2,5,4", guess);
+    await shot("nine");
+    await run(`await fill("왼쪽", "20"); await see("늘어나는 가운데가 없습니다"); if (button("이대로 정하기")) throw new Error("잘못된 값을 막지 않는다"); await fill("왼쪽", "3"); await press("이대로 정하기"); await see("이 그림을 쓸까요?"); await see("늘어나는 부분 고치기"); await wait("검사 통과", () => button("이 그림 쓰기")); await press("이 그림 쓰기"); await see("이 그림을 쓰기로 했습니다")`);
+    await shot("nine-done");
+    pick(join(process.cwd(), "tests/fixtures/font/tiny.ttf"));
+    await run(`await press("모든 에셋"); await press("가져오기"); await press("파일 고르기"); await press("1개 가져오기"); await heading("tiny"); await see("한글 3자 (모두 11,172자). 게임에 넣기 허용."); await wait("글자", () => all("textarea").find((t) => t.value.includes("다람쥐")))`);
+    const drawn = await run(`const box = all("textarea").find((t) => t.value.includes("다람쥐")); const pen = document.createElement("canvas").getContext("2d"); const wide = (font) => { pen.font = "40px " + font; return pen.measureText("Wi").width; }; const name = getComputedStyle(box).fontFamily; return { name, own: wide(name), other: wide("sans-serif") }`);
+    await shot("font");
+    check("TC-M14-02 폰트로 글자를 그려 보인다", drawn.own !== drawn.other, drawn);
+    const game = join(temp, "화면 게임");
+    mkdirSync(game);
+    pick(game);
+    await run(`await see("내보내려면 라이선스도 적어야 합니다"); await press("이 폰트 쓰기"); await see("이 폰트를 쓰기로 했습니다"); await openSide("정보와 출처"); await see("폰트 정보"); await press("모든 에셋"); await mark("시작 단추"); await mark("tiny"); await press("2개 내보내기"); await press(button("폴더 바꾸기") ? "폴더 바꾸기" : "내보낼 폴더 고르기"); await fill("용도", "비상업용"); await fill("쓸 게임 엔진", "Godot"); await fill("화면용 그림 크기", "3배까지"); await see("2배, 3배 그림도 함께 둡니다."); await see("늘려 쓰는 Godot 파일도 함께 둡니다."); await see("폰트의 라이선스를 확인해 주세요")`);
+    await shot("ui-export-blocked");
+    check("TC-M14-02 라이선스를 모르는 폰트는 취미 게임으로도 내보내지 않는다", await run(`return !button("2개 내보내기")`));
+    pick(join(process.cwd(), "tests/fixtures/font/make.py"));
+    await run(`await press("라이선스 적기"); await fill("얻은 방법", "스토어·무료 배포"); await fill("라이선스 추가", "새 라이선스 입력"); await press("폰트에 적힌 OFL로 채우기"); await see("폰트만 따로 팔 수는 없습니다"); await press("증빙 파일 고르기"); await see("make.py")`);
+    await shot("font-license");
+    await run(`await press("저장"); await wait("막힘이 풀림", () => !document.body.innerText.includes("폰트의 라이선스를 확인해 주세요") && button("2개 내보내기")); await press("2개 내보내기"); await see("폴더로 내보냈습니다")`);
+    await shot("ui-export");
+    const files = [readdirSync(join(game, "ui")), readdirSync(join(game, "font"))].flat().sort();
+    check("TC-M14-01 배율별 그림과 폰트가 함께 나간다", ["시작 단추.png", "시작 단추@2x.png", "시작 단추@3x.png", "시작 단추.tscn", "시작 단추@3x.tres", "tiny.ttf"].every((f) => files.includes(f)), files);
+  }
   const unknown = problems.filter((p) => p !== known);
   check("화면 오류와 막힌 요청이 없다", unknown.length === 0, unknown);
 }, { testServer: `http://127.0.0.1:${fake.address().port}` });

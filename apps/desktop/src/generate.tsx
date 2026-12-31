@@ -8,7 +8,7 @@ import type { GenerateRequest } from "./bindings/GenerateRequest";
 import type { Service } from "./bindings/Service";
 import { useAction } from "./data";
 import { ipc } from "./ipc";
-import { CATEGORY, money, SERVICE, STYLES } from "./logic";
+import { categoriesFor, money, SERVICE, STYLES } from "./logic";
 import { CheckBox, Choice, ErrorBox, Labeled, TextField } from "./ui";
 
 const firstStyle = (s: Service) => Object.keys(STYLES[s])[0] ?? "";
@@ -127,7 +127,7 @@ export function GenerateScreen({ project, go, notify }: Screen) {
         <Choice
           label="분류"
           value={category}
-          options={CATEGORY}
+          options={categoriesFor(category)}
           onChange={setCategory}
         />
         <button

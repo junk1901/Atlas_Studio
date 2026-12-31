@@ -399,7 +399,7 @@ fn images(frames: &[Frame]) -> Vec<&RgbaImage> {
 }
 
 /// 원본에서 바로 만든 그림을 같은 에셋의 새 리비전으로 저장한다.
-fn attach(
+pub(crate) fn attach(
     lib: &Library,
     project_id: &str,
     revision_id: &str,
@@ -436,7 +436,10 @@ pub(crate) fn attach_masked(
         _ => None,
     };
     let mut findings = match &preset {
-        Some(id) if tile.is_some() => tiles::check(lib, frames, id)?,
+        // 타일과 화면용 그림은 규격의 칸과 크기가 다른 것이 보통이다.
+        Some(id) if tile.is_some() || matches!(op, Op::NineSlice(_)) => {
+            tiles::check(lib, frames, id)?
+        }
         Some(id) => pipeline::check_frames(lib, frames, id)?,
         None => vec![],
     };
@@ -875,6 +878,7 @@ mod tests {
             target_dir: out.to_string_lossy().into_owned(),
             engine,
             maps: Default::default(),
+            ui_scale: 1,
             usage: ExportUsage::Commercial,
             items: vec![],
         };
