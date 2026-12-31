@@ -1181,6 +1181,13 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems, library, exe
     pick(library);
     await run(`await press("다른 라이브러리 열기"); await wait("전에 쓰던 라이브러리", async () => (await cmd("library_status")).root?.endsWith("예제 라이브러리"))`);
   }
+  {
+    // 고지문 (TC-M24-07)
+    const text = await run(`await press("설정"); await press("목록과 라이선스 보기"); await see("검사한 날"); return document.querySelector("dialog pre").textContent`);
+    await shot("open-source");
+    check("TC-M24-07 앱에서 오픈소스 목록, 감사 결과, 라이선스 전문을 본다", text === readFileSync("apps/desktop/src/licenses.txt", "utf8").replace(/\r\n/g, "\n"), text.slice(0, 200));
+    await run(`await press("닫기"); await press("처음으로")`);
+  }
   const unknown = problems.filter((p) => p !== known);
   check("화면 오류와 막힌 요청이 없다", unknown.length === 0, unknown);
 }, { testServer: `http://127.0.0.1:${fake.address().port}` });

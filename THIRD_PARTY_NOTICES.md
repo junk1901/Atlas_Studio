@@ -1,6 +1,6 @@
 # 옮겨 쓴 코드의 고지문
 
-다른 프로젝트의 알고리즘을 Rust로 옮겨 쓴 부분과, 원본을 저장소에 넣어 함께 빌드하는 부분의 라이선스다. 라이브러리로 쓰는 의존성은 [docs/third-party-inventory.md](docs/third-party-inventory.md)에 있다.
+다른 프로젝트의 알고리즘을 Rust로 옮겨 쓴 부분과, 원본을 저장소에 넣어 함께 빌드하는 부분의 라이선스다. 라이브러리로 쓰는 의존성의 목록과 라이선스 전문은 [apps/desktop/src/licenses.txt](apps/desktop/src/licenses.txt)에 모은다. 앱의 설정에서 볼 수 있고 설치 폴더에도 들어간다.
 
 ## spritefusion-pixel-snapper
 

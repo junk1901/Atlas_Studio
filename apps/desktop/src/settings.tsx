@@ -57,8 +57,42 @@ export function SettingsScreen({ notify }: Screen) {
         </Model>
       )}
       {data && <Limits data={data} notify={notify} />}
+      <OpenSource />
       {data && <p className="text-soft">ATLAS STUDIO 버전 {data.version}</p>}
     </div>
+  );
+}
+
+function OpenSource() {
+  const [text, setText] = useState("");
+  const { busy, error, run } = useAction();
+  return (
+    <section className="panel space-y-2">
+      <h2>오픈소스</h2>
+      <p>
+        이 앱에 들어 있는 다른 사람들의 프로그램과 라이선스입니다. 설치한 폴더의
+        THIRD_PARTY_LICENSES.txt에도 있습니다.
+      </p>
+      <ErrorBox error={error} />
+      <button
+        type="button"
+        className="btn"
+        disabled={busy}
+        // 길어서 볼 때만 읽는다.
+        onClick={() =>
+          run(async () => setText((await import("./licenses.txt?raw")).default))
+        }
+      >
+        목록과 라이선스 보기
+      </button>
+      {text && (
+        <Dialog title="들어 있는 오픈소스" onClose={() => setText("")}>
+          <pre className="whitespace-pre-wrap break-words font-sans text-xs select-text">
+            {text}
+          </pre>
+        </Dialog>
+      )}
+    </section>
   );
 }
 

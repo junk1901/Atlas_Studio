@@ -90,6 +90,12 @@ mkdirSync(data);
 writeFileSync(join(data, "settings.json"), JSON.stringify({ schema_version: 1, library, tools: {}, limits: { threads: 1, memory_gb: null }, approved: [] }));
 
 check("새 앱을 설치하면 옛 이름의 앱이 사라진다", install(setup.now) === 0 && gone(OLD) && listed(NEW) === now && links(NEW) === 2, { old: present(OLD), new: present(NEW) });
+const { resources } = JSON.parse(readFileSync("apps/desktop/src-tauri/tauri.conf.json", "utf8")).bundle;
+const lacking = Object.entries(resources).filter(([from, to]) => {
+  const put = join(folder(NEW), to);
+  return !existsSync(put) || !readFileSync(put).equals(readFileSync(join("apps/desktop/src-tauri", from)));
+});
+check("TC-M24-07 설치한 폴더에 오픈소스 고지와 GPL 전문이 있다", lacking.length === 0, lacking);
 await open(async ({ run, app, exited }) => {
   const s = await run(state);
   check("쓰던 라이브러리와 설정으로 바로 열린다", same(s) && s.version === now, s);
