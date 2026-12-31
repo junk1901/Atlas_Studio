@@ -75,6 +75,9 @@ pub fn set_deleted(db: &Connection, id: &str, deleted: bool) -> Result<()> {
         return Err(AppError::new(ErrorCode::InvalidInput)
             .with_detail("원본이거나 다른 결과를 만드는 데 쓴 결과라 지울 수 없습니다"));
     }
+    if !deleted {
+        expect_files(db, "SELECT ?1", id)?;
+    }
     expect_one(
         db.execute(
             "UPDATE revision SET deleted_at = ?2 WHERE id = ?1",
@@ -82,6 +85,23 @@ pub fn set_deleted(db: &Connection, id: &str, deleted: bool) -> Result<()> {
         )?,
         id,
     )
+}
+
+/// `of`가 고른 리비전에 정리한 파일이 있으면 되살릴 수 없다.
+pub(crate) fn expect_files(db: &Connection, of: &str, id: &str) -> Result<()> {
+    let gone: bool = db.query_row(
+        &format!(
+            "SELECT EXISTS (SELECT 1 FROM revision_file f JOIN blob b ON b.hash = f.blob_hash
+             WHERE f.revision_id IN ({of}) AND b.removed_at IS NOT NULL)"
+        ),
+        [id],
+        |r| r.get(0),
+    )?;
+    if gone {
+        return Err(AppError::new(ErrorCode::InvalidInput)
+            .with_detail("파일을 정리해 되살릴 수 없습니다. 원본이 있으면 다시 가져와 주세요"));
+    }
+    Ok(())
 }
 
 /// 에셋의 리비전. 최신이 먼저고, 지운 것은 빠진다.

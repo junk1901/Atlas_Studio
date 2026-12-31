@@ -14,6 +14,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0006_handoff.sql"),
     include_str!("../migrations/0007_base_mesh.sql"),
     include_str!("../migrations/0008_workflow.sql"),
+    include_str!("../migrations/0009_blob_removed.sql"),
 ];
 
 pub(crate) fn version(db: &Connection) -> Result<usize> {

@@ -31,7 +31,7 @@ const fake = createServer(async (q, a) => {
 });
 await new Promise((r) => fake.listen(0, "127.0.0.1", r));
 
-await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
+await withApp(9334, async ({ temp, send, run, shot, pick, problems, library }) => {
   const key = async (name, code) => {
     for (const type of ["keyDown", "keyUp"])
       await send("Input.dispatchKeyEvent", { type, key: name, code: name, windowsVirtualKeyCode: code });
@@ -1132,6 +1132,50 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
     await shot("effekseer-taken");
     const files = await run(`const { rows } = await cmd("asset_list", { filter: { project_id: null, category: "vfx", rights: null, state: null, text: "불꽃" }, after: null }); const { revisions } = await cmd("asset_get", { id: rows[0].id }); await press("고치기 끝내기"); await see("Effekseer로 고칠까요?"); return { how: revisions.map((r) => r.origin), left: await cmd("edit_state", { assetId: rows[0].id }) }`);
     check("TC-M15-02 저장한 것을 새 결과로 가져오고 원본은 남긴다", files.how.join() === "external_edit,original" && files.left === null, files);
+  }
+  // 백업과 되살리기, 안 쓰는 파일 정리 (T6-01). 백업한 뒤에 바꾼 것은 되살린 라이브러리에 없어야 한다.
+  {
+    const count = `(await cmd("asset_list", { filter: { project_id: null, category: null, rights: null, state: null, text: null, deleted: false, approved: false }, after: null })).total`;
+    for (const [name, blue] of [["남길 그림", 40], ["버릴 그림", 200]]) {
+      const file = join(temp, `${name}.png`);
+      writeFileSync(file, png(24, (x, y) => [x * 9, y * 9, blue, 255]));
+      pick(file);
+      await run(`await press("모든 에셋"); await press("가져오기"); await press("파일 고르기"); await press("1개 가져오기"); await heading("${name}")`);
+    }
+    const drive = join(temp, "다른 드라이브");
+    mkdirSync(drive);
+    pick(drive);
+    await run(`await press("설정"); await see("아직 백업하지 않았습니다")`);
+    await shot("backup-none");
+    const before = await run(`await press("백업할 폴더 고르기"); await see("백업했습니다."); await see("마지막 백업"); return ${count}`);
+    await shot("backup-made");
+    await run(`await press("지금 백업하기"); await see("새로 복사한 것은 0B입니다")`);
+    const saved = readdirSync(join(drive, "ATLAS STUDIO 백업", "catalogs"));
+    check("TC-M24-06 두 번째 백업은 새로 생긴 파일만 복사한다", saved.length === 2, saved);
+
+    const id = await run(`const { rows } = await cmd("asset_list", { filter: { project_id: null, category: null, rights: null, state: null, text: "버릴 그림", deleted: false, approved: false }, after: null });
+      await cmd("asset_delete", { ids: [rows[0].id], deleted: true }); return rows[0].id`);
+    const asked = await run(`await press("안 쓰는 파일 정리"); await see("지운 에셋과 지운 결과의 파일도 정리하기"); await see("버릴 그림");
+      return { checked: document.querySelector("dialog input[type=checkbox]").checked, plan: await cmd("cleanup_plan") }`);
+    await shot("cleanup");
+    check("TC-M21-05 지운 에셋의 파일은 따로 고르기 전에는 정리하지 않는다", !asked.checked && asked.plan.names.includes("버릴 그림") && !asked.plan.names.includes("남길 그림"), asked);
+    await run(`await tick("지운 에셋과 지운 결과의 파일도 정리하기"); [...document.querySelectorAll("dialog button")].find((b) => b.textContent.endsWith("휴지통으로 보내기")).click(); await see("한 폴더에 모아 두었습니다")`);
+    await shot("cleanup-kept");
+    const refused = await run(`await press("닫기"); const e = await cmd("asset_delete", { ids: ["${id}"], deleted: false }).then(() => null, (e) => e.detail);
+      await press("안 쓰는 파일 정리"); await see("정리할 것이 없습니다"); await press("닫기"); return e`);
+    check("TC-M21-05 파일을 정리한 에셋은 되살릴 수 없다고 알려 준다", refused?.includes("되살릴 수 없습니다"), refused);
+
+    await run(`await press("백업에서 되살리기"); await press("백업 폴더 고르기"); await see("언제로 되살릴까요?")`);
+    await shot("restore");
+    const place = join(temp, "되살린 것");
+    pick(place);
+    await run(`await press("다른 빈 폴더 고르기"); await wait("고른 폴더", () => document.querySelector("dialog").textContent.includes("되살린 것")); await press("되살리기"); await see("되살렸습니다.")`);
+    await shot("restore-made");
+    const after = await run(`await press("되살린 라이브러리 열기"); await wait("되살린 라이브러리", async () => (await cmd("library_status")).root?.endsWith("되살린 것"));
+      return { count: ${count}, page: (await cmd("asset_list", { filter: { project_id: null, category: null, rights: null, state: null, text: "버릴 그림", deleted: false, approved: false }, after: null })).rows.length }`);
+    check("TC-M24-06 백업한 때의 에셋이 그대로 돌아온다", after.count === before && after.page === 1, { before, after });
+    pick(library);
+    await run(`await press("설정"); await press("다른 라이브러리 열기"); await wait("전에 쓰던 라이브러리", async () => (await cmd("library_status")).root?.endsWith("예제 라이브러리"))`);
   }
   const unknown = problems.filter((p) => p !== known);
   check("화면 오류와 막힌 요청이 없다", unknown.length === 0, unknown);

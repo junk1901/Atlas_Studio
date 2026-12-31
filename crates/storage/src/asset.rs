@@ -299,10 +299,17 @@ pub fn set_category(db: &Connection, id: &str, category: Category) -> Result<()>
     )
 }
 
-/// 목록에서 빼거나 되살린다. 파일은 그대로 남는다.
+/// 목록에서 빼거나 되살린다. 파일은 정리하기 전까지 그대로 남는다.
 pub fn set_deleted(db: &Connection, ids: &[String], deleted: bool) -> Result<()> {
     let at = deleted.then(now_ms);
     for id in ids {
+        if !deleted {
+            revision::expect_files(
+                db,
+                "SELECT id FROM revision WHERE asset_id = ?1 AND deleted_at IS NULL",
+                id,
+            )?;
+        }
         crate::project::expect_one(
             db.execute(
                 "UPDATE asset SET deleted_at = ?2 WHERE id = ?1",
@@ -384,7 +391,7 @@ pub fn list(
         false => ROW.into(),
     };
     let matching = format!(
-        "{row_of} WHERE (a.deleted_at IS NOT NULL) = ?6
+        "{row_of} WHERE (a.deleted_at IS NOT NULL) = ?6 AND b.removed_at IS NULL
            AND (?1 IS NULL OR EXISTS (SELECT 1 FROM project_asset p WHERE p.asset_id = a.id AND p.project_id = ?1))
            AND (?2 IS NULL OR a.category = ?2)
            AND (?3 IS NULL OR a.rights_state = ?3)

@@ -441,6 +441,17 @@ PRAGMA user_version = 8;
 
 `graph_json`은 7.2절의 레시피이고 `preset_revision_id`는 늘 비어 있다. 처음 설계의 `workflow_revision`은 만들지 않았다(판단 273).
 
+### 5.9 정리한 파일 (`0009_blob_removed.sql`)
+
+```sql
+-- 사람이 확인하고 정리한 파일. 기록은 남기고 파일만 없다. 같은 내용을 다시 넣으면 비운다.
+ALTER TABLE blob ADD COLUMN removed_at INTEGER;
+
+PRAGMA user_version = 9;
+```
+
+리비전과 그 파일의 기록은 바꿀 수 없으므로 행을 지우지 않고 `blob`에 표시만 한다. 정리한 에셋은 "지운 것" 목록에서도 빠지고 되살릴 수 없다.
+
 ## 6. 장애 복구와 정리
 
 ### 6.1 파일 커밋 순서

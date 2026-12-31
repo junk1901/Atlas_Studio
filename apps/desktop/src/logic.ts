@@ -205,7 +205,7 @@ export const isModel = (format: string) =>
 export const is3d = (format: string) => isModel(format) || format === "blend";
 
 /** 개수와 이름. 이름은 20개까지만 적는다. */
-function named(names: string[]): string {
+export function named(names: string[]): string {
   if (!names.length) return "없음";
   const shown = names.slice(0, 20).map((n) => n || "이름 없음");
   const more =
@@ -1267,8 +1267,12 @@ export function timeAgo(ms: number, now = Date.now()): string {
 export function fileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes}B`;
   if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)}KB`;
-  return `${(bytes / 1024 ** 2).toFixed(1)}MB`;
+  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)}MB`;
+  return `${(bytes / 1024 ** 3).toFixed(1)}GB`;
 }
+/** "2026. 12. 31. 오후 2:20 (3시간 전)" */
+export const dateText = (ms: number) =>
+  `${new Date(ms).toLocaleString("ko-KR", { dateStyle: "medium", timeStyle: "short" })} (${timeAgo(ms)})`;
 
 export const SEVERITY = { error: "오류", warn: "주의", info: "참고" };
 export const openErrors = (findings: Finding[]) =>

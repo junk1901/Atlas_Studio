@@ -11,6 +11,7 @@ import { useAction } from "./data";
 import { ipc } from "./ipc";
 import { fileSize, SERVICE } from "./logic";
 import { Dialog, ErrorBox, TextField } from "./ui";
+import { Upkeep } from "./upkeep";
 
 const TOOL: Record<ToolKind, { name: string; use: string }> = {
   aseprite: {
@@ -40,6 +41,7 @@ export function SettingsScreen({ notify }: Screen) {
     <div className="max-w-2xl space-y-4">
       <h1>설정</h1>
       <ErrorBox error={error} />
+      {data && <Upkeep last={data.backup} notify={notify} />}
       {data?.tools.map((t) => (
         <Tool key={t.kind} tool={t} />
       ))}

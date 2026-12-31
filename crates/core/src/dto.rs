@@ -952,4 +952,103 @@ pub struct SettingsView {
     pub background: Vec<ModelFile>,
     /// 깊이를 뽑는 데 필요한 파일.
     pub depth: Vec<ModelFile>,
+    /// 지금 라이브러리를 마지막으로 백업한 곳.
+    pub backup: Option<LastBackup>,
+}
+
+/// 백업하거나 되살리는 동안 옮긴 양(바이트).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct CopyProgress {
+    #[ts(type = "number")]
+    pub done: u64,
+    #[ts(type = "number")]
+    pub total: u64,
+}
+
+/// 백업한 때 하나.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct BackupPoint {
+    pub id: String,
+    #[ts(type = "number")]
+    pub at: i64,
+    pub projects: Vec<String>,
+    /// 지운 것은 세지 않는다.
+    pub assets: u32,
+    #[ts(type = "number")]
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct BackupList {
+    pub folder: String,
+    /// 최신이 먼저다.
+    pub points: Vec<BackupPoint>,
+    /// 따로 고르지 않으면 되살릴 곳.
+    pub to: String,
+}
+
+/// 백업하거나 되살린 결과.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct CopyReport {
+    pub folder: String,
+    pub files: u32,
+    #[ts(type = "number")]
+    pub size: u64,
+    /// 이번에 새로 복사한 양.
+    #[ts(type = "number")]
+    pub copied: u64,
+    /// 파일이 없거나 내용이 깨져 복사하지 못한 에셋의 이름.
+    pub damaged: Vec<String>,
+    /// 외부 프로그램으로 고치는 중이라 고친 내용이 들어가지 않은 에셋의 이름.
+    pub editing: Vec<String>,
+}
+
+/// 되살린 결과. 사용자가 보고 나서 연다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Restored {
+    pub report: CopyReport,
+    pub library: Picked,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct LastBackup {
+    pub folder: String,
+    #[ts(type = "number")]
+    pub at: i64,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Pile {
+    pub files: u32,
+    #[ts(type = "number")]
+    pub size: u64,
+}
+
+/// 정리해도 되는 파일. 승인하기 전에는 아무것도 지우지 않는다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Cleanup {
+    /// 본 것과 지우는 것이 같은지 확인하는 값.
+    pub token: String,
+    /// 쓰다 남았거나 다시 만들 수 있는 파일.
+    pub spare: Pile,
+    /// 지운 에셋과 지운 결과의 파일. 정리하면 되살릴 수 없다.
+    pub deleted: Pile,
+    /// 그 에셋의 이름.
+    pub names: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Cleaned {
+    pub pile: Pile,
+    /// 휴지통으로 보내지 못해 파일을 모아 둔 폴더.
+    pub folder: Option<String>,
 }

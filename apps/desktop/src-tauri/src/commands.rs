@@ -2,13 +2,14 @@
 //!
 //! `async`로 표시한 명령은 화면을 멈추지 않도록 다른 스레드에서 실행된다.
 
-use std::io::Read;
+use std::{cell::Cell, io::Read, time::Instant};
 
-use studio_adapters::provider::Secret;
+use studio_adapters::{provider::Secret, recycle};
 use studio_core::*;
 use studio_processing::{RgbaImage, encode_png};
 use studio_storage::{
-    asset, base as bases, license as licenses, order, preset, project, reference, revision, tag,
+    asset, backup, base as bases, gc, license as licenses, order, preset, project, reference,
+    revision, tag,
 };
 use studio_workflow::{
     base, character, edit, exchange, export, handoff, jobs::JobSpec, license, matte::ModelFiles,
@@ -68,6 +69,115 @@ pub fn library_create(app: AppHandle, s: S, token: Option<String>) -> Result<Lib
     Ok(library_info(&app, &s))
 }
 
+// ---- 백업과 정리
+
+#[tauri::command(async)]
+pub fn backup_pick(app: AppHandle, s: S) -> Result<Option<Picked>> {
+    pick_folder(&app, &s, "백업 폴더 선택")
+}
+
+/// 작은 파일이 많아도 화면에는 0.1초에 한 번만 알린다.
+fn report(channel: &Channel<CopyProgress>) -> impl Fn(CopyProgress) + '_ {
+    let last = Cell::new(None::<Instant>);
+    move |p| {
+        if last.get().is_none_or(|t| t.elapsed().as_millis() >= 100) {
+            last.set(Some(Instant::now()));
+            // 화면이 듣지 않아도 복사는 끝까지 한다.
+            let _ = channel.send(p);
+        }
+    }
+}
+
+/// 토큰이 없으면 지난번에 백업한 곳에 한다.
+#[tauri::command(async)]
+pub fn backup_save(
+    s: S,
+    token: Option<String>,
+    channel: Channel<CopyProgress>,
+) -> Result<CopyReport> {
+    let lib = s.library()?;
+    let folder = match token {
+        Some(token) => s.path(&token)?,
+        None => match s.settings().backups.get(lib.root()) {
+            Some(last) => last.folder.clone().into(),
+            None => return Err(ErrorCode::NotFound.into()),
+        },
+    };
+    let made = s.copy(|cancel| backup::save(&lib, &folder, cancel, &report(&channel)))?;
+    let last = LastBackup {
+        folder: made.folder.clone(),
+        at: now_ms(),
+    };
+    s.change_settings(|all| {
+        all.backups.insert(lib.root().to_owned(), last);
+        Ok(())
+    })?;
+    Ok(made)
+}
+
+/// 고른 폴더에 있는 백업. 되살릴 곳은 아직 없는 폴더로 정해 준다.
+#[tauri::command(async)]
+pub fn backup_list(app: AppHandle, s: S, token: String) -> Result<BackupList> {
+    let (folder, points) = backup::list(&s.path(&token)?)?;
+    Ok(BackupList {
+        folder: folder.display().to_string(),
+        points,
+        to: restore_to(&app)?.display().to_string(),
+    })
+}
+
+fn restore_to(app: &AppHandle) -> Result<std::path::PathBuf> {
+    let home = app.path().home_dir()?;
+    let name = |n: u32| match n {
+        1 => "AssetStudio 되살린 것".to_owned(),
+        n => format!("AssetStudio 되살린 것 {n}"),
+    };
+    let mut free = (1..).map(|n| home.join(name(n))).filter(|p| !p.exists());
+    free.next().ok_or_else(|| ErrorCode::NotFound.into())
+}
+
+/// `to`가 없으면 정해 준 곳에 되살린다. 여는 것은 사용자가 결과를 본 뒤에 한다.
+#[tauri::command(async)]
+pub fn backup_restore(
+    app: AppHandle,
+    s: S,
+    token: String,
+    id: String,
+    to: Option<String>,
+    channel: Channel<CopyProgress>,
+) -> Result<Restored> {
+    let from = s.path(&token)?;
+    let to = match to {
+        Some(token) => s.path(&token)?,
+        None => restore_to(&app)?,
+    };
+    let report = s.copy(|cancel| backup::restore(&from, &id, &to, cancel, &report(&channel)))?;
+    let library = s.remember(vec![to]);
+    Ok(Restored { report, library })
+}
+
+#[tauri::command]
+pub fn backup_cancel(s: S) {
+    s.stop_copy();
+}
+
+#[tauri::command(async)]
+pub fn cleanup_plan(s: S) -> Result<Cleanup> {
+    gc::plan(&*s.library()?)
+}
+
+/// 본 것과 달라졌으면 아무것도 하지 않는다.
+#[tauri::command(async)]
+pub fn cleanup_run(s: S, token: String, deleted: bool) -> Result<Cleaned> {
+    gc::clean(&*s.library()?, &token, deleted, |folder| {
+        // 화면 검사가 사용하는 사람의 휴지통을 채우지 않게 한다.
+        match picked_by_test() {
+            Some(_) => Err(ErrorCode::ToolMissing.into()),
+            None => recycle::folder(folder),
+        }
+    })
+}
+
 /// 화면 검사(`scripts/smoke_ui.mjs`)는 파일 창을 누를 수 없다. 개발 빌드에서만 환경 변수가 가리키는
 /// 파일에 적힌 경로를 사용자가 고른 것으로 본다. 배포 빌드에는 들어가지 않는다.
 #[cfg(debug_assertions)]
@@ -97,7 +207,9 @@ fn pick_folder(app: &AppHandle, s: &App, title: &str) -> Result<Option<Picked>> 
 
 #[tauri::command(async)]
 pub fn settings_get(s: S) -> SettingsView {
-    s.settings().view(&s.models())
+    let library = s.library().ok();
+    s.settings()
+        .view(&s.models(), library.as_ref().map(|l| l.root()))
 }
 
 #[tauri::command(async)]
