@@ -39,6 +39,8 @@ Invoke-Steps ([ordered]@{
     'cargo clippy' = { cargo clippy --workspace --all-targets --locked --target-dir target/clippy -- -D warnings }
     'cargo test'   = { cargo test --workspace --locked }
     'cargo deny'   = { cargo deny check }
+    'npm audit'    = { npm --prefix apps/desktop audit --omit=dev }
+    'notices'      = { node scripts/notices.mjs --check }
     'lint'         = { npm --prefix apps/desktop run lint }
     'ui test'      = { npm --prefix apps/desktop test }
 })

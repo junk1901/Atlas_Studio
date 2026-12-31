@@ -45,17 +45,44 @@ fn tc_m24_04_page_can_only_load_its_own_content() {
     assert_ne!(conf["app"]["withGlobalTauri"], true);
 }
 
-/// Blender 스크립트는 앱에 섞지 않고 따로 둔 파일로 설치한다. 라이선스가 GPL이라고 적혀 있어야 한다.
-#[test]
-fn the_blender_script_is_installed_as_its_own_gpl_file() {
+/// 앱과 함께 설치하는 파일. 설치될 이름으로 내용을 읽는다.
+fn installed(name: &str) -> String {
     let files = read("tauri.conf.json")["bundle"]["resources"].clone();
     let files = files.as_object().unwrap();
-    assert_eq!(files.len(), 1);
-    let (from, to) = files.iter().next().unwrap();
-    assert_eq!(to, "blender/run.py");
+    assert_eq!(files.len(), 3);
+    let from = files.iter().find(|(_, to)| *to == name).unwrap().0;
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(from);
-    let text = std::fs::read_to_string(path).unwrap();
-    assert!(text.starts_with("# SPDX-License-Identifier: GPL-3.0-or-later\n"));
+    std::fs::read_to_string(path).unwrap()
+}
+
+/// Blender 스크립트는 앱에 섞지 않고 따로 둔 파일로 설치한다. 라이선스가 GPL이라고 적혀 있고,
+/// 전문이 옆에 있어야 한다.
+#[test]
+fn the_blender_script_is_installed_as_its_own_gpl_file() {
+    let script = installed("blender/run.py");
+    assert!(script.starts_with("# SPDX-License-Identifier: GPL-3.0-or-later\n"));
+    let license = installed("blender/COPYING.txt");
+    assert!(license.contains("Version 3, 29 June 2007"));
+    assert!(license.contains("END OF TERMS AND CONDITIONS"));
+}
+
+/// 목록이 지금 쓰는 것과 같은지는 `scripts/notices.mjs --check`가 본다.
+#[test]
+fn tc_m24_07_notices_and_audit_results_are_installed() {
+    let text = installed("THIRD_PARTY_LICENSES.txt");
+    for word in [
+        "cargo deny check",
+        "npm audit",
+        "tauri 2.",
+        "react 19.",
+        "SQLite",
+        "WebView2",
+        "NSIS",
+        "PixelOE",
+        "xatlas",
+    ] {
+        assert!(text.contains(word), "{word}");
+    }
 }
 
 /// 등록한 명령과 화면의 호출 함수(`call<T>("이름")`)가 서로 빠짐없이 맞는지 본다.

@@ -20,7 +20,11 @@
     "publisher": "ATLAS STUDIO",
     "targets": ["nsis"],
     "icon": ["icons/icon.ico"],
-    "resources": { "../../../scripts/blender/run.py": "blender/run.py" },
+    "resources": {
+      "../src/licenses.txt": "THIRD_PARTY_LICENSES.txt",
+      "../../../scripts/blender/run.py": "blender/run.py",
+      "../../../scripts/blender/COPYING.txt": "blender/COPYING.txt"
+    },
     "windows": {
       "allowDowngrades": false,
       "nsis": {
