@@ -69,7 +69,7 @@
 | bevy_mikktspace | 1.0.0 | Zlib AND (MIT OR Apache-2.0) | 2026-02-17 | 탄젠트 계산. 굽기가 탄젠트를 직접 적어 T3C-06에서 넣지 않음 | N | 보류 |
 | cc | 1.15.0 | MIT OR Apache-2.0 | - | meshopt와 xatlas의 C++ 빌드 | build | 3C |
 | tiled | 0.16.1 | MIT | 2026-12-02 | TMX·TSX 읽기. 보안 권고(RUSTSEC-2026-0194, 0195)가 난 quick-xml 0.31을 써서 T5-02에서 넣지 않음. 이미 있는 roxmltree로 읽는다 | N | 보류 |
-| ttf-parser | 0.25.1 | MIT OR Apache-2.0 | 2024-11-29 | 폰트 정보 | N | 5 |
+| skrifa | 0.50.0 | MIT OR Apache-2.0 | - | 폰트 정보. ttf-parser 0.25.1은 더 관리하지 않는다는 보안 권고(RUSTSEC-2026-0192)가 있어 바꿨다 | N | 5 |
 | symphonia | 0.6.1 | MPL-2.0 | 2026-08-13 | 오디오 디코딩 | N | 5 |
 | hound | 3.5.1 | Apache-2.0 | 2023-09-25 | WAV 쓰기 | N | 5 |
 | rubato | 5.1.1 | MIT OR Apache-2.0 | 2026-12-10 | 리샘플링 | N | 5 |
