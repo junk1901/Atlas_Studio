@@ -191,7 +191,7 @@ T3B-10은 비워 둔 번호다. Rodin 어댑터가 필요하다고 벤치마크�
 
 | 작업 | 내용 | 선행 | 산출물 | 규모 | 요구사항 |
 |---|---|---|---|---|---|
-| T5-01 | 캐릭터 파츠 조합 | T2-05 | processing::compose | L | REQ-M11-01, REQ-M11-02 |
+| T5-01 | 캐릭터 파츠 조합 | T2-05 | processing::parts, workflow::parts, 캐릭터 파츠 겹치기 화면 | L | REQ-M11-01, REQ-M11-02 |
 | T5-02 | 타일셋·맵 형식 | T2-05 | processing::tiles, processing::tilemap, 타일로 나누기 화면, 맵 정보 화면 | M | REQ-M13-01, REQ-M13-02, REQ-M13-03 |
 | T5-03 | UI·아이콘·폰트 | T2-07 | processing::nine, processing::font, workflow::ui, 늘어나는 부분 정하기 화면, 폰트 화면 | M | REQ-M14-01, REQ-M14-02 |
 | T5-04 | 이펙트 시퀀스·Effekseer 등록 | T2-06 | processing::vfx | S | REQ-M15-01, REQ-M15-02 |

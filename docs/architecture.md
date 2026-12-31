@@ -98,7 +98,7 @@ Asset_Studio/
 | 가져오기 | `pick_files`, `import_start` |
 | 에셋 | `asset_list`(필터, 커서), `asset_get`, `asset_rename`, `asset_category`, `asset_share`(다른 프로젝트에서 쓰기로 한 것을 새 에셋으로 가져옴) |
 | 권리 | `source_set`, `license_list`, `license_add`, `license_attach`, `license_detach`, `rights_get` |
-| 변환 | `preset_list`, `preset_save`, `pipeline_recipe`, `pipeline_preview`(DB에 남기지 않음), `pipeline_run`, `sheet_info`, `sheet_pack`, `sheet_split`, `sheet_unfold` |
+| 변환 | `preset_list`, `preset_save`, `pipeline_recipe`, `pipeline_preview`(DB에 남기지 않음), `pipeline_run`, `sheet_info`, `sheet_pack`, `sheet_split`, `sheet_unfold`, `layers_preview`(DB에 남기지 않음), `layers_make` |
 | 작업 순서 | `order_list`, `order_save`, `order_delete`, `order_preview`(단계마다 거기까지 한 그림. DB에 남기지 않음) |
 | 파일로 주고받기 | `exchange_send`(순서와 규격을 고른 자리에 저장), `exchange_receive`(고른 파일을 읽어 등록) |
 | 검토 | `revision_findings`, `revision_compare`(차이 수와 차이 그림), `revision_decide` |
@@ -211,7 +211,7 @@ BLAKE3( "node-cache/1"
 | C 지오메트리 참조 | source×n(클레이) → reference_align → depth_estimate → normal_from_depth → consistency_check → reference_select → review → model_generate → mesh_validate → retopo → uv_unwrap → texture_generate 또는 bake → rig_apply → review | 3C |
 | D 턴테이블→3D | video_frames → turntable_select → background_remove → reference_align → consistency_check → reference_select → review → model_generate → mesh_validate → review | 3B |
 | E 베이스 메시 제작 | source(base) → 매개변수 적용 → 외부 편집 → mesh_validate → attach → uv_unwrap → bake 또는 texture_generate → rig_apply → review | 3C |
-| P04 파츠 조합 | 파츠 n개 → 조합 → sheet_pack → validate → review → export | 5 |
+| P04 파츠 조합 | 몸 + 파츠 n개 → sheet_layers → validate → review → export | 5 |
 | P05 타일셋 | source → 타일 분할 → validate → review → export | 5 |
 | P06 오디오 | source → trim·정규화·루프 → validate → review → export | 5 |
 
