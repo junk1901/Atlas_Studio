@@ -77,14 +77,14 @@
 | 3C | 몸, 동작, 붙이기, 면과 텍스처 | 완료 | [phase3.md](docs/verification/phase3.md) |
 | 4 | 워크플로 화면과 재사용 | 작업 순서 화면, 멈추고 확인하기, 순서와 규격을 파일로 주고받기, 다른 프로젝트에서 가져오기 완료 | [phase4.md](docs/verification/phase4.md) |
 | 5 | 소리, 타일, UI와 폰트, 캐릭터 파츠, 이펙트, Godot와 Unity로 내보내기 | 완료 | [phase5.md](docs/verification/phase5.md) |
-| 6 | 백업과 되살리기, 설치와 업데이트, 접근성, 속도, 고지문 | 백업과 되살리기, 안 쓰는 파일 정리, 업데이트와 재설치, 접근성, 속도 완료 | [phase6.md](docs/verification/phase6.md) |
+| 6 | 백업과 되살리기, 설치와 업데이트, 접근성, 속도, 고지문 | 백업과 되살리기, 안 쓰는 파일 정리, 업데이트와 재설치, 접근성, 속도, 고지문 완료 | [phase6.md](docs/verification/phase6.md) |
 
 ## 문서
 
 - [구현 계획](docs/implementation-plan.md), [기능 명세](docs/feature-specification.md), [수용 기준](docs/acceptance.md)
 - [아키텍처](docs/architecture.md), [설계 결정 기록](docs/adr/README.md), [디자인 자료](docs/design/atlas-studio.md)
 - [PixelLab과 Retro Diffusion을 MCP로 쓰기](docs/mcp-pixel-services.md)
-- [함께 들어 있는 오픈소스](THIRD_PARTY_NOTICES.md)
+- [들어 있는 오픈소스와 라이선스](apps/desktop/src/licenses.txt), [옮겨 쓴 코드](THIRD_PARTY_NOTICES.md)
 
 ## 개발
 
@@ -92,6 +92,12 @@
 
 ```powershell
 ./scripts/check.ps1
+```
+
+의존성을 바꾸면 고지 파일을 다시 만듭니다. 잊으면 위의 점검이 실패합니다.
+
+```powershell
+node scripts/notices.mjs
 ```
 
 속도가 느려졌는지는 따로 잽니다(약 1분). 정한 시간보다 20% 넘게 느리면 실패합니다.
