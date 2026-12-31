@@ -121,7 +121,7 @@ export function Compare(props: {
   );
   const pane = (index: number, label: string, content: ReactNode) => (
     <div key={index} className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <p className="truncate px-2 py-1 text-center opacity-70">{label}</p>
+      <p className="truncate px-2 py-1 text-center opacity-80">{label}</p>
       <section
         ref={(el) => {
           panes.current[index] = el;

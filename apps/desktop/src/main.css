@@ -27,6 +27,11 @@
   #root {
     height: 100%;
   }
+  /* 창보다 크게 확대하면 칸을 더 줄이지 않고 화면을 민다. */
+  #root {
+    min-width: 850px;
+    min-height: 530px;
+  }
   body {
     @apply bg-ground text-ink font-sans text-sm;
     font-variant-numeric: tabular-nums;
@@ -51,6 +56,20 @@
   }
   dialog::backdrop {
     background: rgb(0 0 0 / 0.6);
+  }
+  /* Windows의 고대비 테마는 색을 모두 바꾼다. 고른 것을 테두리로 다시 알린다. */
+  @media (forced-colors: active) {
+    [aria-pressed="true"],
+    [aria-selected="true"],
+    [aria-current] {
+      outline: 2px solid Highlight;
+    }
+    /* 색 자체가 알려 주는 것이라 그대로 둔다. */
+    .trim,
+    .ball,
+    [data-chip] {
+      forced-color-adjust: none;
+    }
   }
 }
 
@@ -90,7 +109,8 @@
     }
   }
   .field {
-    @apply min-h-9 w-full min-w-0 rounded-md border border-edge bg-ground px-2.5 py-1.5;
+    @apply min-h-9 w-full min-w-0 rounded-md border bg-ground px-2.5 py-1.5;
+    border-color: #626c7b; /* 칸이 있는 자리를 알아보게 바탕보다 3배 넘게 밝다. */
   }
   .panel {
     @apply rounded-lg border border-line bg-panel p-4;
@@ -126,7 +146,7 @@
     }
   }
   .badge {
-    @apply rounded border px-1.5 text-[11px] leading-[18px];
+    @apply shrink-0 whitespace-nowrap rounded border px-1.5 text-[11px] leading-[18px];
     border-color: #525866;
     color: #d4d4d8;
     background: rgb(11 13 16 / 0.72);
@@ -181,6 +201,9 @@
     --stage: #525866;
     --check-a: #4b515e;
     --check-b: #565c6b;
+    .field {
+      @apply border-mid;
+    }
   }
   :root[data-stage="light"] .stage {
     --stage: #e4e4e7;
@@ -205,6 +228,13 @@
     }
     &::-webkit-slider-thumb {
       @apply pointer-events-auto h-full w-2 cursor-ew-resize appearance-none rounded-sm bg-key;
+    }
+    /* 두 칸이 똑같이 겹쳐 있어, 칸이 아니라 잡은 손잡이에 테두리를 두른다. */
+    &:focus-visible {
+      outline: none;
+      &::-webkit-slider-thumb {
+        outline: 2px solid var(--color-warn);
+      }
     }
   }
   .ball {

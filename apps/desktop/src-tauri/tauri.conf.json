@@ -9,7 +9,7 @@
     "beforeBuildCommand": "npm run build"
   },
   "app": {
-    "windows": [{ "label": "main", "title": "ATLAS STUDIO", "width": 1280, "height": 800, "minWidth": 960, "minHeight": 600 }],
+    "windows": [{ "label": "main", "title": "ATLAS STUDIO", "width": 1280, "height": 800, "minWidth": 960, "minHeight": 600, "zoomHotkeysEnabled": true }],
     "security": {
       "csp": "default-src 'self'; img-src 'self' http://thumb.localhost http://preview.localhost http://model.localhost blob:; media-src http://sound.localhost; connect-src ipc: http://ipc.localhost http://model.localhost http://sound.localhost blob:; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'",
       "devCsp": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' http://thumb.localhost http://preview.localhost http://model.localhost blob:; media-src http://sound.localhost; connect-src ipc: http://ipc.localhost http://model.localhost http://sound.localhost blob: ws://localhost:1420"

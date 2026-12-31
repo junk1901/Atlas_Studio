@@ -195,7 +195,7 @@ export function AssetScreen(
           steps={
             route.ids.length > 1 && (
               <div className="flex items-center gap-2">
-                <span className="float">
+                <span className="float whitespace-nowrap">
                   {route.review ? "확인 " : ""}
                   {route.index + 1} / {route.ids.length}
                 </span>
@@ -701,11 +701,11 @@ function Detail(
             )}
           </div>
         )}
-        <div className="pointer-events-none absolute inset-x-3 bottom-3 flex items-end justify-between gap-3 text-ink *:pointer-events-auto">
+        <div className="pointer-events-none absolute inset-x-3 bottom-3 flex items-end justify-between gap-3 text-ink *:pointer-events-auto max-[900px]:flex-wrap">
           <div className="float flex min-w-0 items-center gap-3">
             <button
               type="button"
-              className="flex items-center gap-1 hover:text-ink"
+              className="flex shrink-0 items-center gap-1 hover:text-ink"
               onClick={() => go({ at: "library" })}
             >
               <ArrowLeft size={16} aria-hidden />

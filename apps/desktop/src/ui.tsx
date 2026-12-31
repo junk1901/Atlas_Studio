@@ -140,12 +140,18 @@ export function Dialog(props: {
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => ref.current?.showModal(), []);
+  // 화면에서 빠지기 전에 닫아야 창을 연 단추로 초점이 돌아간다.
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
   return (
     <dialog
       ref={ref}
       aria-label={props.title}
-      onClose={props.onClose}
+      // 다시 열렸거나 이미 빠진 창에 늦게 온 신호는 넘긴다.
+      onClose={() => ref.current?.open === false && props.onClose()}
       className="m-auto max-h-[90vh] w-[34rem] overflow-y-auto rounded-xl border border-edge bg-panel p-5 text-ink"
     >
       <div className="mb-4 flex items-center justify-between">
@@ -345,10 +351,17 @@ export function Dock(props: {
   children?: ReactNode;
   actions?: ReactNode;
 }) {
+  const title = useRef<HTMLHeadingElement>(null);
+  // 누른 단추가 칸과 함께 사라졌으면 새로 묻는 것으로 초점을 옮긴다. 화면 낭독기가 이 제목을 읽는다.
+  useEffect(() => {
+    if (document.activeElement === document.body) title.current?.focus();
+  }, []);
   return (
     <section className="dock" aria-label={props.title}>
       <div className="space-y-1">
-        <h2 className="text-[17px]">{props.title}</h2>
+        <h2 ref={title} tabIndex={-1} className="text-[17px]">
+          {props.title}
+        </h2>
         <div className="text-soft">{props.about}</div>
       </div>
       <div className="max-h-[38vh] min-w-0 space-y-2 overflow-y-auto p-0.5">
