@@ -88,7 +88,7 @@ dependencies = [
 
 [[package]]
 name = "asset-studio"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "serde_json",
  "studio-adapters",
@@ -3962,7 +3962,7 @@ dependencies = [
 
 [[package]]
 name = "studio-adapters"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "base64 0.23.1",
  "flate2",
@@ -3981,7 +3981,7 @@ dependencies = [
 
 [[package]]
 name = "studio-core"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -3991,7 +3991,7 @@ dependencies = [
 
 [[package]]
 name = "studio-processing"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "aseprite-loader",
  "base64 0.23.1",
@@ -4014,7 +4014,7 @@ dependencies = [
 
 [[package]]
 name = "studio-storage"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "blake3",
  "rusqlite",
@@ -4026,7 +4026,7 @@ dependencies = [
 
 [[package]]
 name = "studio-workflow"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "base64 0.23.1",
  "blake3",
