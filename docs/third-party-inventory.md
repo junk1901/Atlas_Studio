@@ -70,11 +70,11 @@
 | cc | 1.15.0 | MIT OR Apache-2.0 | - | meshopt와 xatlas의 C++ 빌드 | build | 3C |
 | tiled | 0.16.1 | MIT | 2026-12-02 | TMX·TSX 읽기. 보안 권고(RUSTSEC-2026-0194, 0195)가 난 quick-xml 0.31을 써서 T5-02에서 넣지 않음. 이미 있는 roxmltree로 읽는다 | N | 보류 |
 | skrifa | 0.50.0 | MIT OR Apache-2.0 | - | 폰트 정보. ttf-parser 0.25.1은 더 관리하지 않는다는 보안 권고(RUSTSEC-2026-0192)가 있어 바꿨다 | N | 5 |
-| symphonia | 0.6.1 | MPL-2.0 | 2026-08-13 | 오디오 디코딩 | N | 5 |
-| hound | 3.5.1 | Apache-2.0 | 2023-09-25 | WAV 쓰기 | N | 5 |
-| rubato | 5.1.1 | MIT OR Apache-2.0 | 2026-12-10 | 리샘플링 | N | 5 |
-| rodio | 0.23.0 | MIT OR Apache-2.0 | 2026-10-11 | 재생 | N | 5 |
-| ebur128 | 0.1.11 | MIT | 2026-10-26 | 음량 측정 | N | 5 |
+| symphonia | 0.6.1 | MPL-2.0 | 2026-08-13 | 오디오 디코딩. 넣지 않음(FFmpeg와 WebView로 충분) | N | - |
+| hound | 3.5.1 | Apache-2.0 | 2023-09-25 | WAV 쓰기. 넣지 않음(FFmpeg와 WebView로 충분) | N | - |
+| rubato | 5.1.1 | MIT OR Apache-2.0 | 2026-12-10 | 리샘플링. 넣지 않음(FFmpeg와 WebView로 충분) | N | - |
+| rodio | 0.23.0 | MIT OR Apache-2.0 | 2026-10-11 | 재생. 넣지 않음(FFmpeg와 WebView로 충분) | N | - |
+| ebur128 | 0.1.11 | MIT | 2026-10-26 | 음량 측정. 넣지 않음(FFmpeg와 WebView로 충분) | N | - |
 | cargo-deny | 0.22.3 | MIT OR Apache-2.0 | 2026-12-03 | 의존성 정책 검사 | dev | 1 |
 | notify | 9.0.1 | CC0-1.0 | 2026-12-19 | 외부 편집 파일 감시 | N | 2 |
 | criterion | 0.8.2 | Apache-2.0 OR MIT | 2026-02-04 | 성능 측정 | dev | 1 |
@@ -103,7 +103,7 @@
 | three | 0.188.0 | MIT | 2026-12-21 | 3D 미리보기 | 3A |
 | @types/three | 0.188.0 | MIT | 2026-12-21 | 타입 | 3A |
 | @xyflow/react | 13.1.0 | MIT | 2026-12-10 | 노드 편집. 갈래를 그리지 않기로 해 쓰지 않는다(판단 272) | - |
-| wavesurfer.js | 8.1.6 | BSD-3-Clause | 2026-12-23 | 파형 | 5 |
+| wavesurfer.js | 8.1.6 | BSD-3-Clause | 2026-12-23 | 파형. 넣지 않음(직접 그림) | - |
 
 Vite가 쓰는 `lightningcss`는 MPL-2.0, `graceful-fs` 계열은 BlueOak-1.0.0이다. 둘 다 빌드 때만 쓰이고 배포본에 들어가지 않는다.
 

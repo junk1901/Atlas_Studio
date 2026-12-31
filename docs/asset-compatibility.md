@@ -60,9 +60,9 @@
 |---|---|---|---|---|---|---|---|
 | TMX/TSX | 1 | 5 | - | 5 | 5(TSX) | roxmltree | 든 것을 요약하고 모르는 항목을 알림. 맵을 그리지는 않음. 원본은 수정하지 않음 |
 | LDtk | 1 | 5 | - | 5 | 5(타일셋) | 자체 JSON | 확인한 형식 버전 1.5.3. 타일셋은 정사각형 타일만 |
-| WAV | 1 | 5 | 5 | 5 | 5 | hound | - |
-| OGG/MP3/FLAC | 1 | 5 | 5 | 5 | 5(OGG) | symphonia, FFmpeg | 저장은 FFmpeg 필요 |
-| AAC/M4A | 1 | 5 | 5 | - | - | symphonia, FFmpeg | 코덱에 따라 다름. WAV·MP3와 함께 OGG로 바꿀 수 있다(T5-08) |
+| WAV | 1 | 5 | 5 | - | - | FFmpeg | OGG로 바꿔 내보낸다 |
+| OGG/MP3/FLAC | 1 | 5 | 5 | - | 5(OGG) | FFmpeg | OGG(Vorbis)는 받은 그대로도 내보낸다. OGG 안에 든 Opus는 보관만 |
+| AAC/M4A | 1 | 5 | 5 | - | - | FFmpeg | 코덱에 따라 다름. OGG로 바꾼다 |
 | TTF/OTF | 1 | 5 | - | 5 | - | skrifa | 정보를 읽고 원본 그대로 내보냄. 라이선스 기록 없으면 비상업용도 export 차단 |
 | TTC/WOFF/WOFF2 | 1 | - | - | - | - | - | 보관만 |
 | Effekseer(.efkefc) | 1 | - | - | 5 | - | Effekseer | 보관과 외부 편집 |

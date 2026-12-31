@@ -121,7 +121,7 @@ pub struct AppError {
 
 ### 4.4 미리보기 프로토콜
 
-`register_asynchronous_uri_scheme_protocol`로 `thumb`, `preview`, `sound`, `model`을 등록한다. `model` 경로는 `/<리비전 ID>/<함께 쓰는 파일의 이름>`이고 그 리비전과 함께 보관한 파일만 준다. `thumb` 경로는 `/<리비전 ID>/<128, 256, 512, full>`이고 `preview` 경로는 `/<미리보기 ID>`다. DB에 있는 리비전이나 메모리에 있는 미리보기인지 확인하고, 아니면 404를 돌려준다. 3D 모델의 작은 그림은 화면이 처음 볼 때 그려 `model_drawn`으로 맡기며, 아직 없으면 204를 돌려준다. Windows에서는 주소가 `http://thumb.localhost/...` 형태가 되므로 CSP의 `img-src`에 그 주소만 추가한다. 픽셀 화면은 `image-rendering: pixelated`와 정수 배율을 쓴다.
+`register_asynchronous_uri_scheme_protocol`로 `thumb`, `preview`, `sound`, `model`을 등록한다. `model` 경로는 `/<리비전 ID>/<함께 쓰는 파일의 이름>`이고 그 리비전과 함께 보관한 파일만 준다. `thumb` 경로는 `/<리비전 ID>/<128, 256, 512, full>`이고 `preview` 경로는 `/<미리보기 ID>`다. DB에 있는 리비전이나 메모리에 있는 미리보기인지 확인하고, 아니면 404를 돌려준다. 3D 모델의 작은 그림은 화면이 처음 볼 때 그려 `model_drawn`으로 맡기며, 아직 없으면 204를 돌려준다. Windows에서는 주소가 `http://thumb.localhost/...` 형태가 되므로 CSP의 `img-src`에 그 주소만 추가한다. 화면 코드가 내용을 읽어야 하는 `model`과 `sound`(파형)만 `connect-src`에도 넣는다. 픽셀 화면은 `image-rendering: pixelated`와 정수 배율을 쓴다.
 
 ## 5. 보안 경계
 
