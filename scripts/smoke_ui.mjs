@@ -1188,6 +1188,25 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems, library, exe
     check("TC-M24-07 앱에서 오픈소스 목록, 감사 결과, 라이선스 전문을 본다", text === readFileSync("apps/desktop/src/licenses.txt", "utf8").replace(/\r\n/g, "\n"), text.slice(0, 200));
     await run(`await press("닫기"); await press("처음으로")`);
   }
+  {
+    // 고른 뒤에 새 결과가 생겨 목록에서 빠져도, 고른 것은 새 결과를 따라간다.
+    const names = ["묶을 가", "묶을 나", "겹칠 가", "겹칠 나"];
+    pick(...names.map((n, i) => { const path = join(temp, `${n}.png`); writeFileSync(path, png(256, (x, y) => (x > 60 && x < 196 && y > 40 + i * 9 ? [200 - i * 40, 90, 60 + i * 30, 255] : [0, 0, 0, 0]))); return path; }));
+    const make = (pair) => `{ const project = (await cmd("project_list")).find((p) => p.name === "시험");
+      const rows = (await cmd("asset_list", { filter: { project_id: project.id, category: null, rights: null, state: null, text: "${pair}", deleted: false, approved: false }, after: null })).rows;
+      await cmd("pipeline_run", { projectId: project.id, revisionIds: rows.map((r) => r.base_id), recipe: await cmd("pipeline_recipe", { presetRevisionId: project.preset_revision_id }) }); }`;
+    const now = (text) => `(await cmd("asset_list", { filter: { project_id: null, category: null, rights: null, state: null, text: "${text}", deleted: false, approved: false }, after: null })).rows`;
+    await run(`await fill("프로젝트", "시험"); await press("모든 에셋"); await press("가져오기"); await press("파일 고르기"); await press("4개 가져오기"); await press("모든 에셋 보기"); await fill("상태", "원본"); await mark("묶을 가"); await mark("묶을 나"); await see("2개 선택"); ${make("묶을")}
+      await wait("목록에서 빠짐", () => !all('[role="option"]').some((t) => t.innerText.includes("묶을")))`);
+    await shot("picked-hidden");
+    const sheet = await run(`await press("시트로 묶기"); await fill("새 에셋 이름", "따라간 시트"); await press("시트 만들기"); const [made] = await wait("시트", async () => { const rows = ${now("따라간 시트")}; return rows.length && rows; }); return { sheet: made.width, one: (${now("묶을 가")})[0].width }`);
+    check("고른 뒤에 바뀐 그림은 새 결과로 시트를 묶는다", sheet.sheet === sheet.one * 2, sheet);
+    const layers = await run(`await press("처음으로"); await press("모든 에셋"); await fill("상태", "원본"); await press("캐릭터 파츠"); await fill("이름이나 태그 찾기", "겹칠"); await mark("겹칠 가"); await mark("겹칠 나"); await fill("이름이나 태그 찾기", "묶을"); await tile("묶을 가"); ${make("겹칠")}
+      await wait("새 결과", async () => (${now("겹칠")}).every((r) => r.revision_count === 2)); await wait("새로 읽은 선택", async () => { await new Promise((r) => setTimeout(r, 500)); return true; });
+      await press("2개 겹치기"); await see("겹친 파츠 1개"); return { used: all(".side section img").map((i) => i.src), want: (${now("겹칠")}).map((r) => r.revision_id) }`);
+    check("고른 뒤에 바뀐 그림은 새 결과로 겹친다", layers.used.length === 2 && layers.want.every((id) => layers.used.some((src) => src.includes(id))), layers);
+    await run(`await press("처음으로")`);
+  }
   const unknown = problems.filter((p) => p !== known);
   check("화면 오류와 막힌 요청이 없다", unknown.length === 0, unknown);
 }, { testServer: `http://127.0.0.1:${fake.address().port}` });

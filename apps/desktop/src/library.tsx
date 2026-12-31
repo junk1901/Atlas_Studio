@@ -16,7 +16,7 @@ import type { Category } from "./bindings/Category";
 import type { Order } from "./bindings/Order";
 import type { RevisionState } from "./bindings/RevisionState";
 import type { RightsState } from "./bindings/RightsState";
-import { NO_FILTER, useAction, useAssetPages } from "./data";
+import { NO_FILTER, useAction, useAssetPages, usePicked } from "./data";
 import { checkAll } from "./home";
 import { ipc } from "./ipc";
 import {
@@ -85,9 +85,7 @@ export function LibraryScreen(
   const open = (index: number) =>
     go({ at: "asset", ids: rows.map((r) => r.id), index, review: false });
 
-  // 고른 뒤에 상태가 바뀌었을 수 있어 목록의 최신 내용을 쓴다.
-  const fresh = new Map(rows.map((r) => [r.id, r]));
-  const picked = [...selected.values()].map((r) => fresh.get(r.id) ?? r);
+  const picked = usePicked(selected, rows);
   const images = picked.filter(isImage);
   const sounds = picked.filter((r) => isSound(r.format));
   const approved = picked.filter((r) => r.state === "approved");

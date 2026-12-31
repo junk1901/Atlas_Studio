@@ -447,6 +447,16 @@ pub fn list(
     })
 }
 
+/// 고른 에셋의 지금 모습. 목록의 조건에서 벗어났거나 지운 것도 읽는다.
+pub fn rows(db: &Connection, ids: &[String]) -> Result<Vec<AssetRow>> {
+    let mut q = db.prepare(&format!(
+        "{ROW} WHERE a.id IN (SELECT value FROM json_each(?1)) AND b.removed_at IS NULL
+         ORDER BY a.id DESC"
+    ))?;
+    let rows = q.query_map([serde_json::to_string(ids)?], row)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 /// 프로젝트에 있는, 뼈대와 동작이 모두 든 3D 파일. 에셋마다 가장 새 결과를 보고, 새 에셋이 먼저다.
 pub fn motions(db: &Connection, project_id: &str) -> Result<Vec<Motion>> {
     let mut q = db.prepare(&format!(
@@ -591,6 +601,35 @@ pub(crate) mod tests {
             assert!(steps[0].starts_with("SEARCH a USING"), "{steps:#?}");
             assert!(!steps.iter().any(|s| s.contains("B-TREE FOR ORDER BY")));
         }
+    }
+
+    #[test]
+    fn chosen_assets_are_read_as_they_are_now() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::create(&dir.path().join("lib")).unwrap();
+        let p = lib.write(|tx| project::create(tx, "가", "")).unwrap().id;
+        let [one, _, gone] = [1, 2, 3].map(|n| add(&lib, &p, n, Category::Character));
+        lib.write(|tx| set_deleted(tx, std::slice::from_ref(&gone), true))
+            .unwrap();
+        let made = lib
+            .write(|tx| {
+                let id = new_id();
+                tx.execute(
+                    "INSERT INTO revision(id, asset_id, seq, origin, created_at) VALUES (?1, ?2, 2, 'external_edit', 0)",
+                    [&id, &one],
+                )?;
+                tx.execute(
+                    "INSERT INTO revision_file(revision_id, role, rel_path, blob_hash) VALUES (?1, 'primary', 'a.png', ?2)",
+                    [&id, &format!("{:064x}", 2)],
+                )?;
+                Ok(id)
+            })
+            .unwrap();
+        let ids = [one.clone(), gone.clone(), "없는 ID".into()];
+        let rows = lib.read(|c| rows(c, &ids)).unwrap();
+        let seen: Vec<_> = rows.iter().map(|r| (&r.id, r.revision_count)).collect();
+        assert_eq!(seen, [(&gone, 1), (&one, 2)], "지운 것도 고를 수 있다");
+        assert_eq!(rows[1].revision_id, made);
     }
 
     #[test]

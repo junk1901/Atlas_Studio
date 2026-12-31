@@ -385,6 +385,12 @@ pub fn asset_list(s: S, filter: AssetFilter, after: Option<String>) -> Result<As
         .read(|c| asset::list(c, &filter, after.as_deref(), PAGE))
 }
 
+/// 고른 에셋의 지금 모습.
+#[tauri::command(async)]
+pub fn asset_rows(s: S, ids: Vec<String>) -> Result<Vec<AssetRow>> {
+    s.library()?.read(|c| asset::rows(c, &ids))
+}
+
 #[tauri::command(async)]
 pub fn asset_get(s: S, id: String) -> Result<AssetDetail> {
     s.library()?.read(|c| asset::detail(c, &id))

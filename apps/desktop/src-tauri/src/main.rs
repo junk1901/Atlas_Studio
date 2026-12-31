@@ -124,6 +124,7 @@ fn main() {
             commands::pick_import,
             commands::import_start,
             commands::asset_list,
+            commands::asset_rows,
             commands::asset_get,
             commands::asset_rename,
             commands::asset_category,
