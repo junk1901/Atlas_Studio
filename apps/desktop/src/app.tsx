@@ -48,6 +48,7 @@ import { SetsScreen } from "./sets";
 import { SettingsScreen } from "./settings";
 import { ShareScreen } from "./share";
 import { Dialog, ErrorBox, Progress, TextField } from "./ui";
+import { Restore } from "./upkeep";
 
 export type Route =
   | { at: "home" }
@@ -117,6 +118,7 @@ export function App() {
 
 function FirstRun({ info }: { info: LibraryInfo }) {
   const { busy, error, run } = useAction();
+  const [restoring, setRestoring] = useState(false);
   const pick = () =>
     run(async () => {
       const folder = await ipc.libraryPick();
@@ -144,8 +146,17 @@ function FirstRun({ info }: { info: LibraryInfo }) {
           <button type="button" className="btn" disabled={busy} onClick={pick}>
             다른 폴더 선택
           </button>
+          <button
+            type="button"
+            className="btn"
+            disabled={busy}
+            onClick={() => setRestoring(true)}
+          >
+            백업에서 되살리기
+          </button>
         </div>
         <p className="text-soft">기본 위치: {info.default_root}</p>
+        {restoring && <Restore onClose={() => setRestoring(false)} />}
       </div>
     </main>
   );

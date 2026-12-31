@@ -8,7 +8,9 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use studio_adapters::{model, process::check_exe, tool};
-use studio_core::{AppError, ErrorCode, ResourceLimits, Result, SettingsView, ToolInfo, ToolKind};
+use studio_core::{
+    AppError, ErrorCode, LastBackup, ResourceLimits, Result, SettingsView, ToolInfo, ToolKind,
+};
 
 use crate::{matte, scheduler::Amounts};
 
@@ -25,6 +27,8 @@ pub struct Settings {
     pub limits: ResourceLimits,
     /// 사용자가 내려받기를 승인한 파일의 해시.
     pub approved: BTreeSet<String>,
+    /// 라이브러리마다 마지막으로 백업한 곳.
+    pub backups: HashMap<PathBuf, LastBackup>,
 }
 
 fn logical_cores() -> u32 {
@@ -110,7 +114,7 @@ impl Settings {
         Ok(())
     }
 
-    pub fn view(&self, models: &Path) -> SettingsView {
+    pub fn view(&self, models: &Path, library: Option<&Path>) -> SettingsView {
         let usual = Amounts::limits();
         SettingsView {
             limits: self.limits.clone(),
@@ -125,6 +129,7 @@ impl Settings {
             tools: ToolKind::ALL.iter().map(|k| self.tool(*k)).collect(),
             background: matte::listed(models, model::background()),
             depth: matte::listed(models, model::depth()),
+            backup: library.and_then(|l| self.backups.get(l)).cloned(),
         }
     }
 }

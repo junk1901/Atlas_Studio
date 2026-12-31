@@ -31,6 +31,8 @@ mod testing;
 pub mod tiles;
 pub mod turntable;
 pub mod ui;
+#[cfg(test)]
+mod upkeep;
 pub mod vfx;
 
 use std::sync::Arc;

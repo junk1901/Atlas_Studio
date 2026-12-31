@@ -22,6 +22,15 @@ pub enum Source<'a> {
     Open(&'a dyn Open),
 }
 
+/// 라이브러리나 백업 폴더에서 해시에 해당하는 파일의 자리.
+pub(crate) fn place(root: &Path, hash: &str) -> Result<PathBuf> {
+    if hash.len() != 64 || !hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return Err(AppError::new(ErrorCode::InvalidInput).with_detail("해시 형식이 아닙니다"));
+    }
+    let folder = root.join("blobs").join(&hash[..2]).join(&hash[2..4]);
+    Ok(folder.join(hash))
+}
+
 /// 디스크의 파일이 아닌 곳(예: ZIP 안)에서 읽는 내용.
 pub trait Open {
     fn open(&self, read: &mut dyn FnMut(&mut dyn Read) -> Result<()>) -> Result<()>;
@@ -85,15 +94,7 @@ impl Library {
 
     /// 해시에 해당하는 파일 위치. 해시 형식이 아니면 거부하므로 경로 탈출이 생기지 않는다.
     pub fn blob_path(&self, hash: &str) -> Result<PathBuf> {
-        if hash.len() != 64 || !hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
-            return Err(AppError::new(ErrorCode::InvalidInput).with_detail("해시 형식이 아닙니다"));
-        }
-        Ok(self
-            .root()
-            .join("blobs")
-            .join(&hash[..2])
-            .join(&hash[2..4])
-            .join(hash))
+        place(self.root(), hash)
     }
 
     /// 파일 전체를 읽고 내용이 해시와 같은지 확인한다.
@@ -219,7 +220,7 @@ impl Staged<'_> {
                 tx.execute(
                     "INSERT INTO blob(hash, size, format, created_at, verified_at)
                      VALUES (?1, ?2, ?3, ?4, ?4)
-                     ON CONFLICT(hash) DO UPDATE SET verified_at = excluded.verified_at",
+                     ON CONFLICT(hash) DO UPDATE SET verified_at = excluded.verified_at, removed_at = NULL",
                     params![file.hash, file.size as i64, format, now_ms()],
                 )?;
             }
@@ -251,10 +252,7 @@ impl Staged<'_> {
             fs::create_dir_all(parent)?;
         }
         fs::rename(from, &to)?;
-        let mut permissions = fs::metadata(&to)?.permissions();
-        permissions.set_readonly(true);
-        fs::set_permissions(&to, permissions)?;
-        Ok(())
+        set_readonly(&to)
     }
 }
 
@@ -275,8 +273,14 @@ impl Drop for Staged<'_> {
     }
 }
 
+pub(crate) fn set_readonly(path: &Path) -> Result<()> {
+    let mut permissions = fs::metadata(path)?.permissions();
+    permissions.set_readonly(true);
+    Ok(fs::set_permissions(path, permissions)?)
+}
+
 #[allow(clippy::permissions_set_readonly_false)] // Windows 전용 앱이다.
-fn remove_readonly(path: &Path) -> Result<()> {
+pub(crate) fn remove_readonly(path: &Path) -> Result<()> {
     let mut permissions = fs::metadata(path)?.permissions();
     permissions.set_readonly(false);
     Ok(fs::set_permissions(path, permissions)?)
@@ -299,7 +303,7 @@ fn each_chunk(
     }
 }
 
-fn copy_hashed(from: &mut dyn Read, to: &Path, cancel: &Cancel) -> Result<Stored> {
+pub(crate) fn copy_hashed(from: &mut dyn Read, to: &Path, cancel: &Cancel) -> Result<Stored> {
     let mut out = File::create_new(to)?;
     let (mut hasher, mut size) = (blake3::Hasher::new(), 0);
     each_chunk(from, cancel, |chunk| {
@@ -314,7 +318,7 @@ fn copy_hashed(from: &mut dyn Read, to: &Path, cancel: &Cancel) -> Result<Stored
     })
 }
 
-fn hash_file(path: &Path, cancel: &Cancel) -> Result<String> {
+pub(crate) fn hash_file(path: &Path, cancel: &Cancel) -> Result<String> {
     let mut hasher = blake3::Hasher::new();
     each_chunk(&mut File::open(path)?, cancel, |chunk| {
         hasher.update(chunk);

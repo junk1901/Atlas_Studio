@@ -1,6 +1,6 @@
 # 수용 기준과 테스트
 
-- 기준일: 2026-12-25 · 상태: T1-01~T1-13의 테스트는 구현해 통과했다. 결과와 미검증 항목은 [1단계 검증 결과](verification/phase1.md)에 있다. 2단계는 [2단계 검증 결과](verification/phase2.md)에 작업마다 더하고, 먼저 만든 5단계 작업(T5-08)은 [5단계 검증 결과](verification/phase5.md)에 있다. 3단계는 [3단계 검증 결과](verification/phase3.md)에 더한다.
+- 기준일: 2026-12-25 · 상태: T1-01~T1-13의 테스트는 구현해 통과했다. 결과와 미검증 항목은 [1단계 검증 결과](verification/phase1.md)에 있다. 2단계는 [2단계 검증 결과](verification/phase2.md)에 작업마다 더하고, 먼저 만든 5단계 작업(T5-08)은 [5단계 검증 결과](verification/phase5.md)에 있다. 3단계는 [3단계 검증 결과](verification/phase3.md)에, 6단계는 [6단계 검증 결과](verification/phase6.md)에 더한다.
 - 설계할 때 실행한 것은 [Phase 0 검증](#phase-0에서-실제로-실행한-검증)에 있다.
 
 ## 규칙

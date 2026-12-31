@@ -10,11 +10,20 @@ use studio_core::{AppError, ErrorCode, Result};
 
 use crate::migrate::{MIGRATIONS, migrate, version};
 
-const CATALOG: &str = "catalog.db";
+pub(crate) const CATALOG: &str = "catalog.db";
 /// `edits`에는 외부 프로그램으로 고치는 사본이 있다. 사람이 끝내기 전에는 지우지 않는다.
 const FOLDERS: [&str; 7] = [
     "blobs", "staging", "work", "edits", "thumbs", "logs", "backups",
 ];
+
+/// `path`는 `\\?\` 형식이어야 260자를 넘어도 열린다.
+pub(crate) fn connect(path: &Path, flags: OpenFlags) -> Result<Connection> {
+    Ok(Connection::open_with_flags_and_vfs(
+        path,
+        flags,
+        "win32-longpath",
+    )?)
+}
 
 /// 열려 있는 라이브러리. 값이 살아 있는 동안 다른 프로세스는 열 수 없다.
 #[derive(Debug)]
@@ -68,11 +77,7 @@ impl Library {
 
         // SQLite는 260자를 넘는 경로를 스스로 다루지 못한다. `\\?\` 형식의 경로와 긴 경로용 VFS를 쓴다.
         let full = fs::canonicalize(root)?;
-        let mut db = Connection::open_with_flags_and_vfs(
-            full.join(CATALOG),
-            OpenFlags::default(),
-            "win32-longpath",
-        )?;
+        let mut db = connect(&full.join(CATALOG), OpenFlags::default())?;
         // 더 새로운 버전이면 파일을 전혀 바꾸지 않고 끝내야 하므로 가장 먼저 확인한다.
         if version(&db)? > MIGRATIONS.len() {
             return Err(ErrorCode::LibraryTooNew.into());

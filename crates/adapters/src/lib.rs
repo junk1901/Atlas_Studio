@@ -11,4 +11,5 @@ pub mod model;
 pub mod onnx;
 pub mod process;
 pub mod provider;
+pub mod recycle;
 pub mod tool;

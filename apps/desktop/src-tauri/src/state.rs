@@ -6,7 +6,7 @@ use std::{
 };
 
 use studio_adapters::provider::Services;
-use studio_core::{AppError, ErrorCode, JobEvent, Picked, Result, new_id};
+use studio_core::{AppError, Cancel, ErrorCode, JobEvent, Picked, Result, new_id};
 use studio_storage::Library;
 use studio_workflow::{
     bundle::{self, Unit},
@@ -28,6 +28,8 @@ pub struct App {
     units: Mutex<HashMap<String, Vec<Unit>>>,
     previews: Mutex<VecDeque<(String, Vec<u8>)>>,
     listener: Arc<Mutex<Option<Channel<JobEvent>>>>,
+    /// 백업하거나 되살리는 중이면 있다. 한 번에 하나만 한다.
+    copying: Mutex<Option<Cancel>>,
 }
 
 struct Open {
@@ -71,6 +73,7 @@ impl App {
             units: Mutex::default(),
             previews: Mutex::default(),
             listener: Arc::default(),
+            copying: Mutex::default(),
         };
         let last = state.settings().library;
         let result = match after("--library") {
@@ -170,6 +173,27 @@ impl App {
 
     pub fn close(&self) {
         *lock(&self.open) = None;
+    }
+
+    /// 오래 걸리는 복사를 한 번에 하나만 한다. `stop_copy`로 멈춘다.
+    pub fn copy<T>(&self, work: impl FnOnce(&Cancel) -> Result<T>) -> Result<T> {
+        let cancel = Cancel::default();
+        let mut now = lock(&self.copying);
+        if now.is_some() {
+            let busy = "백업하거나 되살리는 중입니다. 끝난 뒤에 다시 눌러 주세요";
+            return Err(AppError::new(ErrorCode::InvalidInput).with_detail(busy));
+        }
+        *now = Some(cancel.clone());
+        drop(now);
+        let done = work(&cancel);
+        *lock(&self.copying) = None;
+        done
+    }
+
+    pub fn stop_copy(&self) {
+        if let Some(cancel) = &*lock(&self.copying) {
+            cancel.cancel();
+        }
     }
 
     pub fn listen(&self, channel: Channel<JobEvent>) {

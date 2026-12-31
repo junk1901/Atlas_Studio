@@ -10,12 +10,17 @@ import type { AppError } from "./bindings/AppError";
 import type { AssetDetail } from "./bindings/AssetDetail";
 import type { AssetFilter } from "./bindings/AssetFilter";
 import type { AssetPage } from "./bindings/AssetPage";
+import type { BackupList } from "./bindings/BackupList";
 import type { BaseKind } from "./bindings/BaseKind";
 import type { BaseMesh } from "./bindings/BaseMesh";
 import type { BodyShape } from "./bindings/BodyShape";
 import type { Category } from "./bindings/Category";
 import type { CharacterPlan } from "./bindings/CharacterPlan";
+import type { Cleaned } from "./bindings/Cleaned";
+import type { Cleanup } from "./bindings/Cleanup";
 import type { Comparison } from "./bindings/Comparison";
+import type { CopyProgress } from "./bindings/CopyProgress";
+import type { CopyReport } from "./bindings/CopyReport";
 import type { DecisionRequest } from "./bindings/DecisionRequest";
 import type { EffectLook } from "./bindings/EffectLook";
 import type { ExportChoice } from "./bindings/ExportChoice";
@@ -53,6 +58,7 @@ import type { ReferenceSet } from "./bindings/ReferenceSet";
 import type { RenderChoice } from "./bindings/RenderChoice";
 import type { RenderLook } from "./bindings/RenderLook";
 import type { ResourceLimits } from "./bindings/ResourceLimits";
+import type { Restored } from "./bindings/Restored";
 import type { Revision } from "./bindings/Revision";
 import type { Rights } from "./bindings/Rights";
 import type { Service } from "./bindings/Service";
@@ -105,6 +111,22 @@ export const ipc = {
   libraryOpen: (token: string) => call<LibraryInfo>("library_open", { token }),
   libraryCreate: (token: string | null) =>
     call<LibraryInfo>("library_create", { token }),
+
+  backupPick: () => call<Picked | null>("backup_pick"),
+  /** 토큰이 없으면 지난번에 백업한 곳에 한다. */
+  backupSave: (token: string | null, onCopy: (p: CopyProgress) => void) =>
+    call<CopyReport>("backup_save", { token, channel: new Channel(onCopy) }),
+  backupList: (token: string) => call<BackupList>("backup_list", { token }),
+  /** `to`가 없으면 `backupList`가 알려 준 곳에 되살린다. */
+  backupRestore: (
+    args: { token: string; id: string; to: string | null },
+    onCopy: (p: CopyProgress) => void,
+  ) =>
+    call<Restored>("backup_restore", { ...args, channel: new Channel(onCopy) }),
+  backupCancel: () => call<null>("backup_cancel"),
+  cleanupPlan: () => call<Cleanup>("cleanup_plan"),
+  cleanupRun: (token: string, deleted: boolean) =>
+    call<Cleaned>("cleanup_run", { token, deleted }),
 
   projectList: () => call<Project[]>("project_list"),
   projectCreate: (name: string, description: string) =>

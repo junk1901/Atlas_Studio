@@ -94,6 +94,7 @@ Asset_Studio/
 | 묶음 | 명령 |
 |---|---|
 | 라이브러리 | `library_status`, `library_pick`, `library_open`, `library_create` |
+| 백업과 정리 | `backup_pick`, `backup_save`, `backup_list`, `backup_restore`(진행은 Channel), `backup_cancel`, `cleanup_plan`, `cleanup_run`(본 것과 같을 때만) |
 | 프로젝트 | `project_list`, `project_create`, `project_update` |
 | 가져오기 | `pick_files`, `import_start` |
 | 에셋 | `asset_list`(필터, 커서), `asset_get`, `asset_rename`, `asset_category`, `asset_share`(다른 프로젝트에서 쓰기로 한 것을 새 에셋으로 가져옴) |
