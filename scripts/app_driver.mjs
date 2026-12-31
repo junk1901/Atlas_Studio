@@ -54,13 +54,34 @@ export async function withApp(port, body, { exe = "target/debug/asset-studio.exe
       ["test", "-q", "-p", "studio-workflow", "make_demo_library", "--", "--ignored"],
       { env: { ...process.env, STUDIO_DEMO_DIR: library }, stdio: ["ignore", "ignore", "inherit"] },
     );
-  const app = spawn(exe, ["--library", library, "--settings", join(temp, "settings.json"), "--test-server", testServer], {
-    env: {
-      ...process.env,
-      STUDIO_TEST_PICK: pickFile,
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
-      WEBVIEW2_USER_DATA_FOLDER: join(temp, "webview"),
-    },
+  const pick = (...paths) => writeFileSync(pickFile, paths.join("\n"));
+  const args = ["--library", library, "--settings", join(temp, "settings.json"), "--test-server", testServer];
+  const env = { STUDIO_TEST_PICK: pickFile, WEBVIEW2_USER_DATA_FOLDER: join(temp, "webview") };
+  await launch(port, exe, args, env, (tools) => body({ ...tools, exe, library, temp, pick }));
+  await discard(temp);
+  finish();
+}
+
+/** 확인한 것 가운데 하나라도 틀렸으면 실패로 끝낸다. */
+export const finish = () => process.exit(failed ? 1 : 0);
+
+/** WebView2 프로세스가 앱보다 조금 늦게 파일을 놓으므로 지울 수 있을 때까지 기다린다. */
+export async function discard(temp) {
+  for (let i = 0; i < 20; i++) {
+    await sleep(500);
+    try {
+      rmSync(temp, { recursive: true, force: true });
+      return;
+    } catch (e) {
+      if (i === 19) console.log(`임시 폴더를 지우지 못했습니다: ${temp} (${e.code})`);
+    }
+  }
+}
+
+/** 앱을 한 번 켜서 `body`에 다루는 함수들을 넘기고, 끝나면 닫는다. */
+export async function launch(port, exe, args, env, body) {
+  const app = spawn(exe, args, {
+    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`, ...env },
   });
   const exited = new Promise((r) => app.on("exit", r));
   try {
@@ -152,24 +173,12 @@ export async function withApp(port, body, { exe = "target/debug/asset-studio.exe
       const { data } = await send("Page.captureScreenshot", { format: "png" });
       writeFileSync(join(shots, `${name}.png`), Buffer.from(data, "base64"));
     };
-    const pick = (...paths) => writeFileSync(pickFile, paths.join("\n"));
-    await body({ app, exe, exited, library, temp, send, run, shot, pick, problems });
+    await body({ app, exited, send, run, shot, problems });
     socket.close();
   } catch (e) {
     check("실행", false, String(e));
   } finally {
     if (app.exitCode === null) app.kill();
     await exited;
-    // WebView2 프로세스가 앱보다 조금 늦게 파일을 놓는다.
-    for (let i = 0; i < 20; i++) {
-      await sleep(500);
-      try {
-        rmSync(temp, { recursive: true, force: true });
-        break;
-      } catch (e) {
-        if (i === 19) console.log(`임시 폴더를 지우지 못했습니다: ${temp} (${e.code})`);
-      }
-    }
   }
-  process.exit(failed ? 1 : 0);
 }

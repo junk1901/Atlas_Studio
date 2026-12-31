@@ -16,6 +16,12 @@ use crate::{matte, scheduler::Amounts};
 
 const MAX_MEMORY_GB: u32 = 256;
 
+/// 앱 데이터 폴더 `data`의 안인지 본다. 앱을 지우면서 설정도 지우면 그 안의 것이 모두 사라진다.
+pub fn lost_on_uninstall(folder: &Path, data: &Path) -> bool {
+    let lower = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+    !data.as_os_str().is_empty() && lower(folder).starts_with(lower(data))
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -117,6 +123,7 @@ impl Settings {
     pub fn view(&self, models: &Path, library: Option<&Path>) -> SettingsView {
         let usual = Amounts::limits();
         SettingsView {
+            version: env!("CARGO_PKG_VERSION").into(),
             limits: self.limits.clone(),
             usual: ResourceLimits {
                 threads: Some(usual.threads),
@@ -137,6 +144,24 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tc_m01_04_app_data_is_not_a_place_to_keep_assets() {
+        let data = Path::new(r"C:\Users\나\AppData\Local\io.github.앱");
+        for lost in [
+            r"C:\Users\나\AppData\Local\io.github.앱",
+            r"c:\users\나\appdata\local\IO.GitHub.앱\에셋",
+        ] {
+            assert!(lost_on_uninstall(Path::new(lost), data), "{lost}");
+        }
+        for kept in [
+            r"C:\Users\나\AssetStudio",
+            r"C:\Users\나\AppData\Local\io.github.앱 에셋",
+        ] {
+            assert!(!lost_on_uninstall(Path::new(kept), data), "{kept}");
+        }
+        assert!(!lost_on_uninstall(Path::new(r"C:\에셋"), Path::new("")));
+    }
 
     #[test]
     fn tc_m24_03_bad_settings_are_not_saved() {

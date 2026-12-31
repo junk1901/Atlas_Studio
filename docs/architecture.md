@@ -314,7 +314,8 @@ C와 E는 모델이 생긴 뒤가 같아 `workflow::character` 하나로 구현�
 ## 9. 관측과 배포
 
 - 로그: `tracing` JSON 파일을 날짜별로 14일 보관. API 키와 서명된 주소는 기록 전에 가린다. 외부로 보내지 않는다.
-- 설치본: NSIS, 사용자 단위 설치(관리자 권한 불필요), WebView2 부트스트래퍼. MSI는 필요가 생기면 추가한다. 1단계에서 만들고 설치해 확인했다([결과](verification/phase1.md)).
+- 설치본: NSIS, 사용자 단위 설치(관리자 권한 불필요), WebView2 부트스트래퍼. MSI는 필요가 생기면 추가한다. 1단계에서 만들고 설치해 확인했다([결과](verification/phase1.md)). 새 버전은 덮어 설치하고, 이전 버전으로는 덮어쓰지 못한다. 문구와 옛 이름의 앱을 치우는 일은 `src-tauri/nsis/`에 있다. 업데이트, 제거, 재설치는 `scripts/smoke_reinstall.mjs`로 확인한다([결과](verification/phase6.md)).
+- 버전은 `Cargo.toml`의 `workspace.package.version` 하나다. 설치 파일을 새로 만들어 줄 때마다 올린다. 그래야 설치 프로그램이 새 버전인지 안다. 올리면 지난 단계의 중간 결과는 다시 쓰지 않는다.
 - 자동 업데이트와 원격 측정은 넣지 않는다.
 
 ## 10. 의도적으로 하지 않는 것

@@ -57,6 +57,7 @@ export function SettingsScreen({ notify }: Screen) {
         </Model>
       )}
       {data && <Limits data={data} notify={notify} />}
+      {data && <p className="text-soft">ATLAS STUDIO 버전 {data.version}</p>}
     </div>
   );
 }
