@@ -9,7 +9,7 @@ use crate::{
     AppError, BaseKind, Category, Decision, ExportEngine, ExportUsage, ImportOutcome, JobKind,
     JobState, License, MapEditor, MapLayerKind, ModelAttach, ModelNormalize, NodeState, PortType,
     Recipe, RenderLook, RevisionOrigin, RevisionState, Rights, RightsState, Service, ServicePlan,
-    Severity, Skeleton, SourceOrigin, StylePreset, SupportGrade, ToolKind, TurnVerdict,
+    Severity, SheetMeta, Skeleton, SourceOrigin, StylePreset, SupportGrade, ToolKind, TurnVerdict,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -749,6 +749,28 @@ pub struct PreviewInfo {
     pub width: u32,
     pub height: u32,
     pub findings: Vec<Finding>,
+}
+
+/// 겹칠 수 없는 파츠와 그 까닭.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PartProblem {
+    /// 몇 번째(0부터) 파츠인지.
+    pub layer: u32,
+    pub message: String,
+    /// 몸에는 있는데 파츠에 없는 구간의 이름.
+    pub missing: Vec<String>,
+}
+
+/// 파츠를 겹친 모습. 맞지 않는 파츠는 빼고 그린다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PartsPreview {
+    pub image: PreviewInfo,
+    pub sheet: Option<SheetMeta>,
+    pub problems: Vec<PartProblem>,
+    /// 몸과 파츠의 리비전마다 그 에셋의 이름.
+    pub names: BTreeMap<String, String>,
 }
 
 /// 이름을 붙여 저장한 작업 순서. 어느 프로젝트에서나 쓰므로 규격은 할 때 정한다.

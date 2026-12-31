@@ -38,6 +38,7 @@ import type { Motion } from "./bindings/Motion";
 import type { NineSlice } from "./bindings/NineSlice";
 import type { Order } from "./bindings/Order";
 import type { OrderPreview } from "./bindings/OrderPreview";
+import type { PartsPreview } from "./bindings/PartsPreview";
 import type { Picked } from "./bindings/Picked";
 import type { PresetRevision } from "./bindings/PresetRevision";
 import type { PreviewInfo } from "./bindings/PreviewInfo";
@@ -55,6 +56,7 @@ import type { Rights } from "./bindings/Rights";
 import type { Service } from "./bindings/Service";
 import type { ServiceInfo } from "./bindings/ServiceInfo";
 import type { SettingsView } from "./bindings/SettingsView";
+import type { SheetLayers } from "./bindings/SheetLayers";
 import type { SheetMeta } from "./bindings/SheetMeta";
 import type { SheetPack } from "./bindings/SheetPack";
 import type { SheetSplit } from "./bindings/SheetSplit";
@@ -240,6 +242,16 @@ export const ipc = {
   ) => call<string>("sheet_pack", { projectId, revisionIds, name, options }),
   sheetSplit: (projectId: string, revisionId: string, options: SheetSplit) =>
     call<string>("sheet_split", { projectId, revisionId, options }),
+  /** 파츠를 겹친 모습. 저장하지 않는다. */
+  layersPreview: (projectId: string, layers: SheetLayers) =>
+    call<PartsPreview>("layers_preview", { projectId, layers }),
+  /** 파츠를 겹쳐 새 에셋을 만든다. `assetId`를 주면 그 에셋의 새 결과로 만든다. */
+  layersMake: (
+    projectId: string,
+    name: string,
+    assetId: string | null,
+    layers: SheetLayers,
+  ) => call<string>("layers_make", { projectId, name, assetId, layers }),
   /** 늘릴 때 그대로 둘 테두리. 정한 것이 없으면 그림을 보고 짐작한다. */
   nineSliceSuggest: (revisionId: string) =>
     call<NineSlice>("nine_slice_suggest", { revisionId }),

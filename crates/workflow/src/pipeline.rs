@@ -151,6 +151,7 @@ pub fn need<'a>(lib: &Library, hash: &str, ops: impl IntoIterator<Item = &'a Op>
             | Op::SheetSplit(_)
             | Op::NineSlice(_)
             | Op::SheetUnfold(_)
+            | Op::SheetLayers(_)
             | Op::SheetAseprite(_)
             | Op::SvgRaster(_)
             | Op::BackgroundRemove(_)
