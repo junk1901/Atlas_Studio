@@ -1059,7 +1059,7 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems, library, exe
       await wait("나눈 시트 ${name}", async () => (await cmd("asset_get", { id: page.rows[0].id })).revisions.length === 2); }`;
     // 망토와 머리카락은 나누지 않는다. 몸과 크기가 같아 몸과 똑같이 나뉜다. 칼은 앞과 오른쪽만 있다.
     await run(`await press("모든 에셋"); await press("가져오기"); await press("파일 고르기"); await press("4개 가져오기"); await press("모든 에셋 보기"); await tile("짧은 칼"); ${split("기사 body", ["S", "E", "N", "W"])} ${split("짧은 칼", ["S", "E", null, null])}`);
-    await run(`await press("처음으로"); await press("모든 에셋"); for (const n of ${JSON.stringify(Object.keys(parts))}) await mark(n); await press("캐릭터 파츠로 겹치기"); await see("겹친 파츠 3개"); await see("몸에 있는 방향이나 동작이 이 그림에 없습니다")`);
+    await run(`await press("처음으로"); await press("모든 에셋"); for (const n of ["기사 body", "짧은 칼"]) await wait("새로 읽은 목록", async () => (await tile(n)).innerText.includes("확인 전")); for (const n of ${JSON.stringify(Object.keys(parts))}) await mark(n); await press("캐릭터 파츠로 겹치기"); await see("겹친 파츠 3개"); await see("몸에 있는 방향이나 동작이 이 그림에 없습니다")`);
     await shot("parts-missing");
     const first = await run(`await see("빠진 것: 뒤, 왼쪽"); await fill("캐릭터 이름", "붉은 기사"); return { names: all(".side section strong").map((s) => s.innerText), slots: all(".side section select").map((s) => s.value).filter((v) => v !== "auto"), ready: !!button("이대로 만들기") }`);
     check("TC-M11-02 빠진 방향을 늘어놓고 만들기 전에 막는다", !first.ready && first.slots.join() === "right_hand,hair,back" && first.names.join() === "짧은 칼,붉은 머리카락,초록 망토,기사 body", first);
