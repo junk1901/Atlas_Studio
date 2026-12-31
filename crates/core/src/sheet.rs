@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{AppError, ErrorCode, Result, TagDirection};
+use crate::{AppError, Direction, ErrorCode, Result, TagDirection};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
@@ -62,6 +62,14 @@ pub struct SheetTag {
     /// 이 항목이 생기기 전에 저장한 시트에는 없다.
     #[serde(default)]
     pub direction: TagDirection,
+}
+
+impl SheetTag {
+    /// `걷기_NE`처럼 방향으로 끝나는 이름을 동작과 방향으로 나눈다. 방향만 적혀 있으면 동작은 비어 있다.
+    pub fn facing(&self) -> Option<(&str, Direction)> {
+        let (action, end) = self.name.rsplit_once('_').unwrap_or(("", &self.name));
+        Some((action, end.parse().ok()?))
+    }
 }
 
 impl SheetMeta {

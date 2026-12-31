@@ -15,6 +15,7 @@ pub mod jobs;
 pub mod license;
 pub mod matte;
 pub mod model;
+pub mod parts;
 pub mod pipeline;
 pub mod reference;
 pub mod review;

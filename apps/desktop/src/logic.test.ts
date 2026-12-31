@@ -17,6 +17,7 @@ import type { Unpacked } from "./bindings/Unpacked";
 import { modelUrl } from "./ipc";
 import {
   AS_IS,
+  addParts,
   addStep,
   adjusted,
   adjustOf,
@@ -53,6 +54,7 @@ import {
   gridSize,
   guessKind,
   guessSide,
+  guessSlot,
   heightOf,
   hints,
   isSound,
@@ -78,9 +80,11 @@ import {
   type Placed,
   parseRows,
   parseTags,
+  partsOf,
   peaksOf,
   placeAll,
   placeNote,
+  placePart,
   playOrder,
   quickFit,
   READY,
@@ -1905,5 +1909,88 @@ describe("화면용 그림과 폰트", () => {
     expect(at(12, 2, 12, 4)).not.toBe(null);
     expect(at(3, 9, 5, 8)).not.toBe(null);
     expect(at(0, 0, 0, 0)).not.toBe(null);
+  });
+});
+
+describe("캐릭터 파츠", () => {
+  const row = (id: string, name: string) => ({ revision_id: id, name });
+
+  test("이름을 보고 무엇인지 짐작한다", () => {
+    const guess = (names: string[]) => names.map(guessSlot);
+    expect(guess(["hair_red", "앞머리", "머리카락 2"])).toEqual(
+      Array(3).fill("hair"),
+    );
+    expect(guess(["투구", "iron helmet", "검", "longsword"])).toEqual([
+      "hat",
+      "hat",
+      "right_hand",
+      "right_hand",
+    ]);
+    expect(guess(["방패", "cape", "얼굴 1", "머리", "갑옷", "무엇"])).toEqual([
+      "left_hand",
+      "back",
+      "face",
+      "head",
+      "clothes",
+      "clothes",
+    ]);
+  });
+
+  test("고른 그림에서 몸을 찾고 나머지를 아래에서 위로 놓는다", () => {
+    const made = addParts(null, [
+      row("h", "hat"),
+      row("b", "body_walk"),
+      row("c", "shirt"),
+      row("w", "sword"),
+      row("r", "hair"),
+    ]);
+    expect(made.body).toBe("b");
+    expect(made.layers.map((l) => l.item)).toEqual(["c", "r", "h", "w"]);
+    // 몸이라는 이름이 없으면 먼저 고른 것이 몸이다.
+    const first = addParts(null, [row("x", "기사"), row("y", "모자")]);
+    expect([first.body, first.layers.length]).toEqual(["x", 1]);
+    // 이미 몸이 있으면 바꾸지 않고, 손으로 정한 차례도 그대로 둔다.
+    const swapped = { ...made, layers: [...made.layers].reverse() };
+    const more = addParts(swapped, [row("b2", "body 2")]);
+    expect(more.body).toBe("b");
+    expect(more.layers.map((l) => l.item).filter((i) => i !== "b2")).toEqual([
+      "w",
+      "h",
+      "r",
+      "c",
+    ]);
+  });
+
+  test("종류를 바꾸면 그 종류의 자리로 옮긴다", () => {
+    const made = addParts(null, [
+      row("b", "body"),
+      row("a", "shirt"),
+      row("x", "무엇"),
+      row("h", "hair"),
+    ]);
+    expect(made.layers.map((l) => l.item)).toEqual(["a", "x", "h"]);
+    const hat = placePart(made.layers, 1, "hat");
+    expect(hat.map((l) => l.item)).toEqual(["a", "h", "x"]);
+    expect(hat[2]?.slot).toBe("hat");
+  });
+
+  test("결과의 이름과 물을 것이 맞다", () => {
+    const op = addParts(null, [row("b", "body"), row("a", "shirt")]);
+    const of = (type: string, params: unknown) =>
+      ({
+        id: "r",
+        seq: 2,
+        origin: "derived",
+        state: "in_review",
+        format: "png",
+        recipe: { nodes: [{ type, params }] },
+      }) as unknown as Revision;
+    const made = of("sheet_layers", op);
+    expect(revisionName(made)).toBe("2번 파츠 겹친 결과");
+    expect(firstAsk(made, false)).toBe("decide");
+    expect(baseOf([made], made)).toBe(made);
+    expect(partsOf(made)).toEqual(op);
+    expect(partsOf(of("sheet_split", {}))).toBeNull();
+    expect(stepAt("parts", null)).toBe("make");
   });
 });

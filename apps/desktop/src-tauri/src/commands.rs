@@ -12,7 +12,7 @@ use studio_storage::{
 };
 use studio_workflow::{
     base, character, exchange, export, handoff, jobs::JobSpec, license, matte::ModelFiles, model,
-    pipeline, review, serve, sheet, template, tiles, turntable, ui,
+    parts, pipeline, review, serve, sheet, template, tiles, turntable, ui,
 };
 use tauri::{
     AppHandle, Manager, State,
@@ -588,6 +588,38 @@ pub fn sheet_split(
     options: SheetSplit,
 ) -> Result<String> {
     let spec = JobSpec::sheet_split(&*s.library()?, &project_id, &revision_id, options)?;
+    s.jobs()?.submit(&spec)
+}
+
+/// 파츠를 겹친 모습. 저장하지 않는다.
+#[tauri::command(async)]
+pub fn layers_preview(s: S, project_id: String, layers: SheetLayers) -> Result<PartsPreview> {
+    let lib = s.library()?;
+    let (shown, problems) = parts::preview(&lib, &project_id, &layers)?;
+    let (width, height) = shown.image.dimensions();
+    Ok(PartsPreview {
+        image: PreviewInfo {
+            id: s.keep_preview(encode_png(&shown.image)?),
+            width,
+            height,
+            findings: shown.findings,
+        },
+        sheet: shown.sheet,
+        problems,
+        names: parts::names(&lib, &layers)?,
+    })
+}
+
+/// 파츠를 겹쳐 새 에셋을 만든다. `asset_id`를 주면 그 에셋의 새 결과로 만든다.
+#[tauri::command(async)]
+pub fn layers_make(
+    s: S,
+    project_id: String,
+    name: String,
+    asset_id: Option<String>,
+    layers: SheetLayers,
+) -> Result<String> {
+    let spec = JobSpec::layers(&*s.library()?, &project_id, (&name, asset_id), layers)?;
     s.jobs()?.submit(&spec)
 }
 

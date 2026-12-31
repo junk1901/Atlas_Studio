@@ -66,6 +66,8 @@ pub enum Op {
     /// 그림은 그대로 두고 프레임의 자리만 정한다.
     SheetSplit(SheetSplit),
     SheetUnfold(SheetUnfold),
+    /// 몸 그림 위에 머리카락, 옷, 장비 같은 파츠를 겹친다. 입력은 몸과 파츠다.
+    SheetLayers(SheetLayers),
     /// 그림은 그대로 두고 늘려 쓸 때 지킬 테두리만 정한다.
     NineSlice(NineSlice),
     SheetAseprite(SheetAseprite),
@@ -145,6 +147,10 @@ params! {
         width: u32, height: u32, margin: u32, spacing: u32, duration_ms: u32, rows: Vec<SheetRow>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")] #[ts(as = "Option<bool>", optional)] tiles: bool,
     }
+    /// 리비전 `body`의 그림에 `layers`를 아래에서 위로 놓는 차례대로 겹친다.
+    SheetLayers { body: String, layers: Vec<PartLayer> }
+    /// 겹칠 그림 `item`(리비전). 몸과 같은 프레임끼리 겹치고, 오른쪽과 아래로 `x`, `y`픽셀 옮긴다.
+    PartLayer { item: String, slot: PartSlot, depth: PartDepth, x: i32, y: i32 }
     /// 버튼이나 창을 늘릴 때 그대로 두는 테두리의 두께(픽셀). 그 안쪽만 늘어난다.
     NineSlice { left: u32, top: u32, right: u32, bottom: u32 }
     /// 움직이는 그림의 모든 프레임을 시트로 펼친다. 시간은 파일에 적힌 대로 쓴다.
@@ -253,6 +259,17 @@ crate::types::str_enum!(
     }
 );
 crate::types::str_enum!(
+    /// 몸에 겹치는 그림이 무엇인지. 손은 캐릭터의 오른손과 왼손이다.
+    PartSlot {
+        Clothes = "clothes", Back = "back", Head = "head", Face = "face", Hair = "hair", Hat = "hat",
+        RightHand = "right_hand", LeftHand = "left_hand",
+    }
+);
+crate::types::str_enum!(
+    /// 몸의 앞에 그릴지 뒤에 그릴지. `auto`는 방향마다 알아서 정한다.
+    PartDepth { Auto = "auto", Front = "front", Back = "back" }
+);
+crate::types::str_enum!(
     /// 파일에서 위를 향한 축. `z`는 앞이 -Y인 Blender의 방향이다.
     UpAxis { Y = "y", Z = "z" }
 );
@@ -291,6 +308,24 @@ impl ModelAttach {
             AppError::new(ErrorCode::InvalidInput)
                 .with_detail("3m까지 옮기고, 한 바퀴까지 돌리고, 1~10000% 크기로 붙일 수 있습니다")
         })
+    }
+}
+
+impl PartLayer {
+    /// `d`쪽을 볼 때 몸의 뒤에 그리는가. 방향을 모르면 앞을 본 것으로 친다.
+    pub fn behind(&self, d: Option<Direction>) -> bool {
+        // 카메라가 캐릭터의 앞이면 `ahead`가, 왼쪽이면 `left`가 1이다.
+        let (left, ahead) = d.map_or(0.0, Direction::azimuth_deg).to_radians().sin_cos();
+        // 카메라에 얼마나 가까운지. 손은 몸의 앞쪽 옆에 있다. 어느 쪽도 아니면 몸이 앞을 볼 때 앞이다.
+        let near = match (self.depth, self.slot) {
+            (PartDepth::Front, _) => return false,
+            (PartDepth::Back, _) => return true,
+            (PartDepth::Auto, PartSlot::Back) => -ahead,
+            (PartDepth::Auto, PartSlot::RightHand) => ahead * 1.01 - left,
+            (PartDepth::Auto, PartSlot::LeftHand) => ahead * 1.01 + left,
+            (PartDepth::Auto, _) => return false,
+        };
+        near < 1e-6
     }
 }
 
@@ -830,6 +865,30 @@ mod tests {
         let unknown =
             r#"{"key":"a","type":"alpha_clean","version":1,"params":{"thresh":1},"inputs":{}}"#;
         assert!(serde_json::from_str::<Node>(unknown).is_err());
+    }
+
+    #[test]
+    fn tc_m11_01_parts_go_behind_the_body_when_it_hides_them() {
+        use Direction::*;
+        let hidden = |slot, depth| {
+            let part = PartLayer {
+                item: "a".into(),
+                slot,
+                depth,
+                x: 0,
+                y: 0,
+            };
+            let turned = Direction::ALL.iter().copied().step_by(2);
+            assert_eq!(part.behind(None), part.behind(Some(S)));
+            turned.filter(|d| part.behind(Some(*d))).collect::<Vec<_>>()
+        };
+        let auto = |slot| hidden(slot, PartDepth::Auto);
+        assert_eq!(auto(PartSlot::Back), [S, SE, E, W, SW]);
+        assert_eq!(auto(PartSlot::RightHand), [NE, N, NW, W]);
+        assert_eq!(auto(PartSlot::LeftHand), [E, NE, N, NW]);
+        assert_eq!(auto(PartSlot::Clothes), []);
+        assert_eq!(hidden(PartSlot::Back, PartDepth::Front), []);
+        assert_eq!(hidden(PartSlot::Hair, PartDepth::Back).len(), 8);
     }
 
     #[test]

@@ -17,6 +17,7 @@ pub mod matte;
 pub mod mesh;
 mod mode;
 pub mod nine;
+pub mod parts;
 pub mod pixel;
 pub mod probe;
 pub mod recipe;

@@ -164,6 +164,7 @@ pub fn run_op(
         | Op::SheetSplit(_)
         | Op::NineSlice(_)
         | Op::SheetUnfold(_)
+        | Op::SheetLayers(_)
         | Op::SheetAseprite(_)
         | Op::SvgRaster(_)
         | Op::BackgroundRemove(_)

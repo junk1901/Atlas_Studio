@@ -32,6 +32,8 @@ import type { Motion } from "./bindings/Motion";
 import type { NineSlice } from "./bindings/NineSlice";
 import type { Node } from "./bindings/Node";
 import type { NodeState } from "./bindings/NodeState";
+import type { PartLayer } from "./bindings/PartLayer";
+import type { PartSlot } from "./bindings/PartSlot";
 import type { Permission } from "./bindings/Permission";
 import type { PixelResize } from "./bindings/PixelResize";
 import type { Received } from "./bindings/Received";
@@ -44,6 +46,7 @@ import type { RevisionState } from "./bindings/RevisionState";
 import type { RightsState } from "./bindings/RightsState";
 import type { Service } from "./bindings/Service";
 import type { ServicePlan } from "./bindings/ServicePlan";
+import type { SheetLayers } from "./bindings/SheetLayers";
 import type { SheetMeta } from "./bindings/SheetMeta";
 import type { SheetRow } from "./bindings/SheetRow";
 import type { SheetTag } from "./bindings/SheetTag";
@@ -579,6 +582,7 @@ export function revisionName(r: Revision) {
   if (r.origin === "original") return "원본";
   const node = r.recipe?.nodes[0];
   if (node?.type === "nine_slice") return `${r.seq}번 늘려 쓰는 그림`;
+  if (node?.type === "sheet_layers") return `${r.seq}번 파츠 겹친 결과`;
   if (node?.type === "reference_align") return `${r.seq}번 맞춘 그림`;
   if (node?.type === "model_motion")
     return `${r.seq}번 ${node.params.name} 결과`;
@@ -620,6 +624,70 @@ export const attachPicks = (bases: BaseMesh[], assetId: string) =>
       ? [{ assetId: b.asset_id, item: use.id, name: b.name, slot }]
       : [];
   });
+
+/** 위에 그리는 것부터 적은 파츠의 종류. */
+export const PART_SLOT: Record<PartSlot, string> = {
+  right_hand: "오른손에 든 것",
+  left_hand: "왼손에 든 것",
+  hat: "모자나 투구",
+  hair: "머리카락",
+  face: "얼굴이나 수염",
+  head: "머리",
+  clothes: "옷이나 갑옷",
+  back: "등에 멘 것",
+};
+const SLOT_WORDS: [PartSlot, RegExp][] = [
+  ["left_hand", /shield|방패|왼손/],
+  ["right_hand", /sword|axe|staff|spear|weapon|검(?![은정])|칼|도끼|지팡이|활/],
+  ["hat", /hat|helmet|hood|모자|투구/],
+  ["hair", /hair|머리카락|앞머리|뒷머리/],
+  ["face", /face|eye|beard|얼굴|눈|수염/],
+  ["back", /cape|cloak|backpack|wing|망토|가방|날개/],
+  ["head", /head|머리/],
+];
+export const guessSlot = (name: string): PartSlot =>
+  SLOT_WORDS.find(([, words]) => words.test(name.toLowerCase()))?.[0] ??
+  "clothes";
+
+/** `from`번째 파츠의 종류를 `slot`으로 바꾸고, 그 종류가 대개 놓이는 자리로 옮긴다. */
+export function placePart(
+  layers: PartLayer[],
+  from: number,
+  slot: PartSlot,
+): PartLayer[] {
+  const part = layers[from];
+  if (!part) return layers;
+  const rest = layers.toSpliced(from, 1);
+  const rank = Object.keys(PART_SLOT);
+  const above = rest.findIndex(
+    (l) => rank.indexOf(l.slot) < rank.indexOf(slot),
+  );
+  const at = above < 0 ? rest.length : above;
+  return rest.toSpliced(at, 0, { ...part, slot });
+}
+
+/** 고른 그림을 더한다. 아직 몸이 없으면 이름을 보고, 이름으로 모르면 먼저 고른 것을 몸으로 쓴다. */
+export function addParts(
+  old: SheetLayers | null,
+  rows: Pick<AssetRow, "revision_id" | "name">[],
+): SheetLayers {
+  const base = rows.find((r) => /body|base|몸/i.test(r.name)) ?? rows[0];
+  const body = old?.body || (base?.revision_id ?? "");
+  let layers = old?.layers ?? [];
+  for (const r of rows) {
+    if (!old?.body && r === base) continue;
+    const part = { item: r.revision_id, depth: "auto", x: 0, y: 0 } as const;
+    const slot = guessSlot(r.name);
+    layers = placePart([...layers, { ...part, slot }], layers.length, slot);
+  }
+  return { body, layers };
+}
+
+/** 파츠를 겹쳐 만든 결과면 그때 쓴 몸과 파츠. */
+export function partsOf(r: Revision): SheetLayers | null {
+  const node = r.recipe?.nodes[0];
+  return node?.type === "sheet_layers" ? node.params : null;
+}
 
 /** 이 결과까지 오면서 붙인 물건. */
 export function attachedTo(revisions: Revision[], right: Revision): string[] {
@@ -982,7 +1050,7 @@ export type Step = "import" | "make" | "check" | "export";
 export function stepAt(at: string, state: RevisionState | null): Step | null {
   if (at === "import" || at === "export") return at;
   if (at === "share") return "import";
-  if (at === "generate" || at === "sets" || at === "bases") return "make";
+  if (["generate", "sets", "bases", "parts"].includes(at)) return "make";
   if (at !== "asset" && at !== "library") return null;
   if (state === "draft") return "make";
   return state === "in_review" || (state && at === "asset") ? "check" : null;

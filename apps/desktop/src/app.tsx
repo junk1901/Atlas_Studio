@@ -16,6 +16,7 @@ import type { LibraryInfo } from "./bindings/LibraryInfo";
 import type { Picked } from "./bindings/Picked";
 import type { Project } from "./bindings/Project";
 import type { RevisionState } from "./bindings/RevisionState";
+import type { SheetLayers } from "./bindings/SheetLayers";
 import {
   listenToJobs,
   NO_FILTER,
@@ -42,6 +43,7 @@ import {
   stepAt,
 } from "./logic";
 import { OrderScreen, OrdersScreen } from "./order";
+import { PartsScreen } from "./parts";
 import { SetsScreen } from "./sets";
 import { SettingsScreen } from "./settings";
 import { ShareScreen } from "./share";
@@ -55,6 +57,8 @@ export type Route =
   | { at: "generate" }
   /** 같은 대상을 여러 방향에서 본 그림의 묶음. `jobId`는 지금 그림을 준비하는 작업이다. */
   | { at: "sets"; jobId?: string }
+  /** 몸에 머리카락, 옷, 장비를 겹친다. `assetId`를 주면 그 에셋의 새 결과로 만든다. */
+  | { at: "parts"; start?: SheetLayers; assetId?: string }
   /** 다른 모델의 출발점으로 쓰려고 등록한 모델. */
   | { at: "bases" }
   /** `only`를 주면 그 조건으로 새로 거른 목록을, 아니면 보던 목록을 연다. */
@@ -343,6 +347,8 @@ function Shell({ root, projects }: { root: string; projects: Project[] }) {
               )
             }
           />
+        ) : route.at === "parts" ? (
+          <PartsScreen key={project.id} {...screen} {...route} />
         ) : route.at === "order" ? (
           <OrderScreen
             key={`${project.id}${route.id}`}

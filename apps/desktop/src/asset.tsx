@@ -66,6 +66,7 @@ import {
   ORIGIN,
   openErrors,
   orderOf,
+  partsOf,
   placesOf,
   RIGHTS,
   receivedText,
@@ -598,6 +599,7 @@ function Detail(
       );
   const unlicensed = right.font !== null && row.rights !== "cleared";
   // 도트로 바꾸면 테두리가 새 그림으로 이어지지 않으므로, 만든 다음에 정하게 한다.
+  const layered = partsOf(right);
   const nine = image && row.category === "ui" && sheet === null && !preview;
   const sliced = right.recipe?.nodes[0]?.type === "nine_slice";
   const slicer = nine && (
@@ -627,7 +629,7 @@ function Detail(
         {moving && !flat ? (
           <Player
             key={right.id}
-            revisionId={right.id}
+            url={thumbUrl(right.id, "full")}
             meta={sheet}
             part={part}
             onPart={setTag}
@@ -803,6 +805,19 @@ function Detail(
             </div>
           )}
           {slicer && <div className="flex justify-end">{slicer}</div>}
+          {layered && !props.busy && (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                className="btn"
+                onClick={() =>
+                  go({ at: "parts", start: layered, assetId: detail.row.id })
+                }
+              >
+                파츠 바꾸기
+              </button>
+            </div>
+          )}
           {order && (
             <div className="flex justify-end">
               <button

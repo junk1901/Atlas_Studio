@@ -367,7 +367,7 @@ export function VectorPanel(props: {
 
 /** 프레임을 정해진 시간대로 보여 준다. 구간을 고르면 그 부분만 되풀이한다. */
 export function Player(props: {
-  revisionId: string;
+  url: string;
   meta: SheetMeta;
   /** 보여 줄 구간의 차례. "all"이면 처음부터 끝까지다. */
   part: string;
@@ -375,7 +375,7 @@ export function Player(props: {
   /** 위쪽에 함께 두는 단추. */
   children: ReactNode;
 }) {
-  const { revisionId, meta, part } = props;
+  const { url, meta, part } = props;
   const canvas = useRef<HTMLCanvasElement>(null);
   const whole = useRef<HTMLElement>(null);
   const [pane, room] = useSize<HTMLDivElement>();
@@ -402,8 +402,8 @@ export function Player(props: {
   useEffect(() => {
     const img = new Image();
     img.onload = () => setImage(img);
-    img.src = thumbUrl(revisionId, "full");
-  }, [revisionId]);
+    img.src = url;
+  }, [url]);
   useEffect(() => {
     if (!playing || !frame) return;
     const timer = setTimeout(

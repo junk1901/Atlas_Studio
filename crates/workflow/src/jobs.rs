@@ -18,7 +18,7 @@ use studio_core::{
     AppError, BodyShape, Cancel, Canvas, Category, Clip, ErrorCode, ExportRequest, GenerateRequest,
     ImportOptions, Job, JobEvent, JobItem, JobKind, JobOutput, JobState, ModelAttach,
     ModelNormalize, NineSlice, NodeState, Projection, Recipe, RenderChoice, RenderClip, RenderLook,
-    Result, Revision, SheetPack, SheetSplit, SoundEdit, ToolInfo, TurnPick, new_id,
+    Result, Revision, SheetLayers, SheetPack, SheetSplit, SoundEdit, ToolInfo, TurnPick, new_id,
 };
 use studio_processing::{Limits, RgbaImage, image_memory};
 use studio_storage::{Library, asset, job, paid, preset, project, revision};
@@ -31,7 +31,7 @@ use crate::{
     graph::{self, Graph, PixelNodes},
     import::{self, import_file},
     matte::{self, ModelFiles},
-    pipeline, reference,
+    parts, pipeline, reference,
     scheduler::{Amounts, Context, Ended, Scheduler, Turn, Turns},
     sheet, sound,
     template::Template,
@@ -74,6 +74,15 @@ pub enum JobSpec {
         project_id: String,
         input: PipelineInput,
         options: SheetSplit,
+    },
+    /// 몸에 파츠를 겹친다. `inputs`는 몸과 파츠다.
+    Layers {
+        project_id: String,
+        name: String,
+        /// 전에 겹쳐 만든 에셋을 고치는 것이면 그 에셋.
+        asset_id: Option<String>,
+        inputs: Vec<PipelineInput>,
+        op: SheetLayers,
     },
     NineSlice {
         project_id: String,
@@ -352,6 +361,32 @@ impl JobSpec {
             name: name.trim().to_owned(),
             inputs: named(lib, revision_ids)?,
             options,
+        })
+    }
+
+    /// 몸에 파츠를 겹치는 작업. `asset_id`를 주면 그 에셋을 고치고 이름은 그대로 둔다.
+    pub fn layers(
+        lib: &Library,
+        project_id: &str,
+        (name, asset_id): (&str, Option<String>),
+        op: SheetLayers,
+    ) -> Result<Self> {
+        let name = match &asset_id {
+            Some(id) => parts::name_of(lib, project_id, id)?,
+            None => name.trim().to_owned(),
+        };
+        if op.layers.is_empty() || name.is_empty() {
+            return Err(AppError::new(ErrorCode::InvalidInput)
+                .with_detail("캐릭터의 이름과 겹칠 파츠가 필요합니다"));
+        }
+        let mut ids = vec![op.body.clone()];
+        ids.extend(op.layers.iter().map(|l| l.item.clone()));
+        Ok(Self::Layers {
+            project_id: project_id.to_owned(),
+            name,
+            asset_id,
+            inputs: named(lib, &ids)?,
+            op,
         })
     }
 
@@ -728,6 +763,7 @@ impl JobSpec {
             | Self::Graph { .. }
             | Self::SheetPack { .. }
             | Self::SheetSplit { .. }
+            | Self::Layers { .. }
             | Self::NineSlice { .. }
             | Self::SheetUnfold { .. }
             | Self::SheetAseprite { .. }
@@ -762,6 +798,7 @@ impl JobSpec {
             | Self::Graph { project_id, .. }
             | Self::SheetPack { project_id, .. }
             | Self::SheetSplit { project_id, .. }
+            | Self::Layers { project_id, .. }
             | Self::NineSlice { project_id, .. }
             | Self::SheetUnfold { project_id, .. }
             | Self::SheetAseprite { project_id, .. }
@@ -798,7 +835,9 @@ impl JobSpec {
             Self::Download { depth, .. } => remote(*depth).map(|f| f.name.to_owned()).into(),
             Self::Export { request, .. } => vec![request.target_dir.clone()],
             Self::Generate { request, .. } => vec![generate::title(&request.prompt, "생성한 그림")],
-            Self::SheetPack { name, .. } | Self::Align { name, .. } => vec![name.clone()],
+            Self::SheetPack { name, .. } | Self::Layers { name, .. } | Self::Align { name, .. } => {
+                vec![name.clone()]
+            }
             Self::SheetSplit { input, .. }
             | Self::NineSlice { input, .. }
             | Self::SheetUnfold { input, .. }
@@ -840,7 +879,9 @@ impl JobSpec {
                     need.memory += sheet::unpack_need(lib, &r.id);
                     need
                 }),
-            Self::SheetPack { inputs, .. } => sheet::need(lib, inputs),
+            Self::SheetPack { inputs, .. } | Self::Layers { inputs, .. } => {
+                sheet::need(lib, inputs)
+            }
             Self::SheetSplit { input, .. } | Self::NineSlice { input, .. } => {
                 sheet::need(lib, std::slice::from_ref(input))
             }
@@ -967,6 +1008,13 @@ impl JobSpec {
                 input,
                 options,
             } => sheet::split(lib, project_id, &input.revision_id, options, item).map(drop),
+            Self::Layers {
+                project_id,
+                name,
+                asset_id,
+                op,
+                ..
+            } => parts::run(lib, project_id, (name, asset_id.as_deref()), op, item).map(drop),
             Self::NineSlice {
                 project_id,
                 input,

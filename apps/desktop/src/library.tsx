@@ -20,6 +20,7 @@ import { NO_FILTER, useAction, useAssetPages } from "./data";
 import { checkAll } from "./home";
 import { ipc } from "./ipc";
 import {
+  addParts,
   CATEGORY,
   deletedText,
   isImage,
@@ -213,6 +214,13 @@ export function LibraryScreen(
             <button
               type="button"
               className="btn"
+              onClick={() => go({ at: "parts" })}
+            >
+              캐릭터 파츠
+            </button>
+            <button
+              type="button"
+              className="btn"
               onClick={() => go({ at: "bases" })}
             >
               기본 모델
@@ -322,6 +330,21 @@ export function LibraryScreen(
             onClick={() => setDialog("set")}
           >
             방향별로 묶기
+          </button>
+          <button
+            type="button"
+            className="btn"
+            disabled={busy || images.length < 2}
+            onClick={() => {
+              clear();
+              // 목록은 최신순이므로 고른 순서가 아니라 이름순으로 놓는다.
+              const rows = images.toSorted((a, b) =>
+                a.name.localeCompare(b.name, "ko", { numeric: true }),
+              );
+              go({ at: "parts", start: addParts(null, rows) });
+            }}
+          >
+            캐릭터 파츠로 겹치기
           </button>
           {sounds.length > 0 && (
             <button

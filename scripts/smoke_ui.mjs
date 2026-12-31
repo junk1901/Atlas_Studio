@@ -1038,6 +1038,51 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
     const sent = readdirSync(join(game, "audio")).sort();
     check("TC-M16-02 반복할 소리는 Godot 설정과 함께 나간다", sent.join() === "바람 소리.ogg,바람 소리.ogg.import", sent);
   }
+  // 캐릭터 파츠 (T5-01). 몸에 망토, 머리카락, 칼을 겹치고, 방향이 빠진 파츠를 막고, 만든 뒤에 파츠를 바꾼다.
+  {
+    // 한 칸이 32픽셀이고 앞, 오른쪽, 뒤, 왼쪽을 네 장씩 그린 시트. 걷는 동안 한 픽셀씩 오르내린다.
+    const doll = (color, boxes) => png(128, (x, y) => {
+      const [cx, cy] = [x % 32, (y % 32) - (Math.floor(x / 32) % 2)];
+      return boxes[Math.floor(y / 32)]?.some(([l, t, r, b]) => cx >= l && cx < r && cy >= t && cy < b) ? color : [0, 0, 0, 0];
+    });
+    const parts = {
+      "기사 body": doll([224, 172, 132, 255], Array(4).fill([[11, 5, 21, 14], [10, 14, 22, 24], [11, 24, 15, 30], [17, 24, 21, 30]])),
+      "초록 망토": doll([46, 140, 87, 255], [[[8, 14, 24, 27]], [[7, 14, 15, 27]], [[8, 14, 24, 27]], [[17, 14, 25, 27]]]),
+      "붉은 머리카락": doll([178, 58, 46, 255], [[[10, 3, 22, 8]], [[10, 3, 18, 12]], [[10, 3, 22, 13]], [[14, 3, 22, 12]]]),
+      "짧은 칼": doll([190, 200, 215, 255], [[[7, 12, 9, 26]], [[20, 12, 22, 26]]]),
+    };
+    const files = Object.entries(parts).map(([n, bytes]) => { const path = join(temp, `${n}.png`); writeFileSync(path, bytes); return path; });
+    pick(...files);
+    const split = (name, ways) => `{ const project = (await cmd("project_list")).find((p) => p.name === document.querySelector('[aria-label="프로젝트"]').selectedOptions[0].text).id;
+      const page = await cmd("asset_list", { filter: { project_id: project, category: null, rights: null, state: null, text: "${name}" }, after: null });
+      await cmd("sheet_split", { projectId: project, revisionId: page.rows[0].revision_id, options: { width: 32, height: 32, margin: 0, spacing: 0, duration_ms: 120, rows: ${JSON.stringify(ways)}.map((direction) => ({ action: "걷기", direction, frames: null })) } });
+      await wait("나눈 시트 ${name}", async () => (await cmd("asset_get", { id: page.rows[0].id })).revisions.length === 2); }`;
+    // 망토와 머리카락은 나누지 않는다. 몸과 크기가 같아 몸과 똑같이 나뉜다. 칼은 앞과 오른쪽만 있다.
+    await run(`await press("모든 에셋"); await press("가져오기"); await press("파일 고르기"); await press("4개 가져오기"); await press("모든 에셋 보기"); await tile("짧은 칼"); ${split("기사 body", ["S", "E", "N", "W"])} ${split("짧은 칼", ["S", "E", null, null])}`);
+    await run(`await press("처음으로"); await press("모든 에셋"); for (const n of ${JSON.stringify(Object.keys(parts))}) await mark(n); await press("캐릭터 파츠로 겹치기"); await see("겹친 파츠 3개"); await see("몸에 있는 방향이나 동작이 이 그림에 없습니다")`);
+    await shot("parts-missing");
+    const first = await run(`await see("빠진 것: 뒤, 왼쪽"); await fill("캐릭터 이름", "붉은 기사"); return { names: all(".side section strong").map((s) => s.innerText), slots: all(".side section select").map((s) => s.value).filter((v) => v !== "auto"), ready: !!button("이대로 만들기") }`);
+    check("TC-M11-02 빠진 방향을 늘어놓고 만들기 전에 막는다", !first.ready && first.slots.join() === "right_hand,hair,back" && first.names.join() === "짧은 칼,붉은 머리카락,초록 망토,기사 body", first);
+    // `way` 쪽의 첫 프레임에서 몸통, 머리, 망토 자리의 색을 화면을 찍어 읽는다. 멈춘 채로 부른다.
+    const dots = async (way) => {
+      const box = await run(`await fill("구간", "${way}"); await new Promise((r) => setTimeout(r, 400)); const { x, y, width, height } = document.querySelector("canvas[aria-label]").getBoundingClientRect(); return { x, y, width, height }`);
+      const { data } = await send("Page.captureScreenshot", { format: "png", clip: { ...box, scale: 1 } });
+      return run(`const im = await createImageBitmap(new Blob([Uint8Array.from(atob("${data}"), (c) => c.charCodeAt(0))])); const c = Object.assign(document.createElement("canvas"), { width: im.width, height: im.height }).getContext("2d"); c.drawImage(im, 0, 0);
+        return [[16, 18], [16, 6], [8, 20]].map(([x, y]) => { const [r, g, b] = c.getImageData(Math.round((x + 0.5) * im.width / 32), Math.round((y + 0.5) * im.height / 32), 1, 1).data; return r > 200 ? "몸" : r > 130 ? "머리카락" : g > 100 ? "망토" : "없음"; }).join()`);
+    };
+    await run(`(await wait("빼기", () => button("짧은 칼 빼기"))).click(); await wait("만들 수 있음", () => button("이대로 만들기")); await press("멈춤")`);
+    const seen = [await dots("앞"), await dots("뒤")];
+    await shot("parts");
+    check("TC-M11-01 앞을 보면 망토가 몸 뒤에, 뒤를 보면 몸 앞에 있다", seen.join("|") === "몸,머리카락,망토|망토,머리카락,망토", seen);
+    await run(`await press("이대로 만들기"); await see("캐릭터를 만들었습니다"); await heading("붉은 기사"); await see("이 그림을 쓸까요?")`);
+    await shot("parts-made");
+    await run(`await press("파츠 바꾸기"); await see("겹친 파츠 2개"); if (all("label").some((l) => l.innerText.includes("캐릭터 이름"))) throw new Error("이름을 다시 묻는다"); all("details", await wait("망토", () => document.querySelector('[aria-label="초록 망토"]'))).forEach((d) => { d.open = true; d.querySelector("select").setAttribute("aria-label", "망토의 앞뒤"); }); await fill("망토의 앞뒤", "늘 몸 뒤에"); await new Promise((r) => setTimeout(r, 300)); await wait("만들 수 있음", () => button("이대로 만들기")); await press("멈춤")`);
+    const again = await dots("뒤");
+    await shot("parts-change");
+    await run(`await press("이대로 만들기"); await see("파츠를 바꿨습니다"); await heading("붉은 기사"); await see("2번 파츠 겹친 결과")`);
+    await shot("parts-again");
+    check("TC-M11-01 만든 뒤에도 파츠를 바꿔 새 결과를 만든다", again === "몸,머리카락,망토", again);
+  }
   const unknown = problems.filter((p) => p !== known);
   check("화면 오류와 막힌 요청이 없다", unknown.length === 0, unknown);
 }, { testServer: `http://127.0.0.1:${fake.address().port}` });
