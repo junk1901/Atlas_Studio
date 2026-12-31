@@ -200,7 +200,7 @@
             "additionalProperties": false,
             "required": ["path", "sha256"],
             "properties": {
-              "path": { "type": "string", "pattern": "\\.(tscn|tres|tsx|ldtk|meta|prefab|controller|import)$" },
+              "path": { "type": "string", "pattern": "\\.(tscn|tres|tsx|ldtk|meta|prefab|controller|mat|import)$" },
               "sha256": { "$ref": "#/$defs/hash" }
             }
           }
@@ -301,6 +301,15 @@
                   "to": { "type": "integer", "minimum": 0 },
                   "direction": { "enum": ["forward", "reverse", "pingpong", "pingpong_reverse"] }
                 }
+              }
+            },
+            "effect": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["blend", "loop"],
+              "properties": {
+                "blend": { "enum": ["normal", "add"] },
+                "loop": { "type": "boolean" }
               }
             }
           }

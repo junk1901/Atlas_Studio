@@ -163,6 +163,7 @@ pub fn run_op(
         Op::SheetPack(_)
         | Op::SheetSplit(_)
         | Op::NineSlice(_)
+        | Op::SheetEffect(_)
         | Op::SheetUnfold(_)
         | Op::SheetLayers(_)
         | Op::SheetAseprite(_)

@@ -205,7 +205,16 @@ fn write_scene(out: &mut String, sprite: &Sprite<'_>) -> std::fmt::Result {
         Some(_) => "AnimatedSprite2D",
         None => "Sprite2D",
     };
+    if sprite.glows() {
+        writeln!(
+            out,
+            "\n[sub_resource type=\"CanvasItemMaterial\" id=\"glow\"]\nblend_mode = 1"
+        )?;
+    }
     writeln!(out, "\n[node name={} type=\"{kind}\"]", node(sprite))?;
+    if sprite.glows() {
+        writeln!(out, "material = SubResource(\"glow\")")?;
+    }
     if sprite.side <= PIXEL_ART {
         writeln!(out, "texture_filter = 1")?;
     }
@@ -265,6 +274,7 @@ mod tests {
             schema_version: 1,
             frames: vec![frame(0, 80), frame(10, 160), frame(20, 0)],
             tags: vec![tag("걷기/\"S\"", 0, 1), tag("", 2, 2), tag("default", 2, 2)],
+            effect: None,
         };
         let made = |meta: &SheetMeta| {
             scene(&Sprite {

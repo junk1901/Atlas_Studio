@@ -92,7 +92,7 @@ str_enum!(RevisionState {
 });
 str_enum!(
     /// 앱이 부를 수 있는 외부 프로그램.
-    ToolKind { Aseprite = "aseprite", Ffmpeg = "ffmpeg", Blender = "blender" }
+    ToolKind { Aseprite = "aseprite", Ffmpeg = "ffmpeg", Blender = "blender", Effekseer = "effekseer" }
 );
 str_enum!(JobKind {
     Import = "import", Pipeline = "pipeline", Export = "export", Maintenance = "maintenance",
@@ -136,6 +136,15 @@ str_enum!(ImportOutcome {
 str_enum!(
     /// `binary`는 투명·불투명 두 단계로, `keep`은 임계값 이상의 투명도를 그대로 둔다.
     AlphaMode { Binary = "binary", Keep = "keep" }
+);
+str_enum!(
+    /// 반투명한 곳의 색을 적는 방식. `premultiplied`는 색에 투명도를 미리 곱해 둔 것이라, 그대로 쓰면 가장자리가
+    /// 어둡다. 앱은 언제나 `straight`로 보관한다.
+    PictureAlpha { Straight = "straight", Premultiplied = "premultiplied" }
+);
+str_enum!(
+    /// 게임 화면에 겹치는 방법. `add`는 뒤의 색에 더해 빛나게 하고, 검은색은 보이지 않는다.
+    BlendMode { Normal = "normal", Add = "add" }
 );
 str_enum!(
     /// 상업용은 모든 입력의 권리가 확인되어야 내보낼 수 있다.

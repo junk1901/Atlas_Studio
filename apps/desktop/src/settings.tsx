@@ -25,6 +25,10 @@ const TOOL: Record<ToolKind, { name: string; use: string }> = {
     name: "Blender",
     use: "FBX, OBJ, glTF 모델을 GLB로 바꿉니다. 시험한 5.2 LTS만 씁니다. 앱에 들어 있지 않으므로 따로 설치해야 합니다. 없어도 모델을 보고 검사하고 GLB를 맞출 수 있습니다.",
   },
+  effekseer: {
+    name: "Effekseer",
+    use: "이펙트 파일(.efkefc)을 열어 고칩니다. 설치하는 프로그램이 아니라서 자동으로 찾지 못합니다. 압축을 푼 폴더의 Tool 안에 있는 Effekseer.exe를 골라 주세요. 없어도 원본은 보관합니다.",
+  },
 };
 
 export function SettingsScreen({ notify }: Screen) {

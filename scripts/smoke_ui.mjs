@@ -4,7 +4,7 @@
 //           cargo build -p asset-studio --features tauri/custom-protocol
 // STUDIO_SHOTS에 폴더를 주면 화면 사진을 남긴다.
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { basename, join } from "node:path";
 import { check, png, sleep, withApp } from "./app_driver.mjs";
@@ -1082,6 +1082,56 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
     await run(`await press("이대로 만들기"); await see("파츠를 바꿨습니다"); await heading("붉은 기사"); await see("2번 파츠 겹친 결과")`);
     await shot("parts-again");
     check("TC-M11-01 만든 뒤에도 파츠를 바꿔 새 결과를 만든다", again === "몸,머리카락,망토", again);
+  }
+  // 이펙트 (T5-04). 알파를 곱해 둔 시트를 바르게 되돌리고, 겹치는 방법과 되풀이를 정한다. Effekseer 파일은 사본을 열어 고친다.
+  {
+    // 한 칸이 32픽셀인 둥근 불꽃 네 장. 색에 투명도를 미리 곱해 두어, 그대로 쓰면 가장자리가 거뭇하다.
+    const fire = join(temp, "폭발.png");
+    writeFileSync(fire, png(64, (x, y) => {
+      const size = 8 + 2 * (Math.floor(x / 32) + 2 * Math.floor(y / 32));
+      const a = Math.max(0, Math.round(255 * (1 - Math.hypot(x % 32 - 15.5, y % 32 - 15.5) / size)));
+      return [a, Math.round(a * 0.6), Math.round(a * 0.2), a];
+    }));
+    pick(fire);
+    await run(`await press("모든 에셋"); await press("가져오기"); await press("파일 고르기"); await fill("분류", "이펙트"); await press("1개 가져오기"); await heading("폭발");
+      const project = (await cmd("project_list")).find((p) => p.name === document.querySelector('[aria-label="프로젝트"]').selectedOptions[0].text).id;
+      const { rows } = await cmd("asset_list", { filter: { project_id: project, category: "vfx", rights: null, state: null, text: "폭발" }, after: null });
+      await cmd("sheet_split", { projectId: project, revisionId: rows[0].revision_id, options: { width: 32, height: 32, margin: 0, spacing: 0, duration_ms: 100, rows: [] } });
+      await wait("나눈 이펙트", async () => (await cmd("asset_get", { id: rows[0].id })).revisions.length === 2);
+      await press("처음으로"); await press("모든 에셋"); await openTile("폭발"); await see("이 그림을 쓸까요?"); await press("이펙트로 맞추기"); await see("어느 쪽이 맞아 보이나요?")`);
+    const asked = await run(`return { ready: !!button("이대로 정하기"), picked: all('input[name="alpha"]').filter((i) => i.checked).length }`);
+    check("TC-M15-01 색을 적은 방식을 알 수 없으면 고를 때까지 정하지 않는다", !asked.ready && asked.picked === 0, asked);
+    await run(`all('input[name="alpha"]')[1].click(); await fill("겹치는 방법", "빛나게 (불꽃, 번개, 마법)"); await fill("한 장을 보여 줄 시간(밀리초)", "60")`);
+    await shot("effect");
+    const made = await run(`await press("이대로 정하기"); await see("빛나게 겹치고 한 번만 보여 줍니다."); await see("3번 이펙트"); await wait("마지막에서 멈춤", () => button("재생"));
+      return getComputedStyle(document.querySelector("canvas[aria-label]")).mixBlendMode`);
+    await shot("effect-made");
+    check("TC-M15-01 빛나게 겹쳐 한 번만 보여 준다", made === "plus-lighter", made);
+    const again = await run(`await press("이펙트 고치기"); await see("어느 쪽이 맞아 보이나요?"); const old = [all('input[name="alpha"]')[1].checked, (await control("되풀이")).value, (await control("한 장을 보여 줄 시간(밀리초)")).value];
+      await fill("되풀이", "계속 (횃불, 오라)"); await press("이대로 정하기"); await see("빛나게 겹치고 계속 되풀이합니다."); return old`);
+    check("TC-M15-01 앞에서 정한 것을 기억한다", again.join() === "true,once,60", again);
+
+    // 창을 띄우는 진짜 프로그램 대신, 받은 파일 끝에 덩어리를 붙여 저장하는 시험용 프로그램을 쓴다.
+    const tool = join(temp, "Effekseer", "Tool");
+    mkdirSync(join(tool, "bin"), { recursive: true });
+    writeFileSync(join(tool, "Effekseer.exe"), Buffer.concat([Buffer.from("MZ"), Buffer.from("ProductName\0\0Effekseer\0\0ProductVersion\0" + "1.80.8\0", "utf16le")]));
+    copyFileSync("target/debug/examples/fake_tool.exe", join(tool, "bin", "Effekseer.exe"));
+    const number = (n) => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b; };
+    const link = Buffer.from("별.png\0", "utf16le");
+    const info = Buffer.concat([number(1800), number(1), number(0), number(1), number(link.length / 2), link]);
+    const spark = join(temp, "불꽃.efkefc");
+    writeFileSync(spark, Buffer.concat([Buffer.from("EFKE\0\0\0\0INFO"), number(info.length), info]));
+    writeFileSync(join(temp, "별.png"), png(8, () => [255, 220, 90, 255]));
+    pick(spark, join(temp, "별.png"));
+    await run(`await press("모든 에셋"); await press("가져오기"); await press("파일 고르기"); await press("1개 가져오기"); await heading("불꽃"); await see("Effekseer로 고칠까요?"); await see("설정에서 골라 주세요")`);
+    await shot("effekseer-none");
+    pick(join(tool, "Effekseer.exe"));
+    await run(`await press("설정 열기"); await press("Effekseer 고르기"); await see("버전 1.80.8"); await press("모든 에셋"); await openTile("불꽃"); await press("Effekseer로 열기"); await see("저장한 내용이 있습니다. 가져올까요?")`);
+    await shot("effekseer-saved");
+    await run(`await press("고치기 끝내기"); await see("가져오지 않고 끝낼까요?"); await press("닫기"); await press("저장한 것 가져오기"); await see("2번 고친 파일"); await see("Effekseer에서 고치는 중입니다")`);
+    await shot("effekseer-taken");
+    const files = await run(`const { rows } = await cmd("asset_list", { filter: { project_id: null, category: "vfx", rights: null, state: null, text: "불꽃" }, after: null }); const { revisions } = await cmd("asset_get", { id: rows[0].id }); await press("고치기 끝내기"); await see("Effekseer로 고칠까요?"); return { how: revisions.map((r) => r.origin), left: await cmd("edit_state", { assetId: rows[0].id }) }`);
+    check("TC-M15-02 저장한 것을 새 결과로 가져오고 원본은 남긴다", files.how.join() === "external_edit,original" && files.left === null, files);
   }
   const unknown = problems.filter((p) => p !== known);
   check("화면 오류와 막힌 요청이 없다", unknown.length === 0, unknown);

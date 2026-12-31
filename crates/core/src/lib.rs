@@ -20,10 +20,10 @@ pub use recipe::{
     BackgroundCut, BackgroundRemove, BodyMake, BodyShape, ModelAttach, ModelAttached, ModelDrift,
     ModelMotion, ModelNormalize, ModelReduce, ModelReduced, ModelRender, ModelRetopo, ModelTexture,
     ModelTextured, ModelUnwrap, ModelUnwrapped, NineSlice, OggEncode, PartDepth, PartLayer,
-    PartSlot, Recipe, ReferenceAlign, RenderClip, RenderLook, SheetAseprite, SheetLayers,
-    SheetPack, SheetRow, SheetSplit, SheetUnfold, SoundEdit, SvgRaster,
+    PartSlot, Recipe, ReferenceAlign, RenderClip, RenderLook, SheetAseprite, SheetEffect,
+    SheetLayers, SheetPack, SheetRow, SheetSplit, SheetUnfold, SoundEdit, SvgRaster,
 };
-pub use sheet::{Rect, SheetFrame, SheetMeta, SheetTag};
+pub use sheet::{EffectMeta, Rect, SheetFrame, SheetMeta, SheetTag};
 pub use types::*;
 
 /// 시간순으로 정렬되는 새 ID(UUID v7).

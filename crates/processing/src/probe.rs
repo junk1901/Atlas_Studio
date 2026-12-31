@@ -39,6 +39,7 @@ fn signature(b: &[u8]) -> Option<(&'static str, MediaKind)> {
         _ if at(0, b"DDS ") => ("dds", Image),
         _ if at(0, b"\xABKTX 20\xBB") => ("ktx2", Image),
         _ if at(0, b"\x76\x2F\x31\x01") => ("exr", Image),
+        _ if at(0, b"EFKE") => ("efkefc", Other),
         _ if at(0, b"glTF") => ("glb", Model),
         _ if at(0, b"Kaydara FBX Binary") || at(0, b"; FBX ") => ("fbx", Model),
         _ if at(0, b"BLENDER") => ("blend", Model),
@@ -211,6 +212,10 @@ pub fn probe(bytes: &[u8], name: &str, limits: &Limits) -> Probe {
             }
             Err(e) => p.error = Some(e),
         }
+        return p;
+    }
+    // 모양은 Effekseer에서 본다.
+    if p.format == "efkefc" && found.is_some() {
         return p;
     }
     // 정보는 읽지 못하지만 Blender로 GLB를 만들 수 있다.

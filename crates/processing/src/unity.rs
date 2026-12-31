@@ -14,11 +14,14 @@ use crate::engine::{PIXEL_ART, Sprite, animations, shown_ms};
 pub const PICTURE: &str = ".png.meta";
 /// 여러 장인 그림에 더하는 파일들.
 pub const SHEET: [&str; 4] = [".controller", ".controller.meta", ".prefab", ".prefab.meta"];
+/// 뒤의 색에 더해 빛나는 이펙트면 더하는 파일들.
+pub const GLOW: [&str; 2] = [".mat", ".mat.meta"];
 /// Unity가 한 그림에 받는 가장 큰 크기. 이보다 작게 두면 큰 시트가 줄어든다.
 const MAX_SIDE: u32 = 16384;
 /// Unity가 물체와 하위 에셋에 붙이는 번호.
 const CONTROLLER: u64 = 9_100_000;
 const MACHINE: u64 = 110_700_000;
+const MATERIAL: u64 = 2_100_000;
 const HEAD: &str = "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n";
 
 const fn sprite_id(i: usize) -> usize {
@@ -56,14 +59,14 @@ pub fn file(suffix: &str, sprite: &Sprite<'_>, (w, h): (u32, u32), seed: &str) -
         PICTURE => picture(&mut out, sprite, (w, h), seed),
         ".controller" => controller(&mut out, sprite, seed),
         ".prefab" => prefab(&mut out, sprite, seed),
-        ".controller.meta" => {
-            let main = format!("  mainObjectFileID: {CONTROLLER}\n");
-            meta(
-                &mut out,
-                "NativeFormatImporter",
-                &main,
-                &guid(seed, ".controller"),
-            )
+        ".mat" => glow(&mut out, sprite),
+        ".controller.meta" | ".mat.meta" => {
+            let (id, of) = match suffix {
+                ".mat.meta" => (MATERIAL, ".mat"),
+                _ => (CONTROLLER, ".controller"),
+            };
+            let main = format!("  mainObjectFileID: {id}\n");
+            meta(&mut out, "NativeFormatImporter", &main, &guid(seed, of))
         }
         _ => meta(&mut out, "PrefabImporter", "", &guid(seed, ".prefab")),
     };
@@ -413,10 +416,41 @@ AnimationClip:
     Ok(())
 }
 
+/// 뒤의 색에 더하는 재질. Unity에 들어 있는 셰이더(Legacy Shaders/Particles/Additive)를 쓴다. 이 셰이더는 색을 두 배로
+/// 하므로 절반을 곱해 원래 색으로 맞춘다.
+fn glow(out: &mut String, sprite: &Sprite<'_>) -> Result {
+    let base = sprite.image.strip_suffix(".png").unwrap_or(sprite.image);
+    write!(
+        out,
+        "{HEAD}--- !u!21 &{MATERIAL}
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_Name: {}
+  m_Shader: {{fileID: 200, guid: 0000000000000000f000000000000000, type: 0}}
+  m_CustomRenderQueue: -1
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs: []
+    m_Floats: []
+    m_Colors:
+    - _TintColor: {{r: 0.5, g: 0.5, b: 0.5, a: 0.5}}
+",
+        quoted(base)
+    )
+}
+
 /// 장면에 끌어다 놓는 물체. 첫 프레임을 보이고 애니메이터를 단다.
 fn prefab(out: &mut String, sprite: &Sprite<'_>, seed: &str) -> Result {
     let base = sprite.image.strip_suffix(".png").unwrap_or(sprite.image);
     let name = quoted(base);
+    let material = match sprite.glows() {
+        true => format!(
+            "{{fileID: {MATERIAL}, guid: {}, type: 2}}",
+            guid(seed, ".mat")
+        ),
+        false => "{fileID: 10754, guid: 0000000000000000f000000000000000, type: 0}".into(),
+    };
     write!(
         out,
         "{HEAD}--- !u!1 &100000
@@ -447,7 +481,7 @@ SpriteRenderer:
   m_GameObject: {{fileID: 100000}}
   m_Enabled: 1
   m_Materials:
-  - {{fileID: 10754, guid: 0000000000000000f000000000000000, type: 0}}
+  - {material}
   m_Sprite: {{fileID: {}, guid: {}, type: 3}}
   m_Color: {{r: 1, g: 1, b: 1, a: 1}}
 --- !u!95 &9500000
@@ -501,6 +535,7 @@ mod tests {
             schema_version: 1,
             frames: vec![frame(0, 80), frame(10, 120), frame(20, 0)],
             tags: vec![tag("걷기/S", 0, 1), tag("idle", 2, 2)],
+            effect: None,
         }
     }
 

@@ -39,6 +39,7 @@ import {
   dotSizes,
   drawable,
   editText,
+  effectText,
   elapsedText,
   enlarge,
   errorAt,
@@ -1909,6 +1910,18 @@ describe("화면용 그림과 폰트", () => {
     expect(at(12, 2, 12, 4)).not.toBe(null);
     expect(at(3, 9, 5, 8)).not.toBe(null);
     expect(at(0, 0, 0, 0)).not.toBe(null);
+  });
+});
+
+describe("이펙트", () => {
+  test("TC-M15-01 어떻게 보여 줄지 말로 알린다", () => {
+    expect(effectText({ effect: { blend: "add", looped: false } })).toBe(
+      "빛나게 겹치고 한 번만 보여 줍니다.",
+    );
+    expect(effectText({ effect: { blend: "normal", looped: true } })).toBe(
+      "보통으로 겹치고 계속 되풀이합니다.",
+    );
+    expect(effectText({})).toContain("정하면");
   });
 });
 

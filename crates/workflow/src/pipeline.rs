@@ -56,15 +56,15 @@ pub fn check_frames(
     preset_revision_id: &str,
 ) -> Result<Vec<Finding>> {
     let spec = lib.read(|c| preset::get(c, preset_revision_id))?.spec;
-    check_spec(lib, images, &spec, false)
+    check_spec(lib, images, &spec, None)
 }
 
-/// `gaps`면 빈 프레임을 건너뛴다. 모두 비었을 때만 알린다.
+/// `gaps`가 있으면 빈 프레임을 건너뛰고 모두 비었을 때만 알린다. 프레임을 부르는 이름이다.
 pub(crate) fn check_spec(
     lib: &Library,
     images: &[&RgbaImage],
     spec: &StylePreset,
-    gaps: bool,
+    gaps: Option<&str>,
 ) -> Result<Vec<Finding>> {
     let palette = spec
         .palette_revision_id
@@ -74,7 +74,7 @@ pub(crate) fn check_spec(
     Ok(guard(ErrorCode::Internal, || {
         let mut found: Vec<Finding> = vec![];
         let empty = |im: &RgbaImage| im.pixels().all(|p| p.0[3] == 0);
-        let skip = gaps && !images.iter().all(|im| empty(im));
+        let skip = gaps.is_some() && !images.iter().all(|im| empty(im));
         for (frame, image) in images.iter().enumerate() {
             if skip && empty(image) {
                 continue;
@@ -84,7 +84,7 @@ pub(crate) fn check_spec(
                     continue;
                 }
                 if images.len() > 1 {
-                    let what = if gaps { "타일" } else { "프레임" };
+                    let what = gaps.unwrap_or("프레임");
                     f.message = format!("{}번 {what}: {}", frame + 1, f.message);
                     // 위치는 프레임 안의 자리라 시트에서 바로 찾아갈 수 없다.
                     f.evidence = json!({ "frame": frame, "in_frame": f.evidence });
@@ -150,6 +150,7 @@ pub fn need<'a>(lib: &Library, hash: &str, ops: impl IntoIterator<Item = &'a Op>
             | Op::SheetPack(_)
             | Op::SheetSplit(_)
             | Op::NineSlice(_)
+            | Op::SheetEffect(_)
             | Op::SheetUnfold(_)
             | Op::SheetLayers(_)
             | Op::SheetAseprite(_)
@@ -226,7 +227,12 @@ pub fn preview(
                 (spec.canvas.width, spec.canvas.height) = made[0].dimensions();
                 spec.pixel_size = dot;
             }
-            check_spec(lib, &made.iter().collect::<Vec<_>>(), &spec, grid.is_some())?
+            check_spec(
+                lib,
+                &made.iter().collect::<Vec<_>>(),
+                &spec,
+                grid.map(|_| "타일"),
+            )?
         }
         None => vec![],
     };
@@ -245,7 +251,9 @@ pub fn preview(
         // 타일의 번호는 맵이 가리키는 값이라 줄을 바꾸면 안 된다.
         layout.columns = Some(grid.columns);
     }
-    let (image, meta) = atlas::pack(&frames, &meta.tags, &layout)?;
+    let effect = meta.effect;
+    let (image, mut meta) = atlas::pack(&frames, &meta.tags, &layout)?;
+    meta.effect = effect;
     Ok(Preview {
         image,
         sheet: Some(meta),

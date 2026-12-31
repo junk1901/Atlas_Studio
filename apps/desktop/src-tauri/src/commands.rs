@@ -11,8 +11,8 @@ use studio_storage::{
     asset, base as bases, license as licenses, order, preset, project, reference, revision, tag,
 };
 use studio_workflow::{
-    base, character, exchange, export, handoff, jobs::JobSpec, license, matte::ModelFiles, model,
-    parts, pipeline, review, serve, sheet, template, tiles, turntable, ui,
+    base, character, edit, exchange, export, handoff, jobs::JobSpec, license, matte::ModelFiles,
+    model, parts, pipeline, review, serve, sheet, template, tiles, turntable, ui, vfx,
 };
 use tauri::{
     AppHandle, Manager, State,
@@ -638,6 +638,54 @@ pub fn nine_slice(
 ) -> Result<String> {
     let spec = JobSpec::nine_slice(&*s.library()?, &project_id, &revision_id, slice)?;
     s.jobs()?.submit(&spec)
+}
+
+#[tauri::command(async)]
+pub fn effect_look(s: S, revision_id: String) -> Result<EffectLook> {
+    let look = vfx::look(&*s.library()?, &revision_id)?;
+    Ok(EffectLook {
+        revision_id: look.from,
+        sheet: look.sheet,
+        fixed: look.fixed.map(|im| shown(&s, &im)).transpose()?,
+        on_black: look.on_black,
+    })
+}
+
+#[tauri::command(async)]
+pub fn sheet_effect(
+    s: S,
+    project_id: String,
+    revision_id: String,
+    effect: SheetEffect,
+) -> Result<String> {
+    let spec = JobSpec::effect(&*s.library()?, &project_id, &revision_id, effect)?;
+    s.jobs()?.submit(&spec)
+}
+
+/// 이펙트의 사본을 Effekseer로 연다. 프로그램은 설정에 있는 것만 실행한다.
+#[tauri::command(async)]
+pub fn edit_start(s: S, revision_id: String) -> Result<ExternalEdit> {
+    let tool = s.settings().tool(ToolKind::Effekseer);
+    if let Some(problem) = tool.problem {
+        return Err(problem);
+    }
+    let exe = tool.path.unwrap_or_default();
+    edit::start(&*s.library()?, &revision_id, exe.as_ref())
+}
+
+#[tauri::command(async)]
+pub fn edit_state(s: S, asset_id: String) -> Result<Option<ExternalEdit>> {
+    edit::state(&*s.library()?, &asset_id)
+}
+
+#[tauri::command(async)]
+pub fn edit_take(s: S, asset_id: String) -> Result<String> {
+    edit::take(&*s.library()?, &asset_id)
+}
+
+#[tauri::command(async)]
+pub fn edit_end(s: S, asset_id: String, discard: bool) -> Result<()> {
+    edit::end(&*s.library()?, &asset_id, discard)
 }
 
 #[tauri::command(async)]

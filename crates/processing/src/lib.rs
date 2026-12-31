@@ -30,6 +30,7 @@ pub mod tiles;
 pub mod tripo;
 pub mod turntable;
 pub mod unity;
+pub mod vfx;
 
 pub use check::check_image;
 pub use contrast::contrast_memory;

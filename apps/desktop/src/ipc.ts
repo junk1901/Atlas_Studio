@@ -17,8 +17,10 @@ import type { Category } from "./bindings/Category";
 import type { CharacterPlan } from "./bindings/CharacterPlan";
 import type { Comparison } from "./bindings/Comparison";
 import type { DecisionRequest } from "./bindings/DecisionRequest";
+import type { EffectLook } from "./bindings/EffectLook";
 import type { ExportChoice } from "./bindings/ExportChoice";
 import type { ExportPlan } from "./bindings/ExportPlan";
+import type { ExternalEdit } from "./bindings/ExternalEdit";
 import type { Finding } from "./bindings/Finding";
 import type { GeneratePrice } from "./bindings/GeneratePrice";
 import type { GenerateRequest } from "./bindings/GenerateRequest";
@@ -56,6 +58,7 @@ import type { Rights } from "./bindings/Rights";
 import type { Service } from "./bindings/Service";
 import type { ServiceInfo } from "./bindings/ServiceInfo";
 import type { SettingsView } from "./bindings/SettingsView";
+import type { SheetEffect } from "./bindings/SheetEffect";
 import type { SheetLayers } from "./bindings/SheetLayers";
 import type { SheetMeta } from "./bindings/SheetMeta";
 import type { SheetPack } from "./bindings/SheetPack";
@@ -257,6 +260,21 @@ export const ipc = {
     call<NineSlice>("nine_slice_suggest", { revisionId }),
   nineSlice: (projectId: string, revisionId: string, slice: NineSlice) =>
     call<string>("nine_slice", { projectId, revisionId, slice }),
+  /** 이펙트로 정하기 전에 볼 것. 색을 적은 방식을 그림으로 알 수 없으면 고친 그림을 함께 준다. */
+  effectLook: (revisionId: string) =>
+    call<EffectLook>("effect_look", { revisionId }),
+  sheetEffect: (projectId: string, revisionId: string, effect: SheetEffect) =>
+    call<string>("sheet_effect", { projectId, revisionId, effect }),
+  /** 이펙트의 사본을 Effekseer로 연다. 고치던 것이 있으면 이어서 연다. */
+  editStart: (revisionId: string) =>
+    call<ExternalEdit>("edit_start", { revisionId }),
+  editState: (assetId: string) =>
+    call<ExternalEdit | null>("edit_state", { assetId }),
+  /** 저장한 것을 새 결과로 가져온다. */
+  editTake: (assetId: string) => call<string>("edit_take", { assetId }),
+  /** 사본을 지운다. 가져오지 않은 내용은 `discard`일 때만 버린다. */
+  editEnd: (assetId: string, discard: boolean) =>
+    call<null>("edit_end", { assetId, discard }),
   sheetUnfold: (projectId: string, revisionId: string) =>
     call<string>("sheet_unfold", { projectId, revisionId }),
   sheetAseprite: (projectId: string, revisionId: string) =>

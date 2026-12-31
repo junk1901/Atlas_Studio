@@ -18,7 +18,8 @@ use studio_core::{
     AppError, BodyShape, Cancel, Canvas, Category, Clip, ErrorCode, ExportRequest, GenerateRequest,
     ImportOptions, Job, JobEvent, JobItem, JobKind, JobOutput, JobState, ModelAttach,
     ModelNormalize, NineSlice, NodeState, Projection, Recipe, RenderChoice, RenderClip, RenderLook,
-    Result, Revision, SheetLayers, SheetPack, SheetSplit, SoundEdit, ToolInfo, TurnPick, new_id,
+    Result, Revision, SheetEffect, SheetLayers, SheetPack, SheetSplit, SoundEdit, ToolInfo,
+    TurnPick, new_id,
 };
 use studio_processing::{Limits, RgbaImage, image_memory};
 use studio_storage::{Library, asset, job, paid, preset, project, revision};
@@ -35,7 +36,7 @@ use crate::{
     scheduler::{Amounts, Context, Ended, Scheduler, Turn, Turns},
     sheet, sound,
     template::Template,
-    turntable, ui,
+    turntable, ui, vfx,
 };
 
 /// 다시 실행하는 데 필요한 모든 입력. `job.graph_json`에 저장한다.
@@ -88,6 +89,11 @@ pub enum JobSpec {
         project_id: String,
         input: PipelineInput,
         slice: NineSlice,
+    },
+    Effect {
+        project_id: String,
+        input: PipelineInput,
+        op: SheetEffect,
     },
     SheetUnfold {
         project_id: String,
@@ -414,6 +420,20 @@ impl JobSpec {
             project_id: project_id.to_owned(),
             input: named(lib, &[revision_id.to_owned()])?.remove(0),
             slice,
+        })
+    }
+
+    /// 이펙트를 보여 주는 방법을 정하는 작업.
+    pub fn effect(
+        lib: &Library,
+        project_id: &str,
+        revision_id: &str,
+        op: SheetEffect,
+    ) -> Result<Self> {
+        Ok(Self::Effect {
+            project_id: project_id.to_owned(),
+            input: named(lib, &[revision_id.to_owned()])?.remove(0),
+            op,
         })
     }
 
@@ -765,6 +785,7 @@ impl JobSpec {
             | Self::SheetSplit { .. }
             | Self::Layers { .. }
             | Self::NineSlice { .. }
+            | Self::Effect { .. }
             | Self::SheetUnfold { .. }
             | Self::SheetAseprite { .. }
             | Self::SvgRaster { .. }
@@ -800,6 +821,7 @@ impl JobSpec {
             | Self::SheetSplit { project_id, .. }
             | Self::Layers { project_id, .. }
             | Self::NineSlice { project_id, .. }
+            | Self::Effect { project_id, .. }
             | Self::SheetUnfold { project_id, .. }
             | Self::SheetAseprite { project_id, .. }
             | Self::SvgRaster { project_id, .. }
@@ -840,6 +862,7 @@ impl JobSpec {
             }
             Self::SheetSplit { input, .. }
             | Self::NineSlice { input, .. }
+            | Self::Effect { input, .. }
             | Self::SheetUnfold { input, .. }
             | Self::SheetAseprite { input, .. }
             | Self::SvgRaster { input, .. }
@@ -882,9 +905,9 @@ impl JobSpec {
             Self::SheetPack { inputs, .. } | Self::Layers { inputs, .. } => {
                 sheet::need(lib, inputs)
             }
-            Self::SheetSplit { input, .. } | Self::NineSlice { input, .. } => {
-                sheet::need(lib, std::slice::from_ref(input))
-            }
+            Self::SheetSplit { input, .. }
+            | Self::NineSlice { input, .. }
+            | Self::Effect { input, .. } => sheet::need(lib, std::slice::from_ref(input)),
             Self::SheetUnfold { .. } | Self::SheetAseprite { .. } => sheet::unfold_need(),
             Self::SvgRaster { side, .. } => Amounts::memory(image_memory((*side, *side))),
             Self::Ogg { inputs, .. } => sound::need(lib, &inputs[index].revision_id),
@@ -1020,6 +1043,11 @@ impl JobSpec {
                 input,
                 slice,
             } => ui::set(lib, project_id, &input.revision_id, slice, item).map(drop),
+            Self::Effect {
+                project_id,
+                input,
+                op,
+            } => vfx::set(lib, project_id, &input.revision_id, op, item).map(drop),
             Self::SheetUnfold { project_id, input } => {
                 sheet::unfold(lib, project_id, &input.revision_id, item).map(drop)
             }

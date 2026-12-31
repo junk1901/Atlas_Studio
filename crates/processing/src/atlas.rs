@@ -195,6 +195,7 @@ fn draw(
         schema_version: 1,
         frames: placed,
         tags: tags.to_vec(),
+        effect: None,
     };
     meta.validate(image.width(), image.height())?;
     Ok((image, meta))
@@ -349,6 +350,7 @@ pub fn split((w, h): (u32, u32), s: &SheetSplit) -> Result<SheetMeta> {
         schema_version: 1,
         frames,
         tags,
+        effect: None,
     })
 }
 
@@ -535,6 +537,7 @@ impl AseSheet {
                 .into_iter()
                 .map(tag)
                 .collect::<Result<_>>()?,
+            effect: None,
         };
         meta.validate(self.meta.size.w, self.meta.size.h)?;
         Ok(meta)

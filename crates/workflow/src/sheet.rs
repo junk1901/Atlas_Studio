@@ -186,12 +186,13 @@ pub fn pack(
     options: &SheetPack,
     item: &Item,
 ) -> Result<String> {
-    let (mut frames, mut tags) = (vec![], vec![]);
+    let (mut frames, mut tags, mut effects) = (vec![], vec![], vec![]);
     for input in inputs {
         item.cancel.check()?;
         let (mut more, meta) = load(lib, &input.revision_id)?;
         let label = stem(&input.label);
         let from = frames.len() as u32;
+        effects.push(meta.as_ref().and_then(|m| m.effect));
         match meta {
             Some(meta) if meta.tags.is_empty() => tags.push(SheetTag {
                 name: label.into(),
@@ -228,12 +229,14 @@ pub fn pack(
         .1
         == Category::Tile;
     let findings = match &preset {
-        Some(id) if tile => tiles::check(lib, &images, id)?,
+        Some(id) if tile => tiles::check(lib, &images, id, "타일")?,
         Some(id) => pipeline::check_frames(lib, &images, id)?,
         None => vec![],
     };
     item.cancel.check()?;
-    let (image, meta) = atlas::pack(&frames, &tags, options)?;
+    let (image, mut meta) = atlas::pack(&frames, &tags, options)?;
+    // 보여 주는 방법은 시트 전체에 하나다. 재료마다 다르면 다시 정하게 한다.
+    meta.effect = effects[0].filter(|e| effects.iter().all(|other| *other == Some(*e)));
     let recipe = Recipe::single("sheet", Op::SheetPack(options.clone()), preset);
     let ids: Vec<_> = inputs.iter().map(|i| i.revision_id.as_str()).collect();
     let made = Made {
@@ -438,7 +441,13 @@ pub(crate) fn attach_masked(
     let mut findings = match &preset {
         // 타일과 화면용 그림은 규격의 칸과 크기가 다른 것이 보통이다.
         Some(id) if tile.is_some() || matches!(op, Op::NineSlice(_)) => {
-            tiles::check(lib, frames, id)?
+            tiles::check(lib, frames, id, "타일")?
+        }
+        // 이펙트는 캐릭터의 칸보다 크거나 작고, 번지는 빛은 반투명하고, 끝에는 빈 장이 있다.
+        Some(id) if matches!(op, Op::SheetEffect(_)) => {
+            let mut found = tiles::check(lib, frames, id, "프레임")?;
+            found.retain(|f| f.rule_id != "alpha.partial");
+            found
         }
         Some(id) => pipeline::check_frames(lib, frames, id)?,
         None => vec![],

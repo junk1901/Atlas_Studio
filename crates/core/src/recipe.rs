@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    AlphaMode, AnchorKind, AppError, Clip, Direction, ErrorCode, Result, ScaleMethod, StylePreset,
-    VerticalAlign,
+    AlphaMode, AnchorKind, AppError, BlendMode, Clip, Direction, ErrorCode, PictureAlpha, Result,
+    ScaleMethod, StylePreset, VerticalAlign,
 };
 
 /// 결과를 다시 만드는 데 필요한 처리 순서. 결과 리비전과 함께 저장한다.
@@ -70,6 +70,8 @@ pub enum Op {
     SheetLayers(SheetLayers),
     /// 그림은 그대로 두고 늘려 쓸 때 지킬 테두리만 정한다.
     NineSlice(NineSlice),
+    /// 프레임의 자리는 그대로 두고, 이펙트로 보여 주는 방법을 정한다.
+    SheetEffect(SheetEffect),
     SheetAseprite(SheetAseprite),
     SvgRaster(SvgRaster),
     BackgroundRemove(BackgroundRemove),
@@ -153,6 +155,9 @@ params! {
     PartLayer { item: String, slot: PartSlot, depth: PartDepth, x: i32, y: i32 }
     /// 버튼이나 창을 늘릴 때 그대로 두는 테두리의 두께(픽셀). 그 안쪽만 늘어난다.
     NineSlice { left: u32, top: u32, right: u32, bottom: u32 }
+    /// `alpha`는 받은 그림의 색을 적은 방식이고, 결과는 언제나 `straight`다. `duration_ms`가 있으면 모든 프레임을
+    /// 그 시간만큼 보여 주고, 없으면 시트의 시간을 지킨다.
+    SheetEffect { alpha: PictureAlpha, blend: BlendMode, looped: bool, duration_ms: Option<u32> }
     /// 움직이는 그림의 모든 프레임을 시트로 펼친다. 시간은 파일에 적힌 대로 쓴다.
     SheetUnfold {}
     /// Aseprite로 ASE 파일의 모든 프레임을 시트로 펼친다. `version`은 그때 쓴 Aseprite다.

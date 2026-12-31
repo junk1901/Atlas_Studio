@@ -194,7 +194,9 @@ export function SheetPanel(props: {
         <p>
           {tiles
             ? "타일 여러 개가 한 장에 있으면 타일로 나누세요. 게임 엔진에서 타일을 골라 맵을 칠할 수 있습니다."
-            : "그림 한 장입니다. 시트라면 프레임으로 나눌 수 있습니다. 맵에 쓸 타일이나 버튼, 창이면 “정보와 출처”에서 종류를 타일이나 UI로 먼저 바꾸세요."}
+            : category === "vfx"
+              ? "그림 한 장입니다. 여러 장이 한 그림에 있으면 프레임으로 나누세요. 그다음 겹치는 방법과 속도를 정할 수 있습니다."
+              : "그림 한 장입니다. 시트라면 프레임으로 나눌 수 있습니다. 맵에 쓸 타일이나 버튼, 창이면 “정보와 출처”에서 종류를 타일이나 UI로 먼저 바꾸세요."}
         </p>
       )}
       <ErrorBox error={sheet.error} />
@@ -392,6 +394,7 @@ export function Player(props: {
   const step = at.part === part && at.step < order.length ? at.step : 0;
   const now = order[step] ?? 0;
   const next = (step + 1) % order.length;
+  const once = meta.effect?.looped === false;
   const frame = meta.frames[now];
   useEffect(() => {
     // Esc로 나와도 단추의 글이 맞아야 한다.
@@ -407,11 +410,12 @@ export function Player(props: {
   useEffect(() => {
     if (!playing || !frame) return;
     const timer = setTimeout(
-      () => setAt({ part, step: next }),
+      () =>
+        once && next === 0 ? setPlaying(false) : setAt({ part, step: next }),
       Math.max(frame.duration_ms, 16),
     );
     return () => clearTimeout(timer);
-  }, [playing, frame, part, next]);
+  }, [playing, frame, part, next, once]);
   useEffect(() => {
     const c = canvas.current?.getContext("2d");
     if (!c || !image || !frame) return;
@@ -442,7 +446,10 @@ export function Player(props: {
         <button
           type="button"
           className="btn"
-          onClick={() => setPlaying(!playing)}
+          onClick={() => {
+            if (once && next === 0) setAt({ part, step: 0 });
+            setPlaying(!playing);
+          }}
         >
           {playing ? "멈춤" : "재생"}
         </button>
@@ -499,7 +506,7 @@ export function Player(props: {
           ref={canvas}
           width={width}
           height={height}
-          className="pixels"
+          className={`pixels ${meta.effect?.blend === "add" ? "mix-blend-plus-lighter" : ""}`}
           style={{ width: width * zoom, height: height * zoom }}
           aria-label={`${now + 1}번 프레임`}
         />
