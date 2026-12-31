@@ -349,7 +349,7 @@ fn in_zip(path: &Path) -> Result<Vec<Part>> {
 }
 
 /// 폴더에 든 파일. 바로 가기 폴더와 링크는 따라가지 않는다.
-fn in_folder(root: &Path) -> Result<Vec<Part>> {
+pub(crate) fn in_folder(root: &Path) -> Result<Vec<Part>> {
     let (mut out, mut folders) = (vec![], vec![(root.to_owned(), String::new())]);
     while let Some((folder, prefix)) = folders.pop() {
         for entry in fs::read_dir(folder)? {

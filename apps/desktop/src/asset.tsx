@@ -33,6 +33,7 @@ import {
   useStances,
   useStrangeBones,
 } from "./data";
+import { EditPanel, EffectDialog } from "./effect";
 import { FontView } from "./font";
 import { ipc, previewUrl, thumbUrl } from "./ipc";
 import {
@@ -46,6 +47,7 @@ import {
   comparable,
   deletedText,
   drawable,
+  effectText,
   fileSize,
   findingSummary,
   firstAsk,
@@ -264,7 +266,7 @@ function Detail(
   /** 3D 화면에서 짚어 보는 검사 규칙. */
   const [marked, setMarked] = useState<string | null>(null);
   const [dialog, setDialog] = useState<
-    "source" | "tags" | "order" | "nine" | null
+    "source" | "tags" | "order" | "nine" | "effect" | null
   >(null);
   const [moreOpen, setMoreOpen] = useState(
     needsMore(revisions.find((r) => r.id === row.revision_id)),
@@ -282,7 +284,10 @@ function Detail(
   const right = revisions.find((r) => r.id === rightId) ?? revisions[0];
   const strange = useStrangeBones(right);
   const ask =
-    asked ?? (right ? firstAsk(right, props.review, detail.base) : "make");
+    asked ??
+    (right
+      ? firstAsk(right, props.review, detail.base, detail.row.category)
+      : "make");
   const showPreview = useCallback((next: PreviewInfo | null) => {
     setSpot(null);
     setPreview(next);
@@ -417,7 +422,7 @@ function Detail(
   const closeSide = () => setSide(null);
   const more = { open: side === "more", toggle: () => toggle("more") };
   const back =
-    firstAsk(right, false, detail.base) === "decide"
+    firstAsk(right, false, detail.base, row.category) === "decide"
       ? () => setAsked("decide")
       : undefined;
 
@@ -602,6 +607,7 @@ function Detail(
   const layered = partsOf(right);
   const nine = image && row.category === "ui" && sheet === null && !preview;
   const sliced = right.recipe?.nodes[0]?.type === "nine_slice";
+  const effect = row.category === "vfx" && image && !preview && sheet;
   const slicer = nine && (
     <button type="button" className="btn" onClick={() => setDialog("nine")}>
       {sliced ? "늘어나는 부분 고치기" : "늘어나는 부분 정하기"}
@@ -688,7 +694,9 @@ function Detail(
                       ? "읽은 정보가 없습니다. 원본을 다시 가져오면 정보를 읽거나 읽지 못한 까닭을 알려 줍니다."
                       : right.format === "blend"
                         ? "Blender로 작업한 파일입니다. GLB로 바꾸면 모양을 볼 수 있습니다."
-                        : "이 형식은 아직 그림으로 볼 수 없어 원본만 보관합니다."}
+                        : right.format === "efkefc"
+                          ? "Effekseer로 만든 이펙트입니다. 움직이는 모습은 Effekseer에서 볼 수 있습니다."
+                          : "이 형식은 아직 그림으로 볼 수 없어 원본만 보관합니다."}
               </p>
             )}
           </div>
@@ -805,6 +813,18 @@ function Detail(
             </div>
           )}
           {slicer && <div className="flex justify-end">{slicer}</div>}
+          {effect && (
+            <div className="flex items-center justify-between gap-3">
+              <p>{effectText(sheet)}</p>
+              <button
+                type="button"
+                className="btn shrink-0"
+                onClick={() => setDialog("effect")}
+              >
+                {sheet.effect ? "이펙트 고치기" : "이펙트로 맞추기"}
+              </button>
+            </div>
+          )}
           {layered && !props.busy && (
             <div className="flex justify-end">
               <button
@@ -898,6 +918,13 @@ function Detail(
           onSaved={pick}
           onSettings={() => go({ at: "settings" })}
         />
+      ) : right.format === "efkefc" ? (
+        <EditPanel
+          key={right.id}
+          revision={right}
+          onSaved={pick}
+          onSettings={() => go({ at: "settings" })}
+        />
       ) : isVideo(right.format) ? (
         <TurnPanel
           key={right.id}
@@ -935,6 +962,17 @@ function Detail(
       )}
       {dialog === "nine" && (
         <NineDialog
+          project={project}
+          revision={right}
+          onClose={() => setDialog(null)}
+          onSaved={(id) => {
+            setDialog(null);
+            pick(id);
+          }}
+        />
+      )}
+      {dialog === "effect" && (
+        <EffectDialog
           project={project}
           revision={right}
           onClose={() => setDialog(null)}
@@ -1242,7 +1280,7 @@ function Strip(props: {
           <Thumb revisionId={r.id} file={r} size={128} wide />
           <span className="block px-2 pt-1">{revisionName(r)}</span>
           <span className="block px-2 pb-1.5 text-xs text-soft">
-            {(r.origin !== "original" || r.state !== "draft") && (
+            {r.state !== "draft" && (
               <Status state={r.state}>{STATE[r.state]}</Status>
             )}
           </span>

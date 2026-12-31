@@ -773,6 +773,33 @@ pub struct PartsPreview {
     pub names: BTreeMap<String, String>,
 }
 
+/// 이펙트로 정하기 전에 화면이 알아야 할 것.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct EffectLook {
+    /// 바탕이 되는 리비전. 다시 정할 때는 앞에서 정한 것의 바탕이다.
+    pub revision_id: String,
+    pub sheet: SheetMeta,
+    /// 색에 투명도를 미리 곱해 둔 그림이라면 되돌린 것. 있으면 어느 쪽이 맞는지 사람에게 묻는다.
+    pub fixed: Option<PreviewInfo>,
+    /// 검은 바탕에 그린 그림이라 빛나게 겹쳐야 한다.
+    pub on_black: bool,
+}
+
+/// 외부 프로그램으로 고치고 있는 에셋.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ExternalEdit {
+    /// 고치는 사본이 든 폴더.
+    pub folder: String,
+    /// 바탕이 되는 리비전.
+    pub revision_id: String,
+    /// 저장했지만 아직 가져오지 않은 내용이 있다.
+    pub changed: bool,
+    /// 폴더 안에 없어 함께 보관하지 못하는 파일.
+    pub missing: Vec<String>,
+}
+
 /// 이름을 붙여 저장한 작업 순서. 어느 프로젝트에서나 쓰므로 규격은 할 때 정한다.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]

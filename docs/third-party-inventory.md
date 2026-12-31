@@ -76,7 +76,7 @@
 | rodio | 0.23.0 | MIT OR Apache-2.0 | 2026-10-11 | 재생. 넣지 않음(FFmpeg와 WebView로 충분) | N | - |
 | ebur128 | 0.1.11 | MIT | 2026-10-26 | 음량 측정. 넣지 않음(FFmpeg와 WebView로 충분) | N | - |
 | cargo-deny | 0.22.3 | MIT OR Apache-2.0 | 2026-12-03 | 의존성 정책 검사 | dev | 1 |
-| notify | 9.0.1 | CC0-1.0 | 2026-12-19 | 외부 편집 파일 감시 | N | 2 |
+| notify | 9.0.1 | CC0-1.0 | 2026-12-19 | 외부 편집 파일 감시. 넣지 않음(2초마다 해시로 봐도 충분) | N | - |
 | criterion | 0.8.2 | Apache-2.0 OR MIT | 2026-02-04 | 성능 측정 | dev | 1 |
 
 `tauri-plugin-opener`, `jiff`, `tracing-appender`, `thiserror`, `fast_image_resize`, `texture_packer`, `asefile`, `rusqlite_migration`, `sqlx`, `tauri-specta`는 검토 후 넣지 않았다. `jiff`는 SQLite의 시각 함수로, `tracing-appender`는 파일 하나로, `thiserror`는 자체 오류 타입으로 충분하다. 나머지 이유는 [technology-stack.md](technology-stack.md)에 있다.
@@ -132,7 +132,7 @@ Vite가 쓰는 `lightningcss`는 MPL-2.0, `graceful-fs` 계열은 BlueOak-1.0.0�
 | [KhronosGroup/glTF-Validator](https://github.com/KhronosGroup/glTF-Validator) | `40a561dad1` | 2026-11-24 | Apache-2.0 | glTF 규격 검사 | E | 3A | 개발·검증용 |
 | [deepnight/ldtk](https://github.com/deepnight/ldtk) | `2b7b5512f2` | 2026-10-06 | MIT | 레벨 JSON 규격 | F | 5 | - |
 | [mapeditor/tiled](https://github.com/mapeditor/tiled) | `16425af0e5` | 2026-12-20 | 자동 판별 안 됨 | 맵 편집 외부 실행 | E | 5 | 구성 요소별 GPL/BSD |
-| [effekseer/Effekseer](https://github.com/effekseer/Effekseer) | `b5700082b4` | 2026-10-30 | MIT | 이펙트 외부 편집 | E | 5 | - |
+| [effekseer/Effekseer](https://github.com/effekseer/Effekseer) | `b5700082b4` | 2026-10-30 | MIT | 이펙트 외부 편집. 앱에 넣지 않고 사용자가 고른 것을 띄운다. 1.80.8로 확인 | E | 5 | - |
 | [audacity/audacity](https://github.com/audacity/audacity) | `f29cf3d922` | 2026-12-24 | 자동 판별 안 됨 | 오디오 외부 편집 | E | 5 | GPL |
 | [Orama-Interactive/Pixelorama](https://github.com/Orama-Interactive/Pixelorama) | `99ffd153f5` | 2026-12-24 | MIT | 외부 픽셀 편집기 | E | 2 | MIT |
 | [LiberatedPixelCup/Universal-LPC-Spritesheet-Character-Generator](https://github.com/LiberatedPixelCup/Universal-LPC-Spritesheet-Character-Generator) | `505d947928` | 2026-12-23 | GPL-3.0 | 파츠 구조 참고 | R | 5 | 코드 GPL-3.0, 그림별 조건 다름 |

@@ -159,6 +159,35 @@ pub fn insert_derived(db: &Connection, n: &NewDerived<'_>) -> Result<String> {
     Ok(id)
 }
 
+/// 외부 프로그램으로 고친 파일을 `parent` 다음의 리비전으로 추가한다. 함께 쓰는 파일도 고친 것을 가리킨다.
+pub fn insert_edit(
+    db: &Connection,
+    parent: &Revision,
+    hash: &str,
+    with: &[(&str, &str)],
+) -> Result<String> {
+    let id = new_id();
+    db.execute(
+        "INSERT INTO revision(id, asset_id, seq, parent_id, origin, created_at)
+         SELECT ?1, ?2, 1 + max(seq), ?3, ?4, ?5 FROM revision WHERE asset_id = ?2",
+        params![
+            id,
+            parent.asset_id,
+            parent.id,
+            RevisionOrigin::ExternalEdit.as_str(),
+            now_ms()
+        ],
+    )?;
+    let mut file = db.prepare(
+        "INSERT INTO revision_file(revision_id, role, rel_path, blob_hash) VALUES (?1, ?2, ?3, ?4)",
+    )?;
+    file.execute(params![id, "primary", parent.file_name, hash])?;
+    for (path, hash) in with {
+        file.execute(params![id, "sidecar", path, hash])?;
+    }
+    Ok(id)
+}
+
 /// 쓰기로 한 `from`을 에셋 `asset_id`의 첫 리비전으로 가져온다. 파일은 같은 것을 가리키고, 검사 결과와 승인
 /// 기록도 옮겨 온다. 이 에셋에는 만들기 전의 것이 없으므로 만든 방법은 `recipe`로 찾는다.
 pub(crate) fn share(db: &Connection, from: &str, asset_id: &str) -> Result<String> {

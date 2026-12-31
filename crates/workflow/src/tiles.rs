@@ -21,6 +21,7 @@ pub fn check(
     lib: &Library,
     images: &[&RgbaImage],
     preset_revision_id: &str,
+    name: &str,
 ) -> Result<Vec<Finding>> {
     let mut spec = lib.read(|c| preset::get(c, preset_revision_id))?.spec;
     let Some(first) = images.first() else {
@@ -28,7 +29,7 @@ pub fn check(
     };
     (spec.canvas.width, spec.canvas.height) = first.dimensions();
     spec.pixel_size = 1;
-    pipeline::check_spec(lib, images, &spec, true)
+    pipeline::check_spec(lib, images, &spec, Some(name))
 }
 
 /// 맵이나 타일셋 파일에 든 것. 그런 파일이 아니면 없다.

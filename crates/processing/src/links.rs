@@ -8,7 +8,7 @@ use crate::mesh;
 /// 가리키는 이름을 찾으려고 읽는 최대 길이. OBJ는 앞부분에만 적혀 있다.
 pub fn bytes_to_read(ext: &str) -> Option<u64> {
     match ext {
-        "gltf" | "glb" | "tmx" | "tsx" | "tx" | "ldtk" | "mtl" => Some(64 << 20),
+        "gltf" | "glb" | "tmx" | "tsx" | "tx" | "ldtk" | "mtl" | "efkefc" => Some(64 << 20),
         "obj" => Some(1 << 20),
         // 그림의 이름은 모양 뒤에 있어 끝까지 읽어야 한다.
         "fbx" => Some(mesh::MAX_BYTES),
@@ -26,6 +26,7 @@ pub fn links(ext: &str, bytes: &[u8]) -> Vec<String> {
         "obj" => values(&text(), &["mtllib"]),
         "mtl" => values(&text(), &["map_", "bump", "disp", "decal", "refl", "norm"]),
         "tmx" | "tsx" | "tx" => tiled(&text()),
+        "efkefc" => effekseer(bytes).unwrap_or_default(),
         "ldtk" => serde_json::from_slice(bytes).map_or(vec![], |v| {
             let mut out = vec![];
             ldtk(&v, &mut out);
@@ -37,6 +38,59 @@ pub fn links(ext: &str, bytes: &[u8]) -> Vec<String> {
     out.sort();
     out.dedup();
     out
+}
+
+/// Effekseer 파일이 함께 쓰는 그림, 모델, 재질의 이름. 저장이 끝나지 않은 파일이면 `None`이다.
+pub fn effekseer(bytes: &[u8]) -> Option<Vec<String>> {
+    // 이름표 4바이트와 길이로 시작하는 덩어리가 이어진다. 가리키는 파일은 INFO에 있다.
+    let mut rest = bytes.strip_prefix(b"EFKE")?.get(4..)?;
+    let mut info = None;
+    while !rest.is_empty() {
+        let (len, after) = rest.get(4..)?.split_first_chunk()?;
+        let (data, next) = after.split_at_checked(u32::from_le_bytes(*len) as usize)?;
+        if rest.starts_with(b"INFO") {
+            info = Some(data);
+        }
+        rest = next;
+    }
+    let mut info = Info(info?);
+    let mut out = vec![];
+    // 1.7부터는 목록 하나에 종류를 함께 적고, 그 전에는 종류마다 목록이 하나씩 있다.
+    if info.number()? > 1610 {
+        for _ in 0..info.number()? {
+            info.take(8)?;
+            out.push(info.name()?);
+        }
+    } else {
+        while !info.0.is_empty() {
+            for _ in 0..info.number()? {
+                out.push(info.name()?);
+            }
+        }
+    }
+    Some(out)
+}
+
+struct Info<'a>(&'a [u8]);
+
+impl<'a> Info<'a> {
+    fn take(&mut self, len: usize) -> Option<&'a [u8]> {
+        let (data, next) = self.0.split_at_checked(len)?;
+        self.0 = next;
+        Some(data)
+    }
+
+    fn number(&mut self) -> Option<u32> {
+        Some(u32::from_le_bytes(*self.take(4)?.first_chunk()?))
+    }
+
+    /// 글자 수와 UTF-16 글. 글자 수는 끝의 0까지 센다.
+    fn name(&mut self) -> Option<String> {
+        let len = self.number()? as usize;
+        let units = self.take(len.checked_mul(2)?)?.as_chunks().0.iter();
+        let units: Vec<_> = units.map(|c| u16::from_le_bytes(*c)).collect();
+        Some(String::from_utf16_lossy(units.strip_suffix(&[0])?))
+    }
 }
 
 fn gltf(json: &[u8]) -> Vec<String> {
@@ -151,6 +205,55 @@ pub fn percent_decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tc_m15_02_files_an_effect_uses_are_found_in_old_and_new_files() {
+        let name = |s: &str| {
+            let units: Vec<_> = s.encode_utf16().chain([0]).collect();
+            let text = units.iter().flat_map(|u| u.to_le_bytes());
+            [
+                &(units.len() as u32).to_le_bytes()[..],
+                &text.collect::<Vec<_>>(),
+            ]
+            .concat()
+        };
+        let file = |info: Vec<Vec<u8>>| {
+            let info = info.concat();
+            let mut out = b"EFKE\0\0\0\0INFO".to_vec();
+            out.extend((info.len() as u32).to_le_bytes());
+            out.extend(info);
+            out.extend(b"EDIT\x02\0\0\0ab");
+            out
+        };
+        let n = |v: u32| v.to_le_bytes().to_vec();
+        let old = file(vec![
+            n(1610),
+            n(1),
+            name("그림/불.png"),
+            n(0),
+            n(0),
+            n(1),
+            name("a.efkmodel"),
+            n(0),
+            n(0),
+            n(0),
+        ]);
+        let new = file(vec![n(1800), n(1), n(0), n(1), name("../불.png")]);
+        assert_eq!(links("efkefc", &old), ["a.efkmodel", "그림/불.png"]);
+        assert_eq!(links("efkefc", &new), ["../불.png"]);
+        // 저장하다가 끊긴 파일은 어디서 끊겨도 알아본다. 덩어리 사이에서 끊긴 것만 구별하지 못한다.
+        let edit = new.len() - 10;
+        for end in (0..new.len()).filter(|n| *n != edit) {
+            assert_eq!(effekseer(&new[..end]), None, "{end}");
+        }
+        // 글자 수를 아주 크게 적은 파일.
+        assert_eq!(
+            effekseer(&file(vec![n(1800), n(1), n(0), n(1), n(u32::MAX)])),
+            None
+        );
+        let away = file(vec![n(1800), n(1), n(0), n(1), name(r"\\srv\a.png")]);
+        assert_eq!(on_network("efkefc", &away).as_deref(), Some(r"\\srv\a.png"));
+    }
 
     #[test]
     fn names_on_other_computers_are_found() {

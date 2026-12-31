@@ -5,6 +5,7 @@ pub mod body;
 pub mod bundle;
 pub mod character;
 pub mod depth;
+pub mod edit;
 pub mod exchange;
 pub mod export;
 pub mod generate;
@@ -30,6 +31,7 @@ mod testing;
 pub mod tiles;
 pub mod turntable;
 pub mod ui;
+pub mod vfx;
 
 use std::sync::Arc;
 

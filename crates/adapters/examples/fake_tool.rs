@@ -74,6 +74,12 @@ fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     let after = |name: &str| args.iter().skip_while(|a| *a != name).nth(1);
     match args.first().map(String::as_str) {
+        // Effekseer인 척한다. 받은 파일을 열어 끝에 덩어리를 하나 붙여 저장한다.
+        Some(path) if path.ends_with(".efkefc") => {
+            let mut file = fs::read(path).expect("이펙트");
+            file.extend(b"NOTE\x02\0\0\0ok");
+            fs::write(path, file).expect("이펙트");
+        }
         // Blender의 이름으로 놓으면 Blender인 척한다. 폴더 이름이 `5.3`이면 시험하지 않은 버전이다.
         Some("--version") => {
             let me = env::current_exe().expect("경로");

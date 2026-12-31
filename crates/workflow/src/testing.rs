@@ -296,3 +296,21 @@ pub fn export_shared(env: &Env, made: &Revision) -> (serde_json::Value, PathBuf)
     let mut manifest: serde_json::Value = serde_json::from_slice(&manifest).unwrap();
     (manifest["items"][0].take(), out)
 }
+
+/// `links`의 파일을 함께 쓰는 Effekseer 파일. 모양은 들어 있지 않다.
+pub fn effect_file(links: &[&str]) -> Vec<u8> {
+    let number = |n: usize| (n as u32).to_le_bytes();
+    let mut info = [number(1800), number(links.len())].concat();
+    for link in links {
+        let units: Vec<_> = link.encode_utf16().chain([0]).collect();
+        info.extend([number(0), number(1), number(units.len())].concat());
+        info.extend(units.iter().flat_map(|u| u.to_le_bytes()));
+    }
+    [
+        &b"EFKE\0\0\0\0INFO"[..],
+        &number(info.len()),
+        &info,
+        b"EDIT\x04\0\0\0edit",
+    ]
+    .concat()
+}

@@ -15,9 +15,9 @@ MANIFEST = "asset-studio-manifest.json"
 SCHEMA = Path(__file__).parent.parent / "docs/schemas/manifest-1.schema.json"
 
 
-TYPES = {"object": dict, "array": list, "string": str, "integer": int, "number": (int, float), "null": type(None)}
+TYPES = {"object": dict, "array": list, "string": str, "integer": int, "number": (int, float), "null": type(None), "boolean": bool}
 CHECKS = {
-    "type": lambda v, want, _: isinstance(v, TYPES[want]) and not isinstance(v, bool),
+    "type": lambda v, want, _: isinstance(v, TYPES[want]) and isinstance(v, bool) == (want == "boolean"),
     "const": lambda v, want, _: v == want,
     "enum": lambda v, want, _: v in want,
     "pattern": lambda v, want, _: re.search(want, v),

@@ -15,9 +15,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use studio_core::{
-    Anchor, AppError, ErrorCode, ExportEngine, ExportItemRequest, ExportPlan, ExportPlanItem,
-    ExportRequest, ExportUsage, JobOutput, MapEditor, NineSlice, Notice, RenderLook, Result,
-    Revision, RevisionState, RightsState, SheetMeta, new_id,
+    Anchor, AppError, BlendMode, ErrorCode, ExportEngine, ExportItemRequest, ExportPlan,
+    ExportPlanItem, ExportRequest, ExportUsage, JobOutput, MapEditor, NineSlice, Notice,
+    RenderLook, Result, Revision, RevisionState, RightsState, SheetMeta, new_id,
     path::{WORK_PREFIX, check_relative, safe_file_name},
     recipe::Op,
 };
@@ -310,7 +310,12 @@ impl Sprite {
             (MapEditor::Ldtk, Some(grid)) if tiles::ldtk_can(grid) => Some(".ldtk"),
             _ => None,
         };
-        all.0.iter().chain(all.1).copied().chain(map)
+        let effect = self.sheet.as_ref().and_then(|s| s.effect);
+        let glow: &[_] = match effect {
+            Some(e) if e.blend == BlendMode::Add && engine == ExportEngine::Unity => &unity::GLOW,
+            _ => &[],
+        };
+        all.0.iter().chain(all.1).chain(glow).copied().chain(map)
     }
 }
 
@@ -334,11 +339,12 @@ fn sprite(lib: &Library, r: &Revision, project_id: &str) -> Result<Sprite> {
         }
         _ => None,
     };
-    let looped = match first {
-        Some(Op::ModelRender(view)) => view.clip.as_ref().is_none_or(|c| c.looped),
+    let sheet = sheet::meta(lib, &r.id)?;
+    let looped = match (sheet.as_ref().and_then(|s| s.effect), first) {
+        (Some(e), _) => e.looped,
+        (_, Some(Op::ModelRender(view))) => view.clip.as_ref().is_none_or(|c| c.looped),
         _ => true,
     };
-    let sheet = sheet::meta(lib, &r.id)?;
     let whole = (r.width.unwrap_or(0), r.height.unwrap_or(0));
     let mut sizes = match &sheet {
         Some(meta) => meta.frames.iter().map(|f| (f.width, f.height)).collect(),
@@ -695,6 +701,9 @@ fn write_item(
             })).collect::<Vec<_>>(),
             "tags": meta.tags,
         });
+        if let Some(e) = meta.effect {
+            entry["sheet"]["effect"] = json!({ "blend": e.blend, "loop": e.looped });
+        }
     }
     Ok(entry)
 }

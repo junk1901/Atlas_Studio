@@ -753,7 +753,7 @@ fn with_files<T>(
     made
 }
 
-fn lay_out(dir: &Path, files: &[(String, Vec<u8>)]) -> Result<()> {
+pub(crate) fn lay_out(dir: &Path, files: &[(String, Vec<u8>)]) -> Result<()> {
     for (name, bytes) in files {
         let inside = |c| matches!(c, Component::Normal(_));
         if !Path::new(name).components().all(inside) {

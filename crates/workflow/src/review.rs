@@ -60,7 +60,7 @@ fn check_before_approval(
                 let image = pipeline::load_image(lib, &target.id)?;
                 let ui = lib.read(|c| asset::label(c, &target.asset_id))?.1 == Category::Ui;
                 match ui {
-                    true => tiles::check(lib, &[&image], &id)?,
+                    true => tiles::check(lib, &[&image], &id, "타일")?,
                     false => pipeline::check_frames(lib, &[&image], &id)?,
                 }
             }

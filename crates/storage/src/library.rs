@@ -11,7 +11,10 @@ use studio_core::{AppError, ErrorCode, Result};
 use crate::migrate::{MIGRATIONS, migrate, version};
 
 const CATALOG: &str = "catalog.db";
-const FOLDERS: [&str; 6] = ["blobs", "staging", "work", "thumbs", "logs", "backups"];
+/// `edits`에는 외부 프로그램으로 고치는 사본이 있다. 사람이 끝내기 전에는 지우지 않는다.
+const FOLDERS: [&str; 7] = [
+    "blobs", "staging", "work", "edits", "thumbs", "logs", "backups",
+];
 
 /// 열려 있는 라이브러리. 값이 살아 있는 동안 다른 프로세스는 열 수 없다.
 #[derive(Debug)]

@@ -2,6 +2,7 @@
 
 pub mod aseprite;
 pub mod blender;
+pub mod effekseer;
 pub mod ffmpeg;
 mod http;
 #[cfg(any(test, feature = "mock"))]

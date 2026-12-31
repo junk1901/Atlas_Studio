@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use studio_core::{NineSlice, SheetFrame, SheetMeta, SheetTag, TagDirection};
+use studio_core::{BlendMode, NineSlice, SheetFrame, SheetMeta, SheetTag, TagDirection};
 
 use crate::tiles::Tileset;
 
@@ -29,6 +29,14 @@ pub struct Sprite<'a> {
     pub nine: Option<NineSlice>,
     /// 원래 크기의 몇 배로 키운 그림인지.
     pub scale: u32,
+}
+
+impl Sprite<'_> {
+    /// 뒤의 색에 더해 빛나게 겹치는 이펙트.
+    pub(crate) fn glows(&self) -> bool {
+        let effect = self.sheet.and_then(|s| s.effect);
+        effect.is_some_and(|e| e.blend == BlendMode::Add)
+    }
 }
 
 /// 엔진이 이름에 쓰지 못하는 글자를 바꾼다.

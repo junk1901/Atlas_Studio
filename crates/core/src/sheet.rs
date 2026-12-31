@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{AppError, Direction, ErrorCode, Result, TagDirection};
+use crate::{AppError, BlendMode, Direction, ErrorCode, Result, TagDirection};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
@@ -34,6 +34,20 @@ pub struct SheetMeta {
     /// 재생 순서대로다.
     pub frames: Vec<SheetFrame>,
     pub tags: Vec<SheetTag>,
+    /// 이펙트로 쓸 시트에만 있다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub effect: Option<EffectMeta>,
+}
+
+/// 게임에서 이펙트를 보여 주는 방법.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct EffectMeta {
+    pub blend: BlendMode,
+    /// 끝나면 처음부터 되풀이한다.
+    pub looped: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

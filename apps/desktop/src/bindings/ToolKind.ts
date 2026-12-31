@@ -3,4 +3,4 @@
 /**
  * 앱이 부를 수 있는 외부 프로그램.
  */
-export type ToolKind = "aseprite" | "ffmpeg" | "blender";
+export type ToolKind = "aseprite" | "ffmpeg" | "blender" | "effekseer";

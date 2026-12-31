@@ -68,7 +68,7 @@ export const CATEGORY: Record<Category, string> = {
   background: "배경",
   tile: "타일",
   ui: "UI",
-  vfx: "효과",
+  vfx: "이펙트",
   audio: "소리",
   palette: "팔레트",
   font: "폰트",
@@ -580,8 +580,10 @@ export const clipText = (c: Clip) =>
 
 export function revisionName(r: Revision) {
   if (r.origin === "original") return "원본";
+  if (r.origin === "external_edit") return `${r.seq}번 고친 파일`;
   const node = r.recipe?.nodes[0];
   if (node?.type === "nine_slice") return `${r.seq}번 늘려 쓰는 그림`;
+  if (node?.type === "sheet_effect") return `${r.seq}번 이펙트`;
   if (node?.type === "sheet_layers") return `${r.seq}번 파츠 겹친 결과`;
   if (node?.type === "reference_align") return `${r.seq}번 맞춘 그림`;
   if (node?.type === "model_motion")
@@ -1779,6 +1781,7 @@ export function firstAsk(
   r: Revision,
   review: boolean,
   base: BaseKind | null = null,
+  category?: Category,
 ): Ask {
   if (r.format === "ogg" || isFont(r.format) || (base && r.format === "glb"))
     return "decide";
@@ -1786,14 +1789,24 @@ export function firstAsk(
     return "decide";
   const start = r.recipe?.nodes[0];
   const type = start?.type ?? "";
-  // 타일셋은 대개 이미 도트로 그린 것이라 나누면 바로 쓴다.
-  if (start?.type === "sheet_split" && start.params.tiles) return "decide";
+  // 타일셋과 이펙트는 대개 이미 다 그린 것이라 나누면 바로 쓴다.
+  if (
+    start?.type === "sheet_split" &&
+    (start.params.tiles || category === "vfx")
+  )
+    return "decide";
   // 텍스처까지 만든 모델은 모델째 게임에 넣으려는 것이고, 면을 다시 짠 것은 사람이 먼저 보아야 한다.
   if (type === "model_texture" || type === "model_retopo") return "decide";
   return r.origin === "original" || isModel(r.format) || PREPARED.includes(type)
     ? "make"
     : "decide";
 }
+
+/** 이펙트를 게임에서 어떻게 보여 주기로 했는지. */
+export const effectText = ({ effect }: Pick<SheetMeta, "effect">) =>
+  effect
+    ? `${effect.blend === "add" ? "빛나게" : "보통으로"} 겹치고 ${effect.looped ? "계속 되풀이합니다" : "한 번만 보여 줍니다"}.`
+    : "겹치는 방법과 속도를 정하면 게임에서도 그대로 보입니다.";
 
 /** 묶기 전에 알릴 점. 번호가 빠졌거나 크기가 다르면 움직임이 어긋난다. */
 export function sequenceNotes(

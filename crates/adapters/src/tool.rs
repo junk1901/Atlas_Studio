@@ -13,6 +13,7 @@ use winreg::{
     enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE},
 };
 
+use crate::effekseer;
 use crate::process::{Run, check_exe, run};
 
 /// 실행 파일의 이름과, 흔히 깔리는 폴더.
@@ -24,6 +25,7 @@ fn places(kind: ToolKind) -> (&'static str, &'static [&'static str]) {
         ),
         ToolKind::Ffmpeg => ("ffmpeg.exe", &[r"ffmpeg\bin"]),
         ToolKind::Blender => ("blender.exe", &[r"Blender Foundation\Blender 5.2"]),
+        ToolKind::Effekseer => ("Effekseer.exe", &[r"Effekseer\Tool"]),
     }
 }
 
@@ -77,7 +79,7 @@ fn expand(text: &str, value: impl Fn(&str) -> Option<String>) -> String {
     out
 }
 
-/// 실행해서 그 프로그램이 맞는지 확인하고 버전을 읽는다.
+/// 그 프로그램이 맞는지 확인하고 버전을 읽는다.
 pub fn probe(kind: ToolKind, exe: &Path) -> Result<String> {
     let ask = |args: &[&str]| {
         run(&Run {
@@ -93,6 +95,7 @@ pub fn probe(kind: ToolKind, exe: &Path) -> Result<String> {
         ToolKind::Aseprite => ("Aseprite", "--version", "Aseprite "),
         ToolKind::Ffmpeg => ("FFmpeg", "-version", "ffmpeg version "),
         ToolKind::Blender => ("Blender", "--version", "Blender "),
+        ToolKind::Effekseer => return effekseer::version(exe),
     };
     let failed = |why: String| AppError::new(ErrorCode::ToolFailed).with_detail(why);
     let said = ask(&[flag])?;
@@ -110,7 +113,7 @@ pub fn probe(kind: ToolKind, exe: &Path) -> Result<String> {
                 "Blender 5.2 LTS에서만 시험했습니다. 이것은 {version}입니다"
             )));
         }
-        ToolKind::Ffmpeg => {}
+        ToolKind::Ffmpeg | ToolKind::Effekseer => {}
     }
     check_exe(&exe.with_file_name("ffprobe.exe"))?;
     let made = ask(&["-hide_banner", "-encoders"])?;
