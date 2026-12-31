@@ -8,7 +8,7 @@ import type { PartDepth } from "./bindings/PartDepth";
 import type { PartLayer } from "./bindings/PartLayer";
 import type { SheetLayers } from "./bindings/SheetLayers";
 import { Compare } from "./compare";
-import { NO_FILTER, useAssetPages, useRevisionJob } from "./data";
+import { NO_FILTER, useAssetPages, usePicked, useRevisionJob } from "./data";
 import { ipc, previewUrl, thumbUrl } from "./ipc";
 import { Grid } from "./library";
 import { addParts, isImage, PART_SLOT, placePart, tagNames } from "./logic";
@@ -323,7 +323,7 @@ function Picker(props: {
     text: text || null,
   };
   const { assets, rows, total } = useAssetPages(filter);
-  const images = [...selected.values()].filter(isImage);
+  const images = usePicked(selected, rows).filter(isImage);
   const enough = images.length >= (props.first ? 2 : 1);
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 px-7 py-5">

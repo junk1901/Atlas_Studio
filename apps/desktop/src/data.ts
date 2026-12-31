@@ -8,6 +8,7 @@ import {
 import { useCallback, useEffect, useState } from "react";
 import type { AppError } from "./bindings/AppError";
 import type { AssetFilter } from "./bindings/AssetFilter";
+import type { AssetRow } from "./bindings/AssetRow";
 import type { JobEvent } from "./bindings/JobEvent";
 import type { JobOutput } from "./bindings/JobOutput";
 import type { ReferenceSet } from "./bindings/ReferenceSet";
@@ -119,6 +120,20 @@ export function useAssetPages(filter: AssetFilter) {
     rows: assets.data?.pages.flatMap((p) => p.rows) ?? [],
     total: assets.data?.pages[0]?.total ?? 0,
   };
+}
+
+/** 고른 에셋의 지금 모습. 고른 뒤에 새 결과가 생겨 목록에서 빠진 것은 따로 읽는다. */
+export function usePicked(selected: Map<string, AssetRow>, rows: AssetRow[]) {
+  const seen = new Map(rows.map((r) => [r.id, r]));
+  const hidden = [...selected.keys()].filter((id) => !seen.has(id));
+  const { data } = useQuery({
+    queryKey: ["assets", "picked", hidden],
+    queryFn: () => ipc.assetRows(hidden),
+    enabled: hidden.length > 0,
+    placeholderData: keepPreviousData,
+  });
+  for (const r of data ?? []) if (!seen.has(r.id)) seen.set(r.id, r);
+  return [...selected.values()].map((r) => seen.get(r.id) ?? r);
 }
 
 /** 조건에 맞는 에셋 ID 전부. */

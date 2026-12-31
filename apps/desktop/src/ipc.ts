@@ -10,6 +10,7 @@ import type { AppError } from "./bindings/AppError";
 import type { AssetDetail } from "./bindings/AssetDetail";
 import type { AssetFilter } from "./bindings/AssetFilter";
 import type { AssetPage } from "./bindings/AssetPage";
+import type { AssetRow } from "./bindings/AssetRow";
 import type { BackupList } from "./bindings/BackupList";
 import type { BaseKind } from "./bindings/BaseKind";
 import type { BaseMesh } from "./bindings/BaseMesh";
@@ -143,6 +144,7 @@ export const ipc = {
 
   assetList: (filter: AssetFilter, after: string | null) =>
     call<AssetPage>("asset_list", { filter, after }),
+  assetRows: (ids: string[]) => call<AssetRow[]>("asset_rows", { ids }),
   assetGet: (id: string) => call<AssetDetail>("asset_get", { id }),
   assetRename: (id: string, name: string) =>
     call<null>("asset_rename", { id, name }),
