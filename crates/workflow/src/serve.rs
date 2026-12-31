@@ -21,9 +21,20 @@ use crate::{
     pipeline::load_image,
 };
 
-/// 목록을 열면 수백 장을 한꺼번에 요청한다. 원본을 여러 장 동시에 풀면 메모리가 부족해지므로
-/// 한 장씩 만든다. 이미 만든 것은 기다리지 않고 읽는다.
-static MAKING: Mutex<()> = Mutex::new(());
+/// 목록을 열면 수백 장을 한꺼번에 요청한다. 원본을 모두 동시에 풀면 메모리가 부족해지므로
+/// 네 줄로 나눠 만든다. 이미 만든 것은 기다리지 않고 읽는다.
+static MAKING: [Mutex<()>; 5] = [const { Mutex::new(()) }; 5];
+
+/// 이보다 픽셀이 많은 그림(4096 × 4096)은 한 줄(0번)로만 세워 한 번에 한 장만 푼다.
+const HUGE: u64 = 1 << 24;
+
+/// 설 줄. 같은 파일은 늘 같은 줄에 서서, 두 번 만들지 않고 앞에서 만든 것을 읽는다.
+fn lane(hash: &str, width: u32, height: u32) -> usize {
+    if u64::from(width) * u64::from(height) > HUGE {
+        return 0;
+    }
+    1 + hash.bytes().map(usize::from).sum::<usize>() % (MAKING.len() - 1)
+}
 
 const SIZES: [&str; 3] = ["128", "256", "512"];
 
@@ -139,15 +150,17 @@ pub fn image(lib: &Library, path: &str) -> Result<Served> {
             bytes: fs::read(folder.join(drawn(&file.id))).unwrap_or_default(),
         });
     }
-    if file.width.is_none() {
+    let (Some(width), Some(height)) = (file.width, file.height) else {
         return Err(unknown());
-    }
+    };
     let name = format!("{}_{size}.png", file.hash);
     let cached = folder.join(&name);
     let bytes = match fs::read(&cached) {
         Ok(bytes) => bytes,
         Err(_) => {
-            let _one = MAKING.lock().unwrap_or_else(PoisonError::into_inner);
+            let _turn = MAKING[lane(&file.hash, width, height)]
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
             if let Ok(bytes) = fs::read(&cached) {
                 return Ok(Served {
                     mime: "image/png",
@@ -304,6 +317,38 @@ mod tests {
             get("256").unwrap().bytes.is_empty(),
             "지우면 다시 그리게 한다"
         );
+    }
+
+    #[test]
+    fn huge_pictures_wait_in_one_line_and_others_in_four() {
+        let hashes: Vec<_> = (0..64u32)
+            .map(|i| blake3::hash(&i.to_le_bytes()).to_hex().to_string())
+            .collect();
+        let lanes = |side| -> std::collections::BTreeSet<_> {
+            hashes.iter().map(|h| lane(h, side, side)).collect()
+        };
+        assert_eq!(lanes(4096), (1..5).collect());
+        assert_eq!(lanes(4097), [0].into());
+    }
+
+    /// 목록은 같은 그림도 여러 칸에서 한꺼번에 요청한다.
+    #[test]
+    fn many_thumbnails_can_be_asked_for_at_once() {
+        let env = Env::new();
+        let ids: Vec<_> = (0..6)
+            .map(|i| {
+                let source = Env::source(SourceOrigin::Unknown);
+                env.import(&format!("{i}.png"), &Env::picture(i), source).1
+            })
+            .collect();
+        std::thread::scope(|s| {
+            for id in ids.iter().cycle().take(24) {
+                let lib = &env.lib;
+                s.spawn(move || image(lib, &format!("/{id}/128")).unwrap());
+            }
+        });
+        let folder = env.lib.root().join("thumbs");
+        assert_eq!(fs::read_dir(folder).unwrap().count(), 6);
     }
 
     #[test]

@@ -339,6 +339,7 @@ pub fn in_project(db: &Connection, id: &str, project_id: &str) -> Result<bool> {
 }
 
 /// 묶음에 쓰려고 키를 맞춘 그림은 게임에 쓸 결과가 아니라 최신으로 치지 않는다.
+/// CROSS JOIN은 적은 순서대로 읽게 한다. 맡겨 두면 SQLite가 한 쪽을 읽을 때마다 파일 전부를 훑는다.
 const ROW: &str = "SELECT a.id, a.display_name, a.category, a.rights_state, a.created_at,
        r.seq, r.id, r.state, b.format, b.size, m.width, m.height,
        (SELECT id FROM revision o WHERE o.asset_id = a.id AND o.deleted_at IS NULL
@@ -349,12 +350,12 @@ const ROW: &str = "SELECT a.id, a.display_name, a.category, a.rights_state, a.cr
        (SELECT json_group_array(g.name ORDER BY g.name) FROM asset_tag t
           JOIN tag g ON g.id = t.tag_id WHERE t.asset_id = a.id)
      FROM asset a
-     JOIN revision r ON r.asset_id = a.id
+     CROSS JOIN revision r ON r.asset_id = a.id
        AND r.seq = (SELECT max(seq) FROM revision x
                     WHERE x.asset_id = a.id AND x.deleted_at IS NULL
                       AND COALESCE(x.recipe_json ->> '$.nodes[0].type', '') <> 'reference_align')
-     JOIN revision_file f ON f.revision_id = r.id AND f.role = 'primary'
-     JOIN blob b ON b.hash = f.blob_hash
+     CROSS JOIN revision_file f ON f.revision_id = r.id AND f.role = 'primary'
+     CROSS JOIN blob b ON b.hash = f.blob_hash
      LEFT JOIN media_meta m ON m.blob_hash = b.hash";
 
 fn row(r: &Row<'_>) -> rusqlite::Result<AssetRow> {
@@ -376,21 +377,16 @@ fn row(r: &Row<'_>) -> rusqlite::Result<AssetRow> {
     })
 }
 
-/// 조건에 맞는 에셋을 최신순으로 `limit`개까지 읽는다. `after`는 앞 쪽의 `next`다.
-pub fn list(
-    db: &Connection,
-    f: &AssetFilter,
-    after: Option<&str>,
-    limit: u32,
-) -> Result<AssetPage> {
-    let row_of = match f.approved {
+/// 조건에 맞는 에셋. `?7`은 앞 쪽의 마지막 ID이고, 한 쪽을 읽을 때만 쓴다.
+fn matching(approved: bool) -> String {
+    let row_of = match approved {
         true => ROW.replace(
             "x.deleted_at IS NULL",
             "x.deleted_at IS NULL AND x.state = 'approved'",
         ),
         false => ROW.into(),
     };
-    let matching = format!(
+    format!(
         "{row_of} WHERE (a.deleted_at IS NOT NULL) = ?6 AND b.removed_at IS NULL
            AND (?1 IS NULL OR EXISTS (SELECT 1 FROM project_asset p WHERE p.asset_id = a.id AND p.project_id = ?1))
            AND (?2 IS NULL OR a.category = ?2)
@@ -398,7 +394,22 @@ pub fn list(
            AND (?4 IS NULL OR r.state = ?4)
            AND {}",
         tag::MATCH
-    );
+    )
+}
+
+/// 시간순 ID라 ID만으로 순서와 위치가 정해진다. 빈 BLOB은 어떤 글자보다 뒤라서, 첫 쪽이면 맨 끝부터 읽는다.
+fn page(matching: &str) -> String {
+    format!("{matching} AND a.id < COALESCE(?7, x'') ORDER BY a.id DESC LIMIT ?8")
+}
+
+/// 조건에 맞는 에셋을 최신순으로 `limit`개까지 읽는다. `after`는 앞 쪽의 `next`다.
+pub fn list(
+    db: &Connection,
+    f: &AssetFilter,
+    after: Option<&str>,
+    limit: u32,
+) -> Result<AssetPage> {
+    let matching = matching(f.approved);
     let words = tag::words(f.text.as_deref().unwrap_or_default());
     let filter = params![
         f.project_id,
@@ -417,10 +428,8 @@ pub fn list(
             })?,
         ),
     };
-    // 시간순 ID라 ID만으로 순서와 위치가 정해진다. 하나 더 읽어 다음 쪽이 있는지 본다.
-    let mut q = db.prepare(&format!(
-        "{matching} AND (?7 IS NULL OR a.id < ?7) ORDER BY a.id DESC LIMIT ?8"
-    ))?;
+    // 하나 더 읽어 다음 쪽이 있는지 본다.
+    let mut q = db.prepare(&page(&matching))?;
     let mut args = filter.to_vec();
     let more = limit.saturating_add(1);
     args.extend([&after as &dyn rusqlite::ToSql, &more]);
@@ -563,6 +572,25 @@ pub(crate) mod tests {
             (Category::Prop, Category::Character)
         );
         assert!(set("없는 ID").is_err());
+    }
+
+    /// 줄을 다시 세우면 한 쪽을 읽으려고 전부를 읽은 것이다. 시간을 재지 않고도 느려진 것을 안다.
+    #[test]
+    fn a_page_reads_only_its_own_assets() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::create(&dir.path().join("lib")).unwrap();
+        for approved in [false, true] {
+            let steps: Vec<String> = lib
+                .read(|c| {
+                    let sql = format!("EXPLAIN QUERY PLAN {}", page(&matching(approved)));
+                    let mut q = c.prepare(&sql)?;
+                    let steps = q.query_map([None::<&str>; 8], |r| r.get(3))?;
+                    Ok(steps.collect::<rusqlite::Result<_>>()?)
+                })
+                .unwrap();
+            assert!(steps[0].starts_with("SEARCH a USING"), "{steps:#?}");
+            assert!(!steps.iter().any(|s| s.contains("B-TREE FOR ORDER BY")));
+        }
     }
 
     #[test]

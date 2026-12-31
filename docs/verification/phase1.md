@@ -30,11 +30,7 @@ node scripts/smoke_installed.mjs
 
 설치 파일은 `target/release/bundle/nsis/`에 생긴다. 처음 만들 때 Tauri가 NSIS를 내려받는다. `smoke_installed.mjs`는 설치한 앱의 실제 파일 창에 경로를 넣으므로 도는 동안(약 20초) 창을 건드리지 않는다.
 
-성능을 다시 재려면 크기를 바꿔 가며 실행한다.
-
-```powershell
-cargo run --release -p studio-workflow --example bench -- 512
-```
+성능을 다시 재는 방법은 [T6-04](phase6.md)에 있다.
 
 ## 2. 실행한 결과
 
@@ -66,6 +62,8 @@ cargo run --release -p studio-workflow --example bench -- 512
 - 경로가 길면 Windows 파일 창이 `그림20~1.png` 같은 짧은 이름을 주고, 그것이 에셋 이름이 됐다.
 
 ### 성능 (TC-M24-09)
+
+아래는 1단계 때의 값이다. 지금 값과 지킬 기준은 [T6-04](phase6.md)에 있다.
 
 배포 빌드로 이미지 100장씩 두 번 쟀고, 표는 두 번째 값이다. 두 번의 차이는 대부분 10% 안쪽이다. 128px 규격으로 변환했다. CPU 8코어, 메모리 32GB.
 
