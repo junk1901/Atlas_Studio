@@ -405,7 +405,7 @@ function Detail(
   const decidable =
     image ||
     right.font !== null ||
-    (sound && right.format === "ogg") ||
+    (right.format === "ogg" && right.audio !== null) ||
     (right.model !== null && findings.data !== undefined);
   const makeable =
     (image && !measured) || (right.model !== null && !waiting) || sound;
@@ -667,7 +667,11 @@ function Detail(
         ) : (
           <div className="m-auto w-full max-w-xl p-6 pb-20">
             {sound ? (
-              <SoundView revision={right} />
+              <SoundView
+                key={ask}
+                revision={ask === "make" ? original : right}
+                bare={ask === "make"}
+              />
             ) : isVideo(right.format) ? (
               <VideoView revision={right} />
             ) : isMap(right.format) ? (
@@ -780,11 +784,7 @@ function Detail(
           onDecided={props.onDecided}
           onInfo={() => setSide("info")}
           onExport={() => go({ at: "export", revisionIds: [right.id] })}
-          onMake={
-            makeable && original.format !== "ogg"
-              ? () => setAsked("make")
-              : undefined
-          }
+          onMake={makeable ? () => setAsked("make") : undefined}
           more={(image && !makeable) || waiting ? more : undefined}
         >
           {unlicensed && (
@@ -866,11 +866,12 @@ function Detail(
         >
           {panels}
         </RenderPanel>
-      ) : sound && original.format !== "ogg" ? (
+      ) : sound ? (
         <OggPanel
-          key={`ogg${original.id}`}
+          key={`ogg${right.id}`}
           project={project}
           original={original}
+          made={right.recipe}
           onSaved={pick}
           back={back}
         />

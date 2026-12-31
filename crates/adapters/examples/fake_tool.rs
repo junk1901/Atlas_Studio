@@ -223,6 +223,12 @@ fn main() {
                 let mut child = Command::new(me).args(["hold", "1"]).spawn().expect("자식");
                 child.wait().expect("기다리기");
             }
+            // 크기를 재 달라고 했다. 언제나 -20 LUFS이고 가장 큰 곳은 절반이다.
+            if args.iter().any(|a| a == "null") {
+                let said = "lavfi.r128.I=-20.000\nlavfi.r128.true_peak=0.500\n";
+                fs::write("loud.txt", said).expect("크기");
+                return;
+            }
             let mut ogg = include_bytes!("../../../tests/fixtures/audio/tone.ogg").to_vec();
             if has("cut") {
                 ogg.extend(b"SHORT");

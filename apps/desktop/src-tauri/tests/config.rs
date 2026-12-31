@@ -35,7 +35,10 @@ fn tc_m24_04_page_can_only_load_its_own_content() {
         &"img-src 'self' http://thumb.localhost http://preview.localhost http://model.localhost blob:"
     ));
     assert!(rules.contains(&"media-src http://sound.localhost"));
-    assert!(rules.contains(&"connect-src ipc: http://ipc.localhost http://model.localhost blob:"));
+    // `sound`는 파형을 그리려고 소리의 표본을 읽을 때 쓴다. 이것도 앱 안에서만 열린다.
+    assert!(rules.contains(
+        &"connect-src ipc: http://ipc.localhost http://model.localhost http://sound.localhost blob:"
+    ));
     for word in ["unsafe", "*", "https:", "data:"] {
         assert!(!csp.contains(word), "{word}");
     }

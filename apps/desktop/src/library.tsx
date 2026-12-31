@@ -23,7 +23,7 @@ import {
   CATEGORY,
   deletedText,
   isImage,
-  isSoundRow,
+  isSound,
   keepsSize,
   moveFocus,
   RIGHTS,
@@ -88,7 +88,7 @@ export function LibraryScreen(
   const fresh = new Map(rows.map((r) => [r.id, r]));
   const picked = [...selected.values()].map((r) => fresh.get(r.id) ?? r);
   const images = picked.filter(isImage);
-  const sounds = picked.filter(isSoundRow);
+  const sounds = picked.filter((r) => isSound(r.format));
   const approved = picked.filter((r) => r.state === "approved");
   const clear = () => setSelected(new Map());
   const remove = (deleted: boolean) =>

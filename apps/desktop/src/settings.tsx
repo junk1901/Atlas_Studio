@@ -19,7 +19,7 @@ const TOOL: Record<ToolKind, { name: string; use: string }> = {
   },
   ffmpeg: {
     name: "FFmpeg",
-    use: "WAV, MP3, M4A의 길이를 읽고 OGG로 바꿉니다. 앱에 들어 있지 않으므로 따로 설치해야 합니다. 없어도 소리의 원본은 보관합니다.",
+    use: "소리의 길이를 읽고, 자르거나 크기를 맞춰 OGG로 바꿉니다. 앱에 들어 있지 않으므로 따로 설치해야 합니다. 없어도 소리의 원본은 보관합니다.",
   },
   blender: {
     name: "Blender",

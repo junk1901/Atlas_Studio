@@ -8,7 +8,7 @@ use std::{
 };
 
 use serde::Deserialize;
-use studio_core::{AppError, AudioInfo, Cancel, ErrorCode, Result, VideoInfo};
+use studio_core::{AppError, AudioInfo, Cancel, ErrorCode, Result, SoundEdit, VideoInfo};
 
 use crate::process::{Run, run};
 
@@ -277,13 +277,103 @@ fn split(mut bytes: &[u8]) -> Option<Vec<Picture>> {
     (!all.is_empty()).then_some(all)
 }
 
+/// 맞출 수 있는 크기(LUFS).
+const LOUDNESS: std::ops::RangeInclusive<i32> = -40..=-5;
+/// 이보다 크면 재생할 때 소리가 찢어진다(dBTP).
+const PEAK: f64 = -1.0;
+/// 이보다 작으면 소리가 없는 것이다(LUFS).
+pub const SILENT: f64 = -69.0;
+
+/// 고친 뒤의 길이(ms)와, 그렇게 고치는 필터.
+struct Plan {
+    length_ms: u32,
+    filter: String,
+}
+
+/// 할 수 없는 것을 시키면 까닭을 알린다. 표본을 세어 자르므로 이음매가 어긋나지 않는다.
+fn plan(edit: &SoundEdit, info: &AudioInfo) -> Result<Plan> {
+    let bad = |why: &str| Err(AppError::new(ErrorCode::InvalidInput).with_detail(why));
+    let samples = |ms: u32| u64::from(ms) * u64::from(info.sample_rate) / 1000;
+    let end = edit.end_ms.unwrap_or(info.duration_ms);
+    if edit.start_ms >= end || end > info.duration_ms {
+        return bad("끝은 시작보다 뒤이고 소리의 길이 안이어야 합니다");
+    }
+    let length = end - edit.start_ms;
+    if edit.fade_in_ms.saturating_add(edit.fade_out_ms) > length {
+        return bad("서서히 커지고 작아지는 시간이 소리보다 깁니다");
+    }
+    if edit.loudness.is_some_and(|l| !LOUDNESS.contains(&l)) {
+        return bad("맞출 수 있는 크기는 -40부터 -5 LUFS까지입니다");
+    }
+    let mut filter = format!("[0:a:0]atrim=start_sample={}", samples(edit.start_ms));
+    // 파일에 적힌 길이는 실제와 조금 다를 수 있다. 끝을 고르지 않았으면 있는 만큼 다 쓴다.
+    if edit.end_ms.is_some() {
+        filter += &format!(":end_sample={}", samples(end));
+    }
+    filter += ",asetpts=PTS-STARTPTS,aformat=sample_fmts=fltp";
+    if edit.fade_in_ms > 0 {
+        filter += &format!(",afade=t=in:ns={}", samples(edit.fade_in_ms));
+    }
+    if edit.fade_out_ms > 0 {
+        let (from, long) = (
+            samples(length - edit.fade_out_ms),
+            samples(edit.fade_out_ms),
+        );
+        filter += &format!(",afade=t=out:ss={from}:ns={long}");
+    }
+    let Some(over) = edit.loop_ms else {
+        return Ok(Plan {
+            length_ms: length,
+            filter,
+        });
+    };
+    if edit.fade_in_ms + edit.fade_out_ms > 0 {
+        return bad("반복할 소리는 서서히 커지거나 작아지게 할 수 없습니다");
+    }
+    if samples(over) == 0 || over > length / 2 {
+        return bad("겹치는 시간은 소리의 절반보다 짧아야 합니다");
+    }
+    // 끝부분을 떼어 처음에 겹친다. 그러면 새 끝에서 새 처음으로 원래 소리가 그대로 이어진다.
+    let (rest, over_samples) = (samples(length - over), samples(over));
+    filter += &format!(
+        ",asplit[a][b];[a]atrim=start_sample={rest},asetpts=PTS-STARTPTS,afade=t=out:ns={over_samples}[tail];\
+         [b]atrim=end_sample={rest},afade=t=in:ns={over_samples}[head];\
+         [head][tail]amix=inputs=2:normalize=0:duration=first"
+    );
+    Ok(Plan {
+        length_ms: length - over,
+        filter,
+    })
+}
+
+/// 이 소리에 할 수 있는 것인지 미리 본다.
+pub fn check(edit: &SoundEdit, info: &AudioInfo) -> Result<()> {
+    plan(edit, info).map(drop)
+}
+
+/// 크기가 `now`이고 가장 큰 곳이 `peak`인 소리를 `want`로 맞출 때 키울 정도(dB). 찢어지기 직전까지만 키운다.
+fn gain(want: i32, now: f64, peak: f64) -> f64 {
+    let room = PEAK - 20.0 * peak.max(1e-9).log10();
+    match now < SILENT {
+        true => 0.0,
+        false => (f64::from(want) - now).min(room),
+    }
+}
+
+/// FFmpeg가 적은 마지막 값.
+fn last(said: &str, key: &str) -> Option<f64> {
+    said.lines()
+        .rev()
+        .find_map(|l| l.strip_prefix(key)?.strip_prefix('=')?.parse().ok())
+}
+
 /// `file`을 OGG로 바꾼다. `dir`에 원본의 사본과 결과를 쓴다. 채널 수와 표본율은 원본을 따르고, 표지
 /// 그림은 버린다. 같은 입력과 같은 FFmpeg로는 언제나 같은 파일이 나온다.
 pub fn to_ogg(
     ffmpeg: &Path,
     file: &[u8],
     format: &str,
-    quality: u8,
+    (quality, edit): (u8, &SoundEdit),
     dir: &Path,
     max: u64,
     cancel: &Cancel,
@@ -291,8 +381,7 @@ pub fn to_ogg(
     let [input, output] = ["in", "out.ogg"].map(|n| dir.join(n));
     fs::write(&input, file)?;
     let from = probe(ffmpeg, &input, format, cancel)?;
-    let quality = quality.to_string();
-    let args = [
+    let head = [
         "-nostdin",
         "-v",
         "error",
@@ -302,8 +391,57 @@ pub fn to_ogg(
         demuxer(format),
         "-i",
         "in",
-        "-map",
-        "0:a:0",
+    ];
+    let go = |rest: &[&str]| {
+        let args: Vec<_> = head.iter().chain(rest).map(OsStr::new).collect();
+        let run = run(&Run {
+            exe: ffmpeg,
+            args: &args,
+            dir,
+            limit: Duration::from_secs(600),
+            cancel,
+            tick: &|| {},
+        });
+        run.map_err(blame)
+    };
+    let failed = |why: String| AppError::new(ErrorCode::ToolFailed).with_detail(why);
+    let Plan {
+        length_ms,
+        mut filter,
+    } = plan(edit, &from)?;
+    let mut loudness = None;
+    if let Some(want) = edit.loudness {
+        // 크기는 0.4초씩 재므로 짧은 소리에는 조용한 뒤를 붙여 잰다.
+        let measure = format!(
+            "{filter},apad=whole_dur=0.5,ebur128=peak=true:metadata=1,ametadata=mode=print:file=loud.txt[out]"
+        );
+        go(&[
+            "-filter_complex",
+            &measure,
+            "-map",
+            "[out]",
+            "-f",
+            "null",
+            "-",
+        ])?;
+        let said = fs::read_to_string(dir.join("loud.txt")).unwrap_or_default();
+        let read =
+            |key| last(&said, key).ok_or_else(|| failed("소리의 크기를 재지 못했습니다".into()));
+        let now = read("lavfi.r128.I")?;
+        let more = gain(want, now, read("lavfi.r128.true_peak")?);
+        filter += &format!(",volume={more:.3}dB");
+        loudness = Some(now + more);
+    }
+    filter += "[out]";
+    // 고친 것이 없으면 거치지 않는다. 전에 바꾼 것과 바이트까지 같다.
+    let source = match *edit == SoundEdit::default() {
+        true => vec!["-map", "0:a:0"],
+        false => vec!["-filter_complex", &filter, "-map", "[out]"],
+    };
+    // 1초쯤인 한 쪽에 다 담기면 FFmpeg로 읽는 재생기가 끝의 128표본을 흘린다. 짧은 소리는 잘게 나눈다.
+    let page = if length_ms < 2000 { "1" } else { "1000000" };
+    let quality = quality.to_string();
+    let make = [
         "-c:a",
         "libvorbis",
         "-q:a",
@@ -314,20 +452,12 @@ pub fn to_ogg(
         "+bitexact",
         "-f",
         "ogg",
+        "-page_duration",
+        page,
         "-y",
         "out.ogg",
-    ]
-    .map(OsStr::new);
-    run(&Run {
-        exe: ffmpeg,
-        args: &args,
-        dir,
-        limit: Duration::from_secs(600),
-        cancel,
-        tick: &|| {},
-    })
-    .map_err(blame)?;
-    let failed = |why: String| AppError::new(ErrorCode::ToolFailed).with_detail(why);
+    ];
+    go(&[&source[..], &make].concat())?;
     let size = fs::metadata(&output).map(|m| m.len());
     if size.map_err(|_| failed("FFmpeg가 OGG를 만들지 않았습니다".into()))? > max {
         return Err(AppError::new(ErrorCode::LimitExceeded).with_detail("out.ogg"));
@@ -343,6 +473,8 @@ pub fn to_ogg(
         bytes: fs::read(output)?,
         from,
         to,
+        length_ms,
+        loudness,
     })
 }
 
@@ -352,6 +484,10 @@ pub struct Ogg {
     pub bytes: Vec<u8>,
     pub from: AudioInfo,
     pub to: AudioInfo,
+    /// 고친 뒤에 되어야 하는 길이.
+    pub length_ms: u32,
+    /// 크기를 맞추었으면 맞춘 뒤의 크기(LUFS). 찢어지지 않게 하느라 바란 것보다 작을 수 있다.
+    pub loudness: Option<f64>,
 }
 
 /// 시험용 실행 파일을 FFmpeg의 이름으로 `dir`에 놓는다.
@@ -372,6 +508,14 @@ mod tests {
     use studio_core::{ErrorCode, ToolKind};
 
     const MAX: u64 = 1 << 20;
+    const KEEP: SoundEdit = SoundEdit {
+        start_ms: 0,
+        end_ms: None,
+        fade_in_ms: 0,
+        fade_out_ms: 0,
+        loudness: None,
+        loop_ms: None,
+    };
 
     fn info(duration_ms: u32, channels: u32, sample_rate: u32) -> AudioInfo {
         AudioInfo {
@@ -405,8 +549,17 @@ mod tests {
     fn tc_m16_04_makes_ogg_and_reports_both_lengths() {
         let dir = tempfile::tempdir().unwrap();
         let exe = fake(&tool(), &dir.path().join("bin"));
-        let make =
-            |bytes: &[u8], max| to_ogg(&exe, bytes, "wav", 5, dir.path(), max, &Cancel::default());
+        let make = |bytes: &[u8], max| {
+            to_ogg(
+                &exe,
+                bytes,
+                "wav",
+                (5, &KEEP),
+                dir.path(),
+                max,
+                &Cancel::default(),
+            )
+        };
         let made = make(b"RIFF", MAX).unwrap();
         assert!(made.bytes.starts_with(b"OggS"));
         assert_eq!(
@@ -420,7 +573,204 @@ mod tests {
         );
     }
 
-    /// 실제 FFmpeg로 세 형식을 바꾼다. 실행: `STUDIO_FFMPEG`에 ffmpeg.exe의 경로를 적고
+    #[test]
+    fn tc_m16_02_only_possible_edits_are_accepted() {
+        let info = info(1000, 1, 44_100);
+        let length = |edit: SoundEdit| plan(&edit, &info).map(|p| p.length_ms).map_err(|e| e.code);
+        let bad = Err(ErrorCode::InvalidInput);
+        let part = |start_ms, end_ms| SoundEdit {
+            start_ms,
+            end_ms,
+            ..KEEP
+        };
+        assert_eq!(length(KEEP), Ok(1000));
+        assert_eq!(length(part(200, Some(700))), Ok(500));
+        for wrong in [part(700, Some(700)), part(0, Some(1001)), part(1000, None)] {
+            assert_eq!(length(wrong), bad);
+        }
+        let fade = |fade_in_ms, fade_out_ms| SoundEdit {
+            fade_in_ms,
+            fade_out_ms,
+            ..part(500, None)
+        };
+        assert_eq!(length(fade(250, 250)), Ok(500));
+        assert_eq!(length(fade(250, 251)), bad);
+        assert_eq!(length(fade(u32::MAX, 1)), bad);
+        let looped = |ms, edit| SoundEdit {
+            loop_ms: Some(ms),
+            ..edit
+        };
+        assert_eq!(length(looped(100, KEEP)), Ok(900), "겹친 만큼 짧아진다");
+        assert_eq!(length(looped(501, KEEP)), bad);
+        assert_eq!(length(looped(0, KEEP)), bad);
+        assert_eq!(length(looped(10, fade(1, 0))), bad);
+        let loud = |l| SoundEdit {
+            loudness: Some(l),
+            ..KEEP
+        };
+        assert_eq!((length(loud(-18)), length(loud(0))), (Ok(1000), bad));
+    }
+
+    #[test]
+    fn tc_m16_02_loudness_stops_before_it_breaks_up() {
+        // 가장 큰 곳이 절반(-6dB)이면 5dB까지만 키울 수 있다.
+        assert_eq!(gain(-18, -20.0, 0.5), 2.0);
+        assert!((gain(-10, -20.0, 0.5) - 5.02).abs() < 0.01);
+        assert_eq!(gain(-24, -20.0, 1.0), -4.0);
+        assert_eq!(gain(-18, -70.0, 0.0), 0.0, "아무 소리도 없다");
+
+        let dir = tempfile::tempdir().unwrap();
+        let exe = fake(&tool(), &dir.path().join("bin"));
+        let made = |want| {
+            let edit = SoundEdit {
+                loudness: Some(want),
+                ..KEEP
+            };
+            let none = Cancel::default();
+            to_ogg(&exe, b"RIFF", "wav", (5, &edit), dir.path(), MAX, &none).unwrap()
+        };
+        assert_eq!(made(-18).loudness, Some(-18.0));
+        assert!((made(-10).loudness.unwrap() + 14.98).abs() < 0.01);
+    }
+
+    /// 만든 소리를 풀어 표본을 읽고, 크기(LUFS)를 다시 잰다.
+    fn hear(exe: &Path, ogg: &[u8]) -> (Vec<f32>, f64) {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.ogg"), ogg).unwrap();
+        let ran = std::process::Command::new(exe)
+            .current_dir(dir.path())
+            .args(["-v", "info", "-i", "a.ogg", "-f", "f32le", "a.raw"])
+            .args(["-af", "apad=whole_dur=0.5,ebur128", "-f", "null", "-"])
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&ran.stderr).into_owned();
+        let at = said.rfind("I:").expect("크기");
+        let loud = said[at + 2..].split_whitespace().next().unwrap().parse();
+        let raw = fs::read(dir.path().join("a.raw")).unwrap();
+        let samples = raw
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| f32::from_le_bytes(*b));
+        (samples.collect(), loud.unwrap())
+    }
+
+    /// 실제 FFmpeg로 고친 소리를 다시 재 본다. 실행: `STUDIO_FFMPEG`에 ffmpeg.exe의 경로를 적고
+    /// `cargo test -p studio-adapters real_ffmpeg -- --ignored`.
+    #[test]
+    #[ignore = "FFmpeg가 깔린 PC에서만 실행한다"]
+    fn tc_m16_02_real_ffmpeg_edits_as_asked() {
+        let exe = std::env::var_os("STUDIO_FFMPEG").expect("STUDIO_FFMPEG이 필요합니다");
+        let exe = Path::new(&exe);
+        const RATE: usize = 44_100;
+        // 2초짜리 사인파. 앞의 1초는 작고 뒤는 크다. 진동수가 딱 떨어지지 않아 그대로 이으면 튄다.
+        let wave = |i: usize| {
+            let size = if i < RATE { 0.05 } else { 0.2 };
+            size * (i as f64 / RATE as f64 * 313.7 * std::f64::consts::TAU).sin()
+        };
+        let sound = |count: usize| {
+            let data: Vec<u8> = (0..count)
+                .flat_map(|i| ((wave(i) * 32767.0) as i16).to_le_bytes())
+                .collect();
+            let head = |v: &[u32]| v.iter().flat_map(|n| n.to_le_bytes()).collect::<Vec<_>>();
+            let len = data.len() as u32;
+            let format = head(&[16, 0x0001_0001, RATE as u32, RATE as u32 * 2, 0x0010_0002]);
+            [
+                &b"RIFF"[..],
+                &head(&[36 + len]),
+                b"WAVEfmt ",
+                &format,
+                b"data",
+                &head(&[len]),
+                &data,
+            ]
+            .concat()
+        };
+        let long = sound(RATE * 2);
+        let make = |bytes: &[u8], edit: SoundEdit| {
+            let dir = tempfile::tempdir().unwrap();
+            let none = Cancel::default();
+            let made = to_ogg(exe, bytes, "wav", (8, &edit), dir.path(), MAX, &none).unwrap();
+            assert!(
+                made.to.duration_ms.abs_diff(made.length_ms) <= 1,
+                "{edit:?}"
+            );
+            let (samples, loud) = hear(exe, &made.bytes);
+            (samples, loud, made)
+        };
+        let near = |a: f64, b: f64, slack: f64| assert!((a - b).abs() < slack, "{a} != {b}");
+        let size = |s: &[f32]| s.iter().fold(0f32, |m, v| m.max(v.abs()));
+
+        // 자른 곳이 원본의 그 자리다.
+        let part = SoundEdit {
+            start_ms: 1200,
+            end_ms: Some(1700),
+            ..KEEP
+        };
+        let (s, ..) = make(&long, part.clone());
+        assert_eq!(s.len(), RATE / 2);
+        let from = RATE * 12 / 10;
+        for i in (500..s.len() - 500).step_by(97) {
+            near(s[i].into(), wave(from + i), 0.02);
+        }
+        // 처음과 끝이 서서히 커지고 작아진다.
+        let (s, ..) = make(
+            &long,
+            SoundEdit {
+                fade_in_ms: 100,
+                fade_out_ms: 200,
+                ..part.clone()
+            },
+        );
+        assert!(size(&s[..200]) < 0.02 && size(&s[s.len() - 200..]) < 0.02);
+        near(size(&s[2000..2400]).into(), 0.1, 0.02);
+        near(size(&s[8000..12_000]).into(), 0.2, 0.02);
+
+        // 크기를 맞춘다. 아주 짧은 소리도 된다.
+        let loud = |want| SoundEdit {
+            loudness: Some(want),
+            ..KEEP
+        };
+        for bytes in [&long, &sound(RATE / 10)] {
+            for want in [-30, -24, -18] {
+                let (_, now, made) = make(bytes, loud(want));
+                near(now, want.into(), 0.5);
+                near(made.loudness.unwrap(), want.into(), 0.01);
+            }
+        }
+        // 찢어지지 않는 데까지만 키운다.
+        let (s, now, made) = make(&long, loud(-5));
+        assert!(now < -5.5 && size(&s) < 1.0, "{now}");
+        near(made.loudness.unwrap(), now, 0.5);
+
+        // 반복하면 끝에서 처음으로 넘어갈 때 튀지 않는다.
+        let jump = |s: &[f32]| (s[0] - s[s.len() - 1]).abs();
+        let cut = SoundEdit {
+            start_ms: 1000,
+            end_ms: Some(1903),
+            ..KEEP
+        };
+        let step = 0.2 * 313.7 * std::f32::consts::TAU / RATE as f32;
+        assert!(
+            jump(&make(&long, cut.clone()).0) > step * 4.0,
+            "그대로면 튄다"
+        );
+        for over in [10, 300] {
+            let looped = SoundEdit {
+                loop_ms: Some(over),
+                loudness: Some(-20),
+                ..cut.clone()
+            };
+            let (s, now, _) = make(&long, looped);
+            assert_eq!(s.len(), (903 - over as usize) * RATE / 1000);
+            let step = step * size(&s) / 0.2;
+            assert!(jump(&s) < step * 1.5, "{over}: {} > {step}", jump(&s));
+            near(now, -20.0, 0.5);
+        }
+        assert_eq!(make(&long, part.clone()).2.bytes, make(&long, part).2.bytes);
+    }
+
+    /// 실제 FFmpeg로 여러 형식을 바꾼다. 실행: `STUDIO_FFMPEG`에 ffmpeg.exe의 경로를 적고
     /// `cargo test -p studio-adapters real_ffmpeg -- --ignored`.
     #[test]
     #[ignore = "FFmpeg가 깔린 PC에서만 실행한다"]
@@ -439,8 +789,18 @@ mod tests {
             let bytes = fs::read(&path).unwrap();
             let none = Cancel::default();
             assert_eq!(probe(exe, &path, format, &none).unwrap(), said, "{name}");
-            let make =
-                |quality| to_ogg(exe, &bytes, format, quality, dir.path(), MAX, &none).unwrap();
+            let make = |quality| {
+                to_ogg(
+                    exe,
+                    &bytes,
+                    format,
+                    (quality, &KEEP),
+                    dir.path(),
+                    MAX,
+                    &none,
+                )
+                .unwrap()
+            };
             let made = make(5);
             assert_eq!(made.from, said, "{name}");
             assert_eq!(
@@ -456,7 +816,7 @@ mod tests {
             assert!(make(9).bytes.len() > make(0).bytes.len(), "{name}");
             // 뒤가 잘린 MP3는 길이가 달라지고, 나머지는 읽지 못한다.
             let cut = &bytes[..bytes.len() / 2];
-            let cut = to_ogg(exe, cut, format, 5, dir.path(), MAX, &none);
+            let cut = to_ogg(exe, cut, format, (5, &KEEP), dir.path(), MAX, &none);
             match format {
                 "m4a" => assert_eq!(cut.unwrap_err().code, ErrorCode::FileTruncated),
                 "mp3" => assert!(cut.unwrap().to.duration_ms < 900),

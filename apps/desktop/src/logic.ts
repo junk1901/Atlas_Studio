@@ -48,6 +48,7 @@ import type { SheetMeta } from "./bindings/SheetMeta";
 import type { SheetRow } from "./bindings/SheetRow";
 import type { SheetTag } from "./bindings/SheetTag";
 import type { Skeleton } from "./bindings/Skeleton";
+import type { SoundEdit } from "./bindings/SoundEdit";
 import type { SourceOrigin } from "./bindings/SourceOrigin";
 import type { StylePreset } from "./bindings/StylePreset";
 import type { TurnFrame } from "./bindings/TurnFrame";
@@ -189,10 +190,7 @@ export const isAse = (format: string) => ["ase", "aseprite"].includes(format);
 export const isImage = (r: { width: number | null }) => r.width !== null;
 /** OGG로 바꿀 수 있는 원본. Rust의 `sound::readable`과 같아야 한다. */
 export const isSound = (format: string) =>
-  ["wav", "mp3", "m4a"].includes(format);
-/** 목록의 형식은 최신 결과의 것이다. 결과가 둘 이상인 OGG는 앱이 바꾼 것이다. */
-export const isSoundRow = (r: AssetRow) =>
-  isSound(r.format) || (r.format === "ogg" && r.revision_count > 1);
+  ["wav", "mp3", "m4a", "ogg", "flac"].includes(format);
 
 /** 그림을 꺼낼 수 있는 영상. Rust의 `turntable::readable`과 같아야 한다. */
 export const isVideo = (format: string) => ["mp4", "webm"].includes(format);
@@ -887,6 +885,83 @@ export function sliceProblem(
     : "모서리를 지킬 곳을 하나는 정해 주세요.";
 }
 
+/** 파형의 칸마다 가장 큰 값. 작은 소리도 보이게 가장 큰 곳을 1로 친다. */
+export function peaksOf(channels: Float32Array[], columns: number): number[] {
+  const peaks = new Array<number>(columns).fill(0);
+  for (const samples of channels) {
+    const wide = samples.length / columns;
+    samples.forEach((v, i) => {
+      const at = Math.floor(i / wide);
+      peaks[at] = Math.max(peaks[at] ?? 0, Math.abs(v));
+    });
+  }
+  const top = Math.max(...peaks);
+  return top ? peaks.map((p) => p / top) : peaks;
+}
+
+/** 앞뒤의 조용한 곳을 뺀 자리(ms). 가장 큰 곳의 1%(-40dB)보다 작으면 조용한 것이다. 소리가 없으면 없다. */
+export function loudPart(
+  channels: Float32Array[],
+  rate: number,
+): [number, number] | null {
+  let top = 0;
+  for (const s of channels) for (const v of s) top = Math.max(top, Math.abs(v));
+  if (!top) return null;
+  const loud = (v: number) => Math.abs(v) > top * 0.01;
+  const all = Math.max(...channels.map((s) => s.length));
+  const first = channels.map((s) => s.findIndex(loud)).filter((i) => i >= 0);
+  const last = channels.map((s) => s.findLastIndex(loud));
+  const ms = (samples: number) => (samples * 1000) / rate;
+  return [
+    Math.max(0, Math.floor(ms(Math.min(...first))) - 10),
+    Math.min(Math.floor(ms(all)), Math.ceil(ms(Math.max(...last) + 1)) + 10),
+  ];
+}
+
+export const REPEAT = {
+  none: "한 번만",
+  tight: "반복 (음악)",
+  soft: "부드럽게 이어 반복 (바람, 빗소리)",
+};
+export type Repeat = keyof typeof REPEAT;
+/** 끝을 처음과 겹칠 시간. 음악은 박자가 어긋나지 않게 튀는 소리만 없앤다. */
+export const overlap = (repeat: Repeat, length: number): number | null =>
+  repeat === "none"
+    ? null
+    : Math.max(
+        1,
+        Math.min(repeat === "tight" ? 10 : 1000, Math.floor(length / 4)),
+      );
+export const repeatOf = (ms: number | null): Repeat =>
+  ms === null ? "none" : ms > 10 ? "soft" : "tight";
+
+/** 그렇게 고칠 수 없는 까닭. Rust의 `ffmpeg::plan`과 같아야 한다. */
+export function soundProblem(e: SoundEdit, length: number): string | null {
+  const end = e.end_ms ?? length;
+  if (e.start_ms >= end || end > length)
+    return "끝은 시작보다 뒤이고 소리의 길이 안이어야 합니다.";
+  return e.fade_in_ms + e.fade_out_ms > end - e.start_ms
+    ? "서서히 커지고 작아지는 시간이 남은 소리보다 깁니다."
+    : null;
+}
+
+/** 결과를 만들 때 고친 것. 고치지 않았으면 비어 있다. */
+export function editText(e: SoundEdit): string {
+  const cut = [
+    e.start_ms ? `${e.start_ms / 1000}초부터` : "",
+    e.end_ms === null ? "" : `${e.end_ms / 1000}초까지`,
+  ].filter(Boolean);
+  return [
+    cut.length ? `${cut.join(" ")} 자름` : "",
+    e.fade_in_ms ? "서서히 커짐" : "",
+    e.fade_out_ms ? "서서히 작아짐" : "",
+    e.loudness === null ? "" : "크기 맞춤",
+    e.loop_ms === null ? "" : "반복",
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
 function lengthText(ms: number): string {
   const tenths = Math.round(ms / 100);
   return tenths < 600
@@ -922,11 +997,13 @@ export function kindOf(
   if (isPalette(r.format)) return "색";
   if (isFont(r.format)) return "폰트";
   if (isVideo(r.format)) return "영상";
-  return isSound(r.format) || r.format === "ogg" ? "소리" : "파일";
+  return isSound(r.format) ? "소리" : "파일";
 }
-/** 그림이나 OGG로 만들 수 있는 원본인가. */
+/** 그림이나 OGG로 만들 원본인가. 받은 OGG는 만들 것 없이 쓸지만 정하면 된다. */
 export const makeable = (r: AssetRow) =>
-  isImage(r) || is3d(r.format) || isSoundRow(r);
+  isImage(r) ||
+  is3d(r.format) ||
+  (isSound(r.format) && (r.format !== "ogg" || r.revision_count > 1));
 
 export const SIDE: Partial<Record<string, string>> = {
   S: "앞",
@@ -955,7 +1032,7 @@ export function rowStatus(r: AssetRow): string {
   if (isVideo(r.format)) return "영상";
   const model = is3d(r.format);
   if (model && r.state === "draft") return "3D 모델";
-  if (!model && !isImage(r) && !isSoundRow(r) && !isFont(r.format))
+  if (!model && !isImage(r) && !isSound(r.format) && !isFont(r.format))
     return "보관만";
   if (r.state !== "approved" || r.rights === "cleared") return STATE[r.state];
   const rights = r.rights === "restricted" ? "사용 제한" : "출처 확인 필요";

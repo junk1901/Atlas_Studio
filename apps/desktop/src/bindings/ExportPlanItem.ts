@@ -29,4 +29,8 @@ engine_paths: Array<string>,
 /**
  * 같은 까닭의 파일이지만, 이미 있고 사람이 그 안에서 맵이나 충돌을 만들었을 수 있어 그대로 두는 것.
  */
-kept_paths: Array<string>, rights: Rights, };
+kept_paths: Array<string>, 
+/**
+ * 반복해 쓰게 만든 소리.
+ */
+looped: boolean, rights: Rights, };

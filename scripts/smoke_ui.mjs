@@ -1009,6 +1009,35 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
     const files = [readdirSync(join(game, "ui")), readdirSync(join(game, "font"))].flat().sort();
     check("TC-M14-01 배율별 그림과 폰트가 함께 나간다", ["시작 단추.png", "시작 단추@2x.png", "시작 단추@3x.png", "시작 단추.tscn", "시작 단추@3x.tres", "tiny.ttf"].every((f) => files.includes(f)), files);
   }
+  // 소리 고치기 (T5-05). 파형을 보며 자르고, 크기와 반복을 정하고, Godot에서 저절로 반복하게 내보낸다.
+  {
+    // 0.5초 가운데 0.1초부터 0.4초까지만 소리가 난다.
+    const wav = Buffer.alloc(44 + 22_050);
+    wav.write("RIFF", 0); wav.writeUInt32LE(36 + 22_050, 4); wav.write("WAVEfmt ", 8);
+    [[16, 16], [1, 20, 2], [1, 22, 2], [22_050, 24], [44_100, 28], [2, 32, 2], [16, 34, 2]].forEach(([v, at, size = 4]) => { wav.writeUIntLE(v, at, size); });
+    wav.write("data", 36); wav.writeUInt32LE(22_050, 40);
+    for (let i = 2205; i < 8820; i++) wav.writeInt16LE(Math.round(Math.sin(i / 7) * 9000), 44 + i * 2);
+    writeFileSync(join(temp, "바람 소리.wav"), wav);
+    pick(join(temp, "바람 소리.wav"));
+    const shape = await run(`await press("모든 에셋"); await press("가져오기"); await press("파일 고르기"); await press("1개 가져오기"); await heading("바람 소리"); const line = await wait("파형", () => document.querySelector('svg[aria-label="소리의 모양"] path')); return line.getAttribute("d").split("M").slice(1).map((s) => Number(s.split("V")[1]) - 1)`);
+    const loud = shape.map((v, i) => (v > 0.5 ? i / shape.length : -1)).filter((v) => v >= 0);
+    check("TC-M16-01 파형이 소리가 나는 자리를 보여 준다", Math.abs(loud[0] - 0.2) < 0.02 && Math.abs(loud.at(-1) - 0.8) < 0.02, [loud[0], loud.at(-1)]);
+    const cut = await run(`await press("앞뒤 조용한 곳 빼기"); return [(await control("시작(초)")).value, (await control("끝(초)")).value]`);
+    check("TC-M16-02 앞뒤의 조용한 곳을 한 번에 뺀다", cut.join() === "0.09,0.41", cut);
+    await run(`await fill("시작(초)", "0.45"); await see("끝은 시작보다 뒤이고"); if (button("OGG로 바꾸기")) throw new Error("잘못된 자리를 막지 않는다"); await fill("시작(초)", "0.1"); await fill("반복", "반복 (음악)"); await fill("소리 크기", "크게 (꼭 들려야 하는 소리)"); await press("고른 부분 듣기"); await see("멈추기"); await wait("들리는 자리", () => document.querySelector("section.dock .bg-good"))`);
+    await shot("sound-edit");
+    await run(`await press("멈추기"); await press("OGG로 바꾸기"); await see("이 소리를 쓸까요?"); await see("0.1초부터 0.41초까지 자름, 크기 맞춤, 반복"); await press("반복해서 듣기"); await press("멈추기")`);
+    await shot("sound-edited");
+    const kept = await run(`await press("고치기"); await wait("앞에서 고른 값", () => control("시작(초)")); return Promise.all(["시작(초)", "끝(초)", "반복", "소리 크기"].map(async (n) => (await control(n)).value))`);
+    check("TC-M16-02 고친 것을 기억해 원본에서 다시 만든다", kept.join() === "0.1,0.41,tight,-14", kept);
+    const game = join(temp, "소리 게임");
+    mkdirSync(game);
+    pick(game);
+    await run(`await press("돌아가기"); await press("이 소리 쓰기"); await see("이 소리를 쓰기로 했습니다"); await press("모든 에셋"); await mark("바람 소리"); await press("1개 내보내기"); await press(button("폴더 바꾸기") ? "폴더 바꾸기" : "내보낼 폴더 고르기"); await fill("용도", "비상업용"); await fill("쓸 게임 엔진", "Godot"); await see("Godot에서 저절로 반복하게"); await see("반복하는 소리입니다."); await press("1개 내보내기"); await see("폴더로 내보냈습니다")`);
+    await shot("sound-export");
+    const sent = readdirSync(join(game, "audio")).sort();
+    check("TC-M16-02 반복할 소리는 Godot 설정과 함께 나간다", sent.join() === "바람 소리.ogg,바람 소리.ogg.import", sent);
+  }
   const unknown = problems.filter((p) => p !== known);
   check("화면 오류와 막힌 요청이 없다", unknown.length === 0, unknown);
 }, { testServer: `http://127.0.0.1:${fake.address().port}` });

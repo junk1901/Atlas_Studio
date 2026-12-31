@@ -565,6 +565,8 @@ pub struct ExportPlanItem {
     pub engine_paths: Vec<String>,
     /// 같은 까닭의 파일이지만, 이미 있고 사람이 그 안에서 맵이나 충돌을 만들었을 수 있어 그대로 두는 것.
     pub kept_paths: Vec<String>,
+    /// 반복해 쓰게 만든 소리.
+    pub looped: bool,
     pub rights: Rights,
 }
 

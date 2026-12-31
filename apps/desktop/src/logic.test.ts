@@ -11,6 +11,7 @@ import type { Recipe } from "./bindings/Recipe";
 import type { ReferenceSet } from "./bindings/ReferenceSet";
 import type { Revision } from "./bindings/Revision";
 import type { SheetTag } from "./bindings/SheetTag";
+import type { SoundEdit } from "./bindings/SoundEdit";
 import type { TurnFrame } from "./bindings/TurnFrame";
 import type { Unpacked } from "./bindings/Unpacked";
 import { modelUrl } from "./ipc";
@@ -36,6 +37,7 @@ import {
   directions,
   dotSizes,
   drawable,
+  editText,
   elapsedText,
   enlarge,
   errorAt,
@@ -53,11 +55,12 @@ import {
   guessSide,
   heightOf,
   hints,
-  isSoundRow,
+  isSound,
   jobProgress,
   jobStatus,
   jobTitle,
   kindOf,
+  loudPart,
   type ModelPart,
   makeable,
   measuredText,
@@ -71,9 +74,11 @@ import {
   nextFrame,
   onlyMade,
   orderOf,
+  overlap,
   type Placed,
   parseRows,
   parseTags,
+  peaksOf,
   placeAll,
   placeNote,
   playOrder,
@@ -84,6 +89,7 @@ import {
   reduceGoals,
   reduceSource,
   removeStep,
+  repeatOf,
   resized,
   resultSize,
   retopoGoal,
@@ -100,6 +106,7 @@ import {
   sideAt,
   sideFrame,
   sliceProblem,
+  soundProblem,
   stepAt,
   stepsText,
   stepsToAdd,
@@ -203,14 +210,11 @@ describe("에셋 상태 문구", () => {
     const ogg = { ...file, format: "ogg", state: "in_review" } as const;
     expect(rowStatus({ ...file, format: "mp3" })).toBe("원본");
     expect(rowStatus({ ...ogg, revision_count: 2 })).toBe("확인 전");
-    expect(rowStatus({ ...file, format: "ogg" })).toBe("보관만");
-    const sounds = [
-      { ...file, format: "m4a" },
-      { ...ogg, revision_count: 2 },
-      { ...file, format: "ogg" },
-      row,
-    ].map(isSoundRow);
-    expect(sounds).toEqual([true, true, false, false]);
+    // 받은 OGG도 고칠 수 있고, 그대로 쓸 수도 있다.
+    expect(rowStatus({ ...file, format: "ogg" })).toBe("원본");
+    for (const format of ["wav", "mp3", "m4a", "flac", "ogg"])
+      expect(isSound(format)).toBe(true);
+    expect(isSound(row.format)).toBe(false);
   });
   test("소리의 정보를 읽기 좋게 쓴다", () => {
     const text = (duration_ms: number, channels: number) =>
@@ -218,6 +222,66 @@ describe("에셋 상태 문구", () => {
     expect(text(1204, 2)).toBe("1.2초, 스테레오, 44,100Hz");
     expect(text(125_000, 1)).toBe("2분 5초, 모노, 44,100Hz");
     expect(text(59_960, 6)).toBe("1분 0초, 6채널, 44,100Hz");
+  });
+});
+
+describe("소리 고치기", () => {
+  const sound = (from: number, to: number) => {
+    const s = new Float32Array(1000);
+    for (let i = from; i < to; i++) s[i] = i % 2 ? 0.25 : -0.5;
+    return s;
+  };
+  test("파형은 가장 큰 곳이 칸을 채우게 그린다", () => {
+    expect(peaksOf([sound(500, 1000)], 4)).toEqual([0, 0, 1, 1]);
+    expect(peaksOf([sound(0, 250), sound(500, 750)], 4)).toEqual([1, 0, 1, 0]);
+    expect(peaksOf([new Float32Array(8)], 2)).toEqual([0, 0]);
+    expect(peaksOf([new Float32Array(1)], 4)).toHaveLength(4);
+  });
+  test("앞뒤의 조용한 곳을 찾는다", () => {
+    // 1초에 1000표본. 소리가 끊기지 않게 앞뒤로 10ms씩 남긴다.
+    expect(loudPart([sound(200, 700)], 1000)).toEqual([190, 710]);
+    expect(loudPart([sound(5, 1000)], 1000)).toEqual([0, 1000]);
+    expect(loudPart([new Float32Array(10)], 1000)).toBe(null);
+  });
+  const edit = {
+    start_ms: 0,
+    end_ms: null,
+    fade_in_ms: 0,
+    fade_out_ms: 0,
+    loudness: null,
+    loop_ms: null,
+  };
+  test("할 수 없는 것은 바꾸기 전에 알린다", () => {
+    const at = (more: Partial<SoundEdit>) =>
+      soundProblem({ ...edit, ...more }, 1000);
+    expect(at({})).toBe(null);
+    expect(at({ start_ms: 200, end_ms: 700 })).toBe(null);
+    for (const wrong of [
+      { start_ms: 700, end_ms: 700 },
+      { end_ms: 1001 },
+      { start_ms: 1000 },
+      { start_ms: 500, fade_in_ms: 300, fade_out_ms: 201 },
+    ])
+      expect(at(wrong)).not.toBe(null);
+  });
+  test("반복할 소리의 끝을 겹치는 시간은 소리의 길이를 넘지 않는다", () => {
+    expect(overlap("none", 1000)).toBe(null);
+    expect(overlap("tight", 1000)).toBe(10);
+    expect(overlap("soft", 9000)).toBe(1000);
+    expect(overlap("soft", 1000)).toBe(250);
+    expect([null, 10, 250].map(repeatOf)).toEqual(["none", "tight", "soft"]);
+  });
+  test("무엇을 고쳤는지 말로 적는다", () => {
+    expect(editText(edit)).toBe("");
+    expect(editText({ ...edit, start_ms: 120, end_ms: 800 })).toBe(
+      "0.12초부터 0.8초까지 자름",
+    );
+    expect(
+      editText({ ...edit, start_ms: 120, loudness: -18, loop_ms: 10 }),
+    ).toBe("0.12초부터 자름, 크기 맞춤, 반복");
+    expect(editText({ ...edit, end_ms: 800, fade_out_ms: 100 })).toBe(
+      "0.8초까지 자름, 서서히 작아짐",
+    );
   });
 });
 

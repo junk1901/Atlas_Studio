@@ -20,7 +20,8 @@ pub use recipe::{
     BackgroundCut, BackgroundRemove, BodyMake, BodyShape, ModelAttach, ModelAttached, ModelDrift,
     ModelMotion, ModelNormalize, ModelReduce, ModelReduced, ModelRender, ModelRetopo, ModelTexture,
     ModelTextured, ModelUnwrap, ModelUnwrapped, NineSlice, OggEncode, Recipe, ReferenceAlign,
-    RenderClip, RenderLook, SheetAseprite, SheetPack, SheetRow, SheetSplit, SheetUnfold, SvgRaster,
+    RenderClip, RenderLook, SheetAseprite, SheetPack, SheetRow, SheetSplit, SheetUnfold, SoundEdit,
+    SvgRaster,
 };
 pub use sheet::{Rect, SheetFrame, SheetMeta, SheetTag};
 pub use types::*;

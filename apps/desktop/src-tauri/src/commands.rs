@@ -627,9 +627,11 @@ pub fn sound_ogg(
     project_id: String,
     revision_ids: Vec<String>,
     quality: u8,
+    edit: SoundEdit,
 ) -> Result<String> {
     let tool = s.settings().tool(ToolKind::Ffmpeg);
-    let spec = JobSpec::ogg(&*s.library()?, &project_id, &revision_ids, quality, &tool)?;
+    let how = (quality, edit);
+    let spec = JobSpec::ogg(&*s.library()?, &project_id, &revision_ids, how, &tool)?;
     s.jobs()?.submit(&spec)
 }
 

@@ -197,6 +197,16 @@
   }
 
   /* 무엇을 만들지 고를 때 보여 주는 공. 네 가지로 그린 같은 모양이다. */
+  /* 파형 위에 겹친 두 손잡이. 손잡이만 눌린다. */
+  .trim {
+    @apply pointer-events-none absolute inset-0 m-0 size-full appearance-none bg-transparent;
+    &::-webkit-slider-runnable-track {
+      height: 100%;
+    }
+    &::-webkit-slider-thumb {
+      @apply pointer-events-auto h-full w-2 cursor-ew-resize appearance-none rounded-sm bg-key;
+    }
+  }
   .ball {
     @apply size-10 rounded-full;
     &[data-look="clay"] {
