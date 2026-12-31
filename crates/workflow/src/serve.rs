@@ -45,7 +45,7 @@ pub fn sound(lib: &Library, path: &str) -> Result<Served> {
     })
 }
 
-/// `/<리비전 ID>/<함께 쓰는 파일>`. 이름을 비우면 모델 자체다.
+/// `/<리비전 ID>/<함께 쓰는 파일>`. 이름을 비우면 모델 자체다. 폰트도 화면이 내용을 받아 글자를 그린다.
 pub fn model(lib: &Library, path: &str) -> Result<Served> {
     let unknown = || AppError::new(ErrorCode::NotFound).with_detail(path);
     let (id, link) = path
@@ -53,7 +53,8 @@ pub fn model(lib: &Library, path: &str) -> Result<Served> {
         .and_then(|p| p.split_once('/'))
         .ok_or_else(unknown)?;
     let file = lib.read(|c| revision::get(c, id))?;
-    if !mesh::readable(&file.format) {
+    let font = file.font.is_some() && link.is_empty();
+    if !font && !mesh::readable(&file.format) {
         return Err(unknown());
     }
     if link.is_empty() {

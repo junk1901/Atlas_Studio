@@ -44,6 +44,8 @@ import {
   fitSource,
   fitted,
   fitZoom,
+  fontFacts,
+  fontTerms,
   freeName,
   frontChoices,
   gridSize,
@@ -97,6 +99,7 @@ import {
   shownModel,
   sideAt,
   sideFrame,
+  sliceProblem,
   stepAt,
   stepsText,
   stepsToAdd,
@@ -1770,4 +1773,73 @@ test("파일에서 가져온 것을 이름으로 알린다", () => {
     "가져왔습니다: 순서 “기사 도트 2”, 규격 “128px”, 팔레트 1개",
   );
   expect(got([], ["128px"], 0)).toBe("가져왔습니다: 규격 “128px”");
+});
+
+describe("화면용 그림과 폰트", () => {
+  const font = {
+    family: "Tiny Test",
+    style: "Regular",
+    glyphs: 67,
+    hangul: 3,
+    variable: false,
+    fs_type: 0,
+    copyright: "Copyright 2026 나",
+    license: "This Font is licensed under the SIL Open Font License, 1.1",
+    license_url: null,
+  };
+  const fact = (change: object, name: string) =>
+    fontFacts({ ...font, ...change }).find(([key]) => key === name)?.[1];
+
+  test("TC-M14-02 다른 파일에 넣어도 되는지는 적힌 값마다 다르게 알린다", () => {
+    const said = (fs_type: number | null) =>
+      fact({ fs_type }, "게임에 넣기") ?? "";
+    expect(said(0)).toMatch(/^허용/);
+    expect(said(8)).toMatch(/^허용/);
+    expect(said(4)).toMatch(/^보기와 인쇄만/);
+    expect(said(2)).toMatch(/^금지/);
+    expect(said(null)).toMatch(/^적혀 있지 않음/);
+    // 여럿이 함께 켜져 있으면 가장 너그러운 것을 따른다.
+    expect(said(2 | 8)).toBe(said(8));
+    expect(said(0x100)).toContain("일부 글자만");
+    expect(new Set([0, 8, 4, 2, null].map(said)).size).toBe(5);
+  });
+
+  test("한글이 얼마나 들었는지 알린다", () => {
+    expect(fact({ hangul: 0 }, "한글")).toBe("없음");
+    expect(fact({ hangul: 11172 }, "한글")).toBe("모두 있음");
+    expect(fact({ hangul: 2350 }, "한글")).toBe("2,350자 (모두 11,172자)");
+  });
+
+  test("OFL이라고 적힌 폰트만 라이선스를 채워 준다", () => {
+    expect(fontTerms(font)).toMatchObject({
+      spdx: "OFL-1.1",
+      commercial_use: "yes",
+      attribution_text: "Copyright 2026 나",
+    });
+    const url = "http://scripts.sil.org/OFL";
+    expect(fontTerms({ ...font, license: null, license_url: url })).not.toBe(
+      null,
+    );
+    expect(fontTerms({ ...font, license: "All rights reserved" })).toBe(null);
+  });
+
+  test("폰트는 만들 것 없이 바로 쓸지 묻는다", () => {
+    const file = { ...row, width: null, height: null, format: "ttf" };
+    expect(kindOf(file)).toBe("폰트");
+    expect(rowStatus({ ...file, state: "draft" })).toBe("원본");
+    expect(rowStatus({ ...file, format: "woff2" })).toBe("보관만");
+    const r = { format: "otf", state: "draft", origin: "original" } as Revision;
+    expect(firstAsk(r, false)).toBe("decide");
+    expect(Object.keys(categoriesFor("ui"))).not.toContain("font");
+  });
+
+  test("TC-M14-01 늘어나는 가운데가 없으면 알린다", () => {
+    const at = (left: number, top: number, right: number, bottom: number) =>
+      sliceProblem(24, 16, { left, top, right, bottom });
+    expect(at(3, 2, 5, 4)).toBe(null);
+    expect(at(0, 0, 5, 0)).toBe(null);
+    expect(at(12, 2, 12, 4)).not.toBe(null);
+    expect(at(3, 9, 5, 8)).not.toBe(null);
+    expect(at(0, 0, 0, 0)).not.toBe(null);
+  });
 });

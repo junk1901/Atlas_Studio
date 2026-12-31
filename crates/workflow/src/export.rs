@@ -16,8 +16,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use studio_core::{
     Anchor, AppError, ErrorCode, ExportEngine, ExportItemRequest, ExportPlan, ExportPlanItem,
-    ExportRequest, ExportUsage, JobOutput, MapEditor, Notice, RenderLook, Result, Revision,
-    RevisionState, RightsState, SheetMeta, new_id,
+    ExportRequest, ExportUsage, JobOutput, MapEditor, NineSlice, Notice, RenderLook, Result,
+    Revision, RevisionState, RightsState, SheetMeta, new_id,
     path::{WORK_PREFIX, check_relative, safe_file_name},
     recipe::Op,
 };
@@ -31,7 +31,13 @@ use studio_storage::{
     Library, Source, asset, export, preset, project, revision, rusqlite::Connection,
 };
 
-use crate::{Item, license::rights_in, pipeline::load_image, sheet};
+use crate::{
+    Item,
+    license::rights_in,
+    pipeline::load_image,
+    sheet,
+    ui::{self, Scaler},
+};
 
 pub const MANIFEST: &str = "asset-studio-manifest.json";
 pub const NOTICES: &str = "third-party-notices.txt";
@@ -55,15 +61,23 @@ pub fn plan(lib: &Library, request: &ExportRequest) -> Result<ExportPlan> {
         }
     }
     for i in items.iter_mut().filter(|i| ends(&i.path, ".png")) {
-        let sprite = sprite(lib, &load(lib, &i.revision_id)?, &request.project_id)?;
+        let r = load(lib, &i.revision_id)?;
+        let sprite = sprite(lib, &r, &request.project_id)?;
         i.tile = sprite.tiles.map(|g| g.tile);
+        i.ui_scale = sprite.scaler.as_ref().map(|s| s.up_to(request.ui_scale));
+        for n in 2..=i.ui_scale.unwrap_or(1) {
+            i.scale_paths.push(format!("{}@{n}x.png", stem(&i.path)));
+        }
         for suffix in sprite.engine_files(request.engine, request.maps) {
-            let path = format!("{}{suffix}", stem(&i.path));
-            // 타일셋에는 사람이 충돌이나 맵을 만들어 넣는다. 이미 있으면 바꾸지 않는다.
-            let own = TILE_FILES.contains(&suffix) && i.tile.is_some();
-            match own && inspect(&root, &path)?.is_some() {
-                true => i.kept_paths.push(path),
-                false => i.engine_paths.push(path),
+            // 키운 그림에도 저마다 필요하다.
+            for picture in std::iter::once(&i.path).chain(&i.scale_paths) {
+                let path = format!("{}{suffix}", stem(picture));
+                // 타일셋에는 사람이 충돌이나 맵을 만들어 넣는다. 이미 있으면 바꾸지 않는다.
+                let own = TILE_FILES.contains(&suffix) && i.tile.is_some();
+                match own && inspect(&root, &path)?.is_some() {
+                    true => i.kept_paths.push(path),
+                    false => i.engine_paths.push(path),
+                }
             }
         }
     }
@@ -86,13 +100,19 @@ pub fn plan(lib: &Library, request: &ExportRequest) -> Result<ExportPlan> {
             existing.push(stamp);
         }
     }
-    let blocked = request.usage == ExportUsage::Commercial
-        && items.iter().any(|i| i.rights.state != RightsState::Cleared);
+    let blocks = |i: &ExportPlanItem| match i.rights.state {
+        RightsState::Cleared => false,
+        // 폰트는 게임에 파일째 들어가 누구나 꺼낼 수 있다. 취미로 만들어도 허락을 확인해야 한다.
+        RightsState::Unknown | RightsState::ReviewRequired if is_font(&i.path) => true,
+        _ => request.usage == ExportUsage::Commercial,
+    };
+    let blocked = items.iter().any(blocks);
     let seen = serde_json::to_vec(&(
         root.to_string_lossy(),
         request.usage,
         request.engine,
         request.maps,
+        request.ui_scale,
         &items,
         &conflicts,
         existing,
@@ -112,6 +132,7 @@ fn files_of(i: &ExportPlanItem) -> impl Iterator<Item = &str> {
         .sheet_path
         .iter()
         .chain(&i.map_paths)
+        .chain(&i.scale_paths)
         .chain(&i.engine_paths);
     std::iter::once(&i.path).chain(more).map(String::as_str)
 }
@@ -193,6 +214,8 @@ fn resolve_items(db: &Connection, request: &ExportRequest) -> Result<Vec<ExportP
                 sheet_path,
                 map_paths: vec![],
                 tile: None,
+                ui_scale: None,
+                scale_paths: vec![],
                 engine_paths: vec![],
                 kept_paths: vec![],
                 rights,
@@ -203,6 +226,10 @@ fn resolve_items(db: &Connection, request: &ExportRequest) -> Result<Vec<ExportP
 
 fn ends(path: &str, ext: &str) -> bool {
     path.to_lowercase().ends_with(ext)
+}
+
+fn is_font(path: &str) -> bool {
+    ends(path, ".ttf") || ends(path, ".otf")
 }
 
 /// 확장자를 뺀 경로.
@@ -231,6 +258,10 @@ struct Sprite {
     tiles: Option<Grid>,
     /// 색이 아니라 깊이나 표면 방향을 담았다면, 무엇을 어떻게 쟀는지.
     measured: Option<(RenderLook, Value)>,
+    /// 화면용 그림 한 장이면 키우는 방법.
+    scaler: Option<Scaler>,
+    /// 늘려 쓸 때 그대로 둘 테두리.
+    nine: Option<NineSlice>,
 }
 
 impl Sprite {
@@ -244,6 +275,7 @@ impl Sprite {
             _ if self.measured.is_some() => (&[], &[]),
             ExportEngine::Godot if self.tiles.is_some() => (&[".tres", ".tscn"], &[]),
             ExportEngine::Unity if self.tiles.is_some() => (&[unity::PICTURE], &[]),
+            ExportEngine::Godot if self.nine.is_some() => (&[".tres", ".tscn"], &[]),
             // 움직이거나 기준점이 있는 그림만 장면으로 만든다. 나머지는 그림만으로 충분하다.
             ExportEngine::Godot if self.sheet.is_some() || self.anchor.is_some() => {
                 (&[".tscn"], &[])
@@ -295,12 +327,24 @@ fn sprite(lib: &Library, r: &Revision, project_id: &str) -> Result<Sprite> {
     sizes.sort_unstable();
     sizes.dedup();
     let tiles = crate::tiles::grid(lib, &r.asset_id, sheet.as_ref())?;
-    // 기준점은 프레임 안의 자리다. 프레임의 크기가 서로 다르면 정할 수 없다. 타일은 칸의 가운데에 놓인다.
+    let nine = ui::borders(r).filter(|_| sheet.is_none());
+    let scaler = match &measured {
+        None => Scaler::of(lib, r)?,
+        Some(_) => None,
+    };
+    // 기준점은 프레임 안의 자리다. 프레임의 크기가 서로 다르면 정할 수 없다. 타일은 칸의 가운데에
+    // 놓이고, 화면용 그림에는 발이 없다.
     let anchor = match sizes[..] {
-        [size] if tiles.is_none() => lib.read(|c| anchor(c, r, project_id, size))?,
+        [size] if tiles.is_none() && scaler.is_none() => {
+            lib.read(|c| anchor(c, r, project_id, size))?
+        }
         _ => None,
     };
-    let side = sizes.iter().map(|s| s.0.max(s.1)).max().unwrap_or(0);
+    let side = match &scaler {
+        // 선으로 그린 그림은 작아도 도트가 아니다. 부드럽게 보여야 한다.
+        Some(s) if s.svg.is_some() => u32::MAX,
+        _ => sizes.iter().map(|s| s.0.max(s.1)).max().unwrap_or(0),
+    };
     Ok(Sprite {
         sheet,
         side,
@@ -308,6 +352,8 @@ fn sprite(lib: &Library, r: &Revision, project_id: &str) -> Result<Sprite> {
         looped,
         tiles,
         measured,
+        scaler,
+        nine,
     })
 }
 
@@ -317,14 +363,16 @@ fn map_path(i: &ExportPlanItem, map: &mesh::Map) -> String {
     format!("{base}{}.png", map.suffix)
 }
 
-/// 그림은 PNG로, 소리는 OGG로, 모델은 GLB로만 내보낸다.
+/// 그림은 PNG로, 소리는 OGG로, 모델은 GLB로만 내보낸다. 폰트는 받은 그대로다.
 fn extension(r: &Revision) -> Result<&'static str> {
     match (r.width, &r.audio) {
         (Some(_), _) => Ok(".png"),
         (None, Some(_)) if r.format == "ogg" => Ok(".ogg"),
         _ if r.model.is_some() && r.format == "glb" => Ok(".glb"),
+        _ if r.font.is_some() && r.format == "ttf" => Ok(".ttf"),
+        _ if r.font.is_some() && r.format == "otf" => Ok(".otf"),
         _ => Err(AppError::new(ErrorCode::InvalidInput).with_detail(format!(
-            "{}: 그림, OGG로 바꾼 소리, GLB로 맞춘 모델만 내보낼 수 있습니다",
+            "{}: 그림, OGG로 바꾼 소리, GLB로 맞춘 모델, 폰트만 내보낼 수 있습니다",
             r.file_name
         ))),
     }
@@ -474,7 +522,7 @@ fn run_with(
     Ok(id)
 }
 
-/// 그림은 PNG로, 소리와 모델은 저장된 그대로 써 두고 manifest 항목을 만든다.
+/// 그림은 PNG로, 소리와 모델, 폰트는 저장된 그대로 써 두고 manifest 항목을 만든다.
 fn write_item(
     lib: &Library,
     request: &ExportRequest,
@@ -485,6 +533,10 @@ fn write_item(
     if let Some(audio) = &r.audio {
         let bytes = lib.read_blob(&r.hash)?;
         return entry(lib, i, work, &bytes, ("audio", json!(audio)), None);
+    }
+    if let Some(font) = &r.font {
+        let bytes = lib.read_blob(&r.hash)?;
+        return entry(lib, i, work, &bytes, ("font", json!(font)), None);
     }
     if let Some(model) = &r.model {
         let bytes = lib.read_blob(&r.hash)?;
@@ -535,21 +587,51 @@ fn write_item(
             "empty": empty.map(|(i, _)| i).collect::<Vec<_>>(),
         });
     }
-    if !i.engine_paths.is_empty() {
+    if let Some(s) = &own.nine {
+        entry["nine_slice"] = json!(s);
+    }
+    let mut pictures = vec![(1, &i.path, image)];
+    if let Some(scaler) = &own.scaler {
+        let mut scales = vec![];
+        for (n, path) in (2..).zip(&i.scale_paths) {
+            let big = scaler.draw(lib, &pictures[0].2, n)?;
+            let png = encode_png(&big)?;
+            work.add(path, &png)?;
+            scales.push(json!({
+                "scale": n, "path": path, "width": big.width(), "height": big.height(), "sha256": sha256(&png),
+            }));
+            pictures.push((n, path, big));
+        }
+        if !scales.is_empty() {
+            entry["scales"] = json!(scales);
+        }
+    }
+    let mut files = vec![];
+    for (scale, picture, image) in &pictures {
+        let base = stem(picture);
         let sprite = engine::Sprite {
             name: &i.asset_name,
-            image: name,
+            image: picture.rsplit('/').next().unwrap_or_default(),
             side: own.side,
             sheet: own.sheet.as_ref(),
             anchor: feet,
             looped: own.looped,
             tiles: set.as_ref(),
+            nine: own.nine.as_ref().map(|s| NineSlice {
+                left: s.left * scale,
+                top: s.top * scale,
+                right: s.right * scale,
+                bottom: s.bottom * scale,
+            }),
+            scale: *scale,
         };
-        let base = stem(&i.path);
         let seed = format!("{}/{base}", i.asset_id);
-        let mut files = vec![];
         for path in &i.engine_paths {
-            let text = match (&path[base.len()..], &set) {
+            // 이 그림과 함께 둘 것만. `단추`와 `단추@2x`는 이름이 겹치지 않는다.
+            let Some(suffix) = path.strip_prefix(base).filter(|s| s.starts_with('.')) else {
+                continue;
+            };
+            let text = match (suffix, &set) {
                 (".tres", Some(set)) => godot::tileset(&sprite, set),
                 (".tscn", Some(_)) => {
                     let name = name.strip_suffix(".png").unwrap_or(name);
@@ -557,12 +639,18 @@ fn write_item(
                 }
                 (".tsx", Some(set)) => tiles::tsx(&sprite, &set.grid, image.dimensions()),
                 (".ldtk", Some(set)) => tiles::ldtk(&sprite, &set.grid, image.dimensions(), &seed),
+                (".tres", None) if let Some(s) = &sprite.nine => godot::style_box(&sprite, s),
+                (".tscn", None) if let Some(s) = &sprite.nine => {
+                    godot::nine_patch(&sprite, s, image.dimensions())
+                }
                 (".tscn", _) => godot::scene(&sprite),
                 (suffix, _) => unity::file(suffix, &sprite, image.dimensions(), &seed),
             };
             work.add(path, text.as_bytes())?;
             files.push(json!({ "path": path, "sha256": sha256(text.as_bytes()) }));
         }
+    }
+    if !files.is_empty() {
         entry["engine_files"] = json!(files);
     }
     if let Some((_, geometry)) = own.measured {
@@ -894,6 +982,7 @@ mod tests {
                 target_dir: self.out.to_string_lossy().into_owned(),
                 engine: ExportEngine::Generic,
                 maps: Default::default(),
+                ui_scale: 1,
                 usage: ExportUsage::Commercial,
                 items: vec![],
             }

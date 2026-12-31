@@ -28,6 +28,7 @@ pub mod template;
 mod testing;
 pub mod tiles;
 pub mod turntable;
+pub mod ui;
 
 use std::sync::Arc;
 

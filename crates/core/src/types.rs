@@ -37,7 +37,7 @@ pub(crate) use str_enum;
 str_enum!(Category {
     Character = "character", Prop = "prop", Building = "building",
     Background = "background", Tile = "tile", Ui = "ui",
-    Vfx = "vfx", Audio = "audio", Palette = "palette", Reference = "reference",
+    Vfx = "vfx", Audio = "audio", Font = "font", Palette = "palette", Reference = "reference",
     BaseMesh = "base_mesh", Other = "other",
 });
 str_enum!(
@@ -123,7 +123,7 @@ str_enum!(
 );
 str_enum!(MediaKind {
     Image = "image", Sheet = "sheet", Model = "model", Audio = "audio", Video = "video",
-    Palette = "palette", Document = "document", Other = "other",
+    Font = "font", Palette = "palette", Document = "document", Other = "other",
 });
 str_enum!(
     /// 파일을 어디까지 다룰 수 있는지. 보관 → 미리보기 → 변환 순으로 넓어진다.

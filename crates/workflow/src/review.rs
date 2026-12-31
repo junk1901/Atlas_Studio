@@ -1,12 +1,12 @@
 //! 승인과 반려.
 
 use studio_core::{
-    AppError, Decision, DecisionRequest, ErrorCode, Result, Revision, RevisionOrigin,
+    AppError, Category, Decision, DecisionRequest, ErrorCode, Result, Revision, RevisionOrigin,
     RevisionState, Severity,
 };
-use studio_storage::{Library, project, revision};
+use studio_storage::{Library, asset, project, revision};
 
-use crate::{model, pipeline};
+use crate::{model, pipeline, tiles};
 
 pub fn decide(lib: &Library, request: &DecisionRequest) -> Result<Revision> {
     use RevisionState::{Approved, Draft, InReview, Rejected, Superseded};
@@ -57,7 +57,12 @@ fn check_before_approval(
             .preset_revision_id;
         let findings = match preset {
             Some(id) => {
-                pipeline::check_frames(lib, &[&pipeline::load_image(lib, &target.id)?], &id)?
+                let image = pipeline::load_image(lib, &target.id)?;
+                let ui = lib.read(|c| asset::label(c, &target.asset_id))?.1 == Category::Ui;
+                match ui {
+                    true => tiles::check(lib, &[&image], &id)?,
+                    false => pipeline::check_frames(lib, &[&image], &id)?,
+                }
             }
             None => vec![],
         };
@@ -205,6 +210,7 @@ mod tests {
             target_dir: env.dir.path().to_string_lossy().into(),
             engine: studio_core::ExportEngine::Generic,
             maps: Default::default(),
+            ui_scale: 1,
             usage: ExportUsage::NonCommercial,
             items: vec![ExportItemRequest {
                 revision_id: id.clone(),

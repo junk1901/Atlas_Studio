@@ -162,6 +162,7 @@ pub fn run_op(
         },
         Op::SheetPack(_)
         | Op::SheetSplit(_)
+        | Op::NineSlice(_)
         | Op::SheetUnfold(_)
         | Op::SheetAseprite(_)
         | Op::SvgRaster(_)

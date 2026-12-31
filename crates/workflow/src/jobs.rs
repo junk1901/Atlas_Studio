@@ -17,8 +17,8 @@ use studio_adapters::{blender::Blender, model, provider::Services};
 use studio_core::{
     AppError, BodyShape, Cancel, Canvas, Category, Clip, ErrorCode, ExportRequest, GenerateRequest,
     ImportOptions, Job, JobEvent, JobItem, JobKind, JobOutput, JobState, ModelAttach,
-    ModelNormalize, NodeState, Projection, Recipe, RenderChoice, RenderClip, RenderLook, Result,
-    Revision, SheetPack, SheetSplit, ToolInfo, TurnPick, new_id,
+    ModelNormalize, NineSlice, NodeState, Projection, Recipe, RenderChoice, RenderClip, RenderLook,
+    Result, Revision, SheetPack, SheetSplit, ToolInfo, TurnPick, new_id,
 };
 use studio_processing::{Limits, RgbaImage, image_memory};
 use studio_storage::{Library, asset, job, paid, preset, project, revision};
@@ -35,7 +35,7 @@ use crate::{
     scheduler::{Amounts, Context, Ended, Scheduler, Turn, Turns},
     sheet, sound,
     template::Template,
-    turntable,
+    turntable, ui,
 };
 
 /// 다시 실행하는 데 필요한 모든 입력. `job.graph_json`에 저장한다.
@@ -74,6 +74,11 @@ pub enum JobSpec {
         project_id: String,
         input: PipelineInput,
         options: SheetSplit,
+    },
+    NineSlice {
+        project_id: String,
+        input: PipelineInput,
+        slice: NineSlice,
     },
     SheetUnfold {
         project_id: String,
@@ -358,6 +363,20 @@ impl JobSpec {
             project_id: project_id.to_owned(),
             input: named(lib, &[revision_id.to_owned()])?.remove(0),
             options,
+        })
+    }
+
+    /// 늘려 쓸 때 그대로 둘 테두리를 정하는 작업.
+    pub fn nine_slice(
+        lib: &Library,
+        project_id: &str,
+        revision_id: &str,
+        slice: NineSlice,
+    ) -> Result<Self> {
+        Ok(Self::NineSlice {
+            project_id: project_id.to_owned(),
+            input: named(lib, &[revision_id.to_owned()])?.remove(0),
+            slice,
         })
     }
 
@@ -706,6 +725,7 @@ impl JobSpec {
             | Self::Graph { .. }
             | Self::SheetPack { .. }
             | Self::SheetSplit { .. }
+            | Self::NineSlice { .. }
             | Self::SheetUnfold { .. }
             | Self::SheetAseprite { .. }
             | Self::SvgRaster { .. }
@@ -739,6 +759,7 @@ impl JobSpec {
             | Self::Graph { project_id, .. }
             | Self::SheetPack { project_id, .. }
             | Self::SheetSplit { project_id, .. }
+            | Self::NineSlice { project_id, .. }
             | Self::SheetUnfold { project_id, .. }
             | Self::SheetAseprite { project_id, .. }
             | Self::SvgRaster { project_id, .. }
@@ -776,6 +797,7 @@ impl JobSpec {
             Self::Generate { request, .. } => vec![generate::title(&request.prompt, "생성한 그림")],
             Self::SheetPack { name, .. } | Self::Align { name, .. } => vec![name.clone()],
             Self::SheetSplit { input, .. }
+            | Self::NineSlice { input, .. }
             | Self::SheetUnfold { input, .. }
             | Self::SheetAseprite { input, .. }
             | Self::SvgRaster { input, .. }
@@ -816,7 +838,9 @@ impl JobSpec {
                     need
                 }),
             Self::SheetPack { inputs, .. } => sheet::need(lib, inputs),
-            Self::SheetSplit { input, .. } => sheet::need(lib, std::slice::from_ref(input)),
+            Self::SheetSplit { input, .. } | Self::NineSlice { input, .. } => {
+                sheet::need(lib, std::slice::from_ref(input))
+            }
             Self::SheetUnfold { .. } | Self::SheetAseprite { .. } => sheet::unfold_need(),
             Self::SvgRaster { side, .. } => Amounts::memory(image_memory((*side, *side))),
             Self::Ogg { inputs, .. } => sound::need(lib, &inputs[index].revision_id),
@@ -940,6 +964,11 @@ impl JobSpec {
                 input,
                 options,
             } => sheet::split(lib, project_id, &input.revision_id, options, item).map(drop),
+            Self::NineSlice {
+                project_id,
+                input,
+                slice,
+            } => ui::set(lib, project_id, &input.revision_id, slice, item).map(drop),
             Self::SheetUnfold { project_id, input } => {
                 sheet::unfold(lib, project_id, &input.revision_id, item).map(drop)
             }
@@ -2200,6 +2229,7 @@ mod tests {
             target_dir: env.dir.path().to_string_lossy().into_owned(),
             engine: studio_core::ExportEngine::Generic,
             maps: Default::default(),
+            ui_scale: 1,
             usage: ExportUsage::Commercial,
             items: vec![studio_core::ExportItemRequest {
                 revision_id: id,

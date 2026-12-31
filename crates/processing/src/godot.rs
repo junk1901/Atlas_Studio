@@ -5,6 +5,8 @@
 
 use std::fmt::Write;
 
+use studio_core::NineSlice;
+
 use crate::{
     engine::{PIXEL_ART, Sprite, animations, clean, shown_ms},
     tiles::Tileset,
@@ -70,6 +72,59 @@ pub fn tile_layer(sprite: &Sprite<'_>, file: &str) -> String {
 ",
         quoted(file),
         node(sprite)
+    )
+}
+
+/// 테두리는 그대로 두고 가운데만 늘리는 모양(`.tres`). 버튼이나 패널의 스타일 칸에 끌어다 놓는다.
+pub fn style_box(sprite: &Sprite<'_>, s: &NineSlice) -> String {
+    format!(
+        "[gd_resource type=\"StyleBoxTexture\" format=3]
+
+[ext_resource type=\"Texture2D\" path={} id=\"1\"]
+
+[resource]
+texture = ExtResource(\"1\")
+texture_margin_left = {:?}
+texture_margin_top = {:?}
+texture_margin_right = {:?}
+texture_margin_bottom = {:?}
+",
+        quoted(sprite.image),
+        f64::from(s.left),
+        f64::from(s.top),
+        f64::from(s.right),
+        f64::from(s.bottom),
+    )
+}
+
+/// 크기를 바꿔도 테두리가 뭉개지지 않는 그림. `(w, h)`는 처음 크기다.
+pub fn nine_patch(sprite: &Sprite<'_>, s: &NineSlice, (w, h): (u32, u32)) -> String {
+    let sharp = match sprite.side <= PIXEL_ART {
+        true => "texture_filter = 1\n",
+        false => "",
+    };
+    format!(
+        "[gd_scene format=3]
+
+[ext_resource type=\"Texture2D\" path={} id=\"1\"]
+
+[node name={} type=\"NinePatchRect\"]
+{sharp}offset_right = {:?}
+offset_bottom = {:?}
+texture = ExtResource(\"1\")
+patch_margin_left = {}
+patch_margin_top = {}
+patch_margin_right = {}
+patch_margin_bottom = {}
+",
+        quoted(sprite.image),
+        node(sprite),
+        f64::from(w),
+        f64::from(h),
+        s.left,
+        s.top,
+        s.right,
+        s.bottom,
     )
 }
 
@@ -207,6 +262,8 @@ mod tests {
                 anchor: Some((16, 44)),
                 looped: false,
                 tiles: None,
+                nine: None,
+                scale: 1,
             })
         };
         let text = made(&meta);
@@ -236,6 +293,8 @@ mod tests {
             anchor: None,
             looped: true,
             tiles: None,
+            nine: None,
+            scale: 1,
         });
         let end = "\n[node name=\"성\" type=\"Sprite2D\"]\ntexture = ExtResource(\"1\")\n";
         assert!(text.ends_with(end), "큰 그림은 부드럽게 둔다: {text}");

@@ -208,10 +208,11 @@ pub fn import_file(
         height: found.height,
         meta: found.meta,
     };
-    // 여러 파일에 같은 분류를 고르므로, 내용으로 확실히 아는 팔레트와 소리는 따로 분류한다.
+    // 여러 파일에 같은 분류를 고르므로, 내용으로 확실히 아는 팔레트, 소리, 폰트는 따로 분류한다.
     let category = match media.kind {
         MediaKind::Palette => Category::Palette,
         MediaKind::Audio => Category::Audio,
+        MediaKind::Font => Category::Font,
         _ => options.category,
     };
     let formats: Vec<_> = formats.iter().map(String::as_str).collect();

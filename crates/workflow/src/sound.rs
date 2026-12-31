@@ -366,6 +366,7 @@ mod tests {
             target_dir: out.to_string_lossy().into_owned(),
             engine: studio_core::ExportEngine::Generic,
             maps: Default::default(),
+            ui_scale: 1,
             usage: ExportUsage::Commercial,
             items: vec![],
         };

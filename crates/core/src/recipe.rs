@@ -66,6 +66,8 @@ pub enum Op {
     /// 그림은 그대로 두고 프레임의 자리만 정한다.
     SheetSplit(SheetSplit),
     SheetUnfold(SheetUnfold),
+    /// 그림은 그대로 두고 늘려 쓸 때 지킬 테두리만 정한다.
+    NineSlice(NineSlice),
     SheetAseprite(SheetAseprite),
     SvgRaster(SvgRaster),
     BackgroundRemove(BackgroundRemove),
@@ -126,6 +128,8 @@ params! {
         width: u32, height: u32, margin: u32, spacing: u32, duration_ms: u32, rows: Vec<SheetRow>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")] #[ts(as = "Option<bool>", optional)] tiles: bool,
     }
+    /// 버튼이나 창을 늘릴 때 그대로 두는 테두리의 두께(픽셀). 그 안쪽만 늘어난다.
+    NineSlice { left: u32, top: u32, right: u32, bottom: u32 }
     /// 움직이는 그림의 모든 프레임을 시트로 펼친다. 시간은 파일에 적힌 대로 쓴다.
     SheetUnfold {}
     /// Aseprite로 ASE 파일의 모든 프레임을 시트로 펼친다. `version`은 그때 쓴 Aseprite다.

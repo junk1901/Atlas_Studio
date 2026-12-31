@@ -10,7 +10,7 @@ const SELECT: &str =
     "SELECT r.id, r.asset_id, r.seq, r.parent_id, r.origin, r.state, r.recipe_json, r.created_at,
        f.rel_path, f.blob_hash, b.format, b.size, m.width, m.height,
        COALESCE(m.meta_json ->> '$.animated', 0), m.meta_json -> '$.audio', m.meta_json -> '$.model',
-       m.meta_json -> '$.video'
+       m.meta_json -> '$.video', m.meta_json -> '$.font'
      FROM revision r
      JOIN revision_file f ON f.revision_id = r.id AND f.role = 'primary'
      JOIN blob b ON b.hash = f.blob_hash
@@ -52,6 +52,7 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<Revision> {
         audio: known(r, 15)?,
         model: known(r, 16)?,
         video: known(r, 17)?,
+        font: known(r, 18)?,
     })
 }
 
@@ -188,17 +189,21 @@ pub(crate) fn share(db: &Connection, from: &str, asset_id: &str) -> Result<Strin
 
 /// 이 파일을 만든 방법. 다른 프로젝트에서 가져온 것이면 원래 것의 방법이다.
 pub fn recipe(db: &Connection, id: &str) -> Result<Option<Recipe>> {
-    let from: Option<String> = db
+    match shared(db, id)? {
+        Some(from) => recipe(db, &from),
+        None => Ok(get(db, id)?.recipe),
+    }
+}
+
+/// 다른 프로젝트에서 가져온 것이면 원래 리비전.
+pub fn shared(db: &Connection, id: &str) -> Result<Option<String>> {
+    Ok(db
         .query_row(
             "SELECT input_revision_id FROM revision_input WHERE revision_id = ?1 AND port = 'shared'",
             [id],
             |r| r.get(0),
         )
-        .optional()?;
-    match from {
-        Some(from) => recipe(db, &from),
-        None => Ok(get(db, id)?.recipe),
-    }
+        .optional()?)
 }
 
 /// 시트의 프레임 정보를 담은 파일의 해시.
@@ -336,7 +341,7 @@ pub fn record_decision(
     )
 }
 
-/// 프로젝트에서 승인된 리비전 가운데 내보낼 수 있는 그림, OGG, 한 파일로 된 GLB. 에셋을 등록한 순서다.
+/// 프로젝트에서 승인된 리비전 가운데 내보낼 수 있는 그림, OGG, 한 파일로 된 GLB, 폰트. 에셋을 등록한 순서다.
 pub fn approved(db: &Connection, project_id: &str) -> Result<Vec<String>> {
     let mut q = db.prepare(
         "SELECT r.id FROM revision r
@@ -348,6 +353,7 @@ pub fn approved(db: &Connection, project_id: &str) -> Result<Vec<String>> {
          WHERE r.state = 'approved' AND r.deleted_at IS NULL
            AND (m.kind IN ('image', 'sheet') AND m.width IS NOT NULL
                 OR b.format = 'ogg' AND m.meta_json -> '$.audio' IS NOT NULL
+                OR m.kind = 'font' AND m.meta_json -> '$.font' IS NOT NULL
                 OR b.format = 'glb' AND m.meta_json -> '$.model' IS NOT NULL
                    AND NOT EXISTS (SELECT 1 FROM revision_file s
                                    WHERE s.revision_id = r.id AND s.role = 'sidecar'))

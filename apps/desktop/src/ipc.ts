@@ -35,6 +35,7 @@ import type { MapInfo } from "./bindings/MapInfo";
 import type { ModelAttach } from "./bindings/ModelAttach";
 import type { ModelNormalize } from "./bindings/ModelNormalize";
 import type { Motion } from "./bindings/Motion";
+import type { NineSlice } from "./bindings/NineSlice";
 import type { Order } from "./bindings/Order";
 import type { OrderPreview } from "./bindings/OrderPreview";
 import type { Picked } from "./bindings/Picked";
@@ -238,6 +239,11 @@ export const ipc = {
   ) => call<string>("sheet_pack", { projectId, revisionIds, name, options }),
   sheetSplit: (projectId: string, revisionId: string, options: SheetSplit) =>
     call<string>("sheet_split", { projectId, revisionId, options }),
+  /** 늘릴 때 그대로 둘 테두리. 정한 것이 없으면 그림을 보고 짐작한다. */
+  nineSliceSuggest: (revisionId: string) =>
+    call<NineSlice>("nine_slice_suggest", { revisionId }),
+  nineSlice: (projectId: string, revisionId: string, slice: NineSlice) =>
+    call<string>("nine_slice", { projectId, revisionId, slice }),
   sheetUnfold: (projectId: string, revisionId: string) =>
     call<string>("sheet_unfold", { projectId, revisionId }),
   sheetAseprite: (projectId: string, revisionId: string) =>

@@ -33,6 +33,7 @@ import {
   useStances,
   useStrangeBones,
 } from "./data";
+import { FontView } from "./font";
 import { ipc, previewUrl, thumbUrl } from "./ipc";
 import {
   type Ask,
@@ -49,6 +50,7 @@ import {
   findingSummary,
   firstAsk,
   fitSource,
+  fontFacts,
   isAse,
   isImage,
   isModel,
@@ -100,6 +102,7 @@ import {
   TexturePanel,
   UnwrapPanel,
 } from "./model";
+import { NineDialog } from "./nine";
 import { SaveOrderDialog, StepFields } from "./order";
 import { PresetDialog, SCALE } from "./preset";
 import { StartPanel } from "./sets";
@@ -259,9 +262,9 @@ function Detail(
   const [spot, setSpot] = useState<Spot | null>(null);
   /** 3D 화면에서 짚어 보는 검사 규칙. */
   const [marked, setMarked] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<"source" | "tags" | "order" | null>(
-    null,
-  );
+  const [dialog, setDialog] = useState<
+    "source" | "tags" | "order" | "nine" | null
+  >(null);
   const [moreOpen, setMoreOpen] = useState(
     needsMore(revisions.find((r) => r.id === row.revision_id)),
   );
@@ -401,6 +404,7 @@ function Detail(
   const part = tag ?? (sheet?.tags.length ? "0" : "all");
   const decidable =
     image ||
+    right.font !== null ||
     (sound && right.format === "ogg") ||
     (right.model !== null && findings.data !== undefined);
   const makeable =
@@ -592,6 +596,15 @@ function Detail(
           )}
         </>
       );
+  const unlicensed = right.font !== null && row.rights !== "cleared";
+  // 도트로 바꾸면 테두리가 새 그림으로 이어지지 않으므로, 만든 다음에 정하게 한다.
+  const nine = image && row.category === "ui" && sheet === null && !preview;
+  const sliced = right.recipe?.nodes[0]?.type === "nine_slice";
+  const slicer = nine && (
+    <button type="button" className="btn" onClick={() => setDialog("nine")}>
+      {sliced ? "늘어나는 부분 고치기" : "늘어나는 부분 정하기"}
+    </button>
+  );
   const view = moving && (
     <button type="button" className="btn" onClick={() => setFlat(!flat)}>
       {flat ? "움직임 보기" : "시트 전체 보기"}
@@ -649,6 +662,8 @@ function Detail(
               onParts={setParts}
             />
           </Suspense>
+        ) : right.font ? (
+          <FontView key={right.id} revisionId={right.id} font={right.font} />
         ) : (
           <div className="m-auto w-full max-w-xl p-6 pb-20">
             {sound ? (
@@ -760,7 +775,8 @@ function Detail(
           revision={right}
           findings={findings.data ?? []}
           unchecked={image && right.origin === "original"}
-          noun={image ? "그림" : sound ? "소리" : "모델"}
+          noun={image ? "그림" : right.font ? "폰트" : sound ? "소리" : "모델"}
+          unlicensed={unlicensed}
           onDecided={props.onDecided}
           onInfo={() => setSide("info")}
           onExport={() => go({ at: "export", revisionIds: [right.id] })}
@@ -771,6 +787,22 @@ function Detail(
           }
           more={(image && !makeable) || waiting ? more : undefined}
         >
+          {unlicensed && (
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-warn">
+                폰트는 취미로 만드는 게임에도 라이선스가 있어야 넣을 수
+                있습니다.
+              </p>
+              <button
+                type="button"
+                className="btn shrink-0"
+                onClick={() => setDialog("source")}
+              >
+                라이선스 적기
+              </button>
+            </div>
+          )}
+          {slicer && <div className="flex justify-end">{slicer}</div>}
           {order && (
             <div className="flex justify-end">
               <button
@@ -882,6 +914,17 @@ function Detail(
             props.notify(
               `“${saved.name}” 순서를 저장했습니다. 모든 에셋에서 그림을 여러 개 고르고 “저장한 순서로 하기”를 누르면 똑같이 합니다.`,
             );
+          }}
+        />
+      )}
+      {dialog === "nine" && (
+        <NineDialog
+          project={project}
+          revision={right}
+          onClose={() => setDialog(null)}
+          onSaved={(id) => {
+            setDialog(null);
+            pick(id);
           }}
         />
       )}
@@ -1051,6 +1094,23 @@ function Info(
           출처 고치기
         </button>
       </section>
+      {revision.font && (
+        <section className="panel space-y-2">
+          <h2>폰트 정보</h2>
+          <dl className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-y-1 select-text">
+            {fontFacts(revision.font).map(([name, value]) => (
+              <Fragment key={name}>
+                <dt className="text-soft">{name}</dt>
+                <dd className="break-words">{value}</dd>
+              </Fragment>
+            ))}
+          </dl>
+          <p className="text-soft">
+            파일에 적힌 그대로입니다. “게임에 넣기”는 참고만 하고, 실제로 써도
+            되는지는 라이선스를 따르세요.
+          </p>
+        </section>
+      )}
       {revision.model && (
         <section className="panel space-y-2">
           <h2>모델 정보</h2>
@@ -1353,7 +1413,9 @@ function Decide(props: {
   findings: Finding[];
   /** 원본 그림은 쓰기로 할 때 처음 검사한다. */
   unchecked: boolean;
-  noun: "그림" | "소리" | "모델";
+  noun: "그림" | "소리" | "모델" | "폰트";
+  /** 라이선스를 적어야 내보낼 수 있는 폰트. */
+  unlicensed: boolean;
   onDecided: (text: string) => void;
   onInfo: () => void;
   onExport: () => void;
@@ -1380,7 +1442,7 @@ function Decide(props: {
       props.onDecided(`${revision.file_name}: ${text}`);
     });
   const approved = revision.state === "approved";
-  const object = `${noun}${noun === "소리" ? "를" : "을"}`;
+  const object = `${noun}${noun === "소리" || noun === "폰트" ? "를" : "을"}`;
   const reason = (
     <Labeled label={errors.length ? "사유" : "메모"}>
       <textarea
@@ -1408,20 +1470,24 @@ function Decide(props: {
             className={
               errors.length
                 ? "text-bad"
-                : (props.unchecked && !approved) || unseen(revision)
+                : (props.unchecked && !approved) ||
+                    props.unlicensed ||
+                    unseen(revision)
                   ? "text-soft"
                   : "text-good"
             }
           >
             {findings.length
               ? findingSummary(findings)
-              : approved
-                ? "이제 내보낼 수 있습니다."
-                : unseen(revision)
-                  ? "검사에 걸린 것은 없습니다. 모양은 직접 보고 정하세요."
-                  : props.unchecked
-                    ? "규격에 맞는지는 “이 그림 쓰기”를 누르면 검사합니다."
-                    : "바로 쓸 수 있습니다. 걸린 것이 없습니다."}
+              : props.unlicensed
+                ? "글자 모양을 보고 정하세요. 내보내려면 라이선스도 적어야 합니다."
+                : approved
+                  ? "이제 내보낼 수 있습니다."
+                  : unseen(revision)
+                    ? "검사에 걸린 것은 없습니다. 모양은 직접 보고 정하세요."
+                    : props.unchecked
+                      ? "규격에 맞는지는 “이 그림 쓰기”를 누르면 검사합니다."
+                      : "바로 쓸 수 있습니다. 걸린 것이 없습니다."}
           </p>
           {findings.length > 0 && (
             <button type="button" className="link" onClick={props.onInfo}>

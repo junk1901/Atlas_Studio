@@ -12,7 +12,7 @@ use studio_storage::{
 };
 use studio_workflow::{
     base, character, exchange, export, handoff, jobs::JobSpec, license, matte::ModelFiles, model,
-    pipeline, review, serve, sheet, template, tiles, turntable,
+    pipeline, review, serve, sheet, template, tiles, turntable, ui,
 };
 use tauri::{
     AppHandle, Manager, State,
@@ -591,6 +591,23 @@ pub fn sheet_split(
     s.jobs()?.submit(&spec)
 }
 
+/// 늘려 쓸 때 그대로 둘 테두리. 정한 것이 없으면 그림을 보고 짐작한다.
+#[tauri::command(async)]
+pub fn nine_slice_suggest(s: S, revision_id: String) -> Result<NineSlice> {
+    ui::suggest(&*s.library()?, &revision_id)
+}
+
+#[tauri::command(async)]
+pub fn nine_slice(
+    s: S,
+    project_id: String,
+    revision_id: String,
+    slice: NineSlice,
+) -> Result<String> {
+    let spec = JobSpec::nine_slice(&*s.library()?, &project_id, &revision_id, slice)?;
+    s.jobs()?.submit(&spec)
+}
+
 #[tauri::command(async)]
 pub fn sheet_unfold(s: S, project_id: String, revision_id: String) -> Result<String> {
     let spec = JobSpec::sheet_unfold(&*s.library()?, &project_id, &revision_id)?;
@@ -928,6 +945,7 @@ fn export_request(
         usage: choice.usage,
         engine: choice.engine,
         maps: choice.maps,
+        ui_scale: choice.ui_scale,
         items: choice.items,
     })
 }

@@ -1,6 +1,7 @@
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use studio_core::{
-    AppError, ErrorCode, License, LicenseTerms, Result, RightsState, SourceInfo, SourceOrigin,
+    AppError, ErrorCode, License, LicenseTerms, Permission, Result, RightsState, SourceInfo,
+    SourceOrigin,
     license::{evaluate, strictest},
     new_id, now_ms,
 };
@@ -148,7 +149,22 @@ pub fn set_source(db: &Connection, asset_id: &str, s: &SourceInfo) -> Result<()>
 
 /// 이 에셋만의 권리 상태. 입력으로 쓴 다른 에셋은 보지 않는다.
 pub fn state(db: &Connection, asset_id: &str) -> Result<(RightsState, Vec<String>)> {
-    Ok(evaluate(&source(db, asset_id)?, &for_asset(db, asset_id)?))
+    let mut licenses = for_asset(db, asset_id)?;
+    // 폰트는 고치지 않고 그대로 넣으므로, 고치지 못하는 조건이어도 쓸 수 있다.
+    let font: bool = db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM revision r
+           JOIN revision_file f ON f.revision_id = r.id AND f.role = 'primary'
+           JOIN media_meta m ON m.blob_hash = f.blob_hash AND m.kind = 'font'
+         WHERE r.asset_id = ?1)",
+        [asset_id],
+        |r| r.get(0),
+    )?;
+    if font {
+        for l in &mut licenses {
+            l.terms.modification = Permission::Yes;
+        }
+    }
+    Ok(evaluate(&source(db, asset_id)?, &licenses))
 }
 
 /// 목록에서 거를 때 쓰는 값을 기록과 맞춘다. 이 에셋으로 만든 에셋의 값도 함께 바꾼다.

@@ -3,7 +3,7 @@ use studio_core::{AppError, ErrorCode, MediaKind, SupportGrade, palette};
 use crate::{
     Limits,
     decode::{Decoded, decode, is_animated},
-    layered, svg,
+    font, layered, svg,
 };
 
 /// 형식 판정에 필요한 앞부분 길이. ASE는 134바이트까지 봐야 안다.
@@ -24,7 +24,7 @@ pub struct Probe {
 
 /// 앞부분 바이트로 형식을 정한다. 확장자는 믿지 않는다.
 fn signature(b: &[u8]) -> Option<(&'static str, MediaKind)> {
-    use MediaKind::{Audio, Document, Image, Model, Other, Video};
+    use MediaKind::{Audio, Document, Font, Image, Model, Other, Video};
     let at = |offset: usize, magic: &[u8]| b.get(offset..).is_some_and(|b| b.starts_with(magic));
     Some(match b {
         // ASE는 파일 크기로 시작해 앞의 네 바이트가 무엇이든 될 수 있다. 다른 형식보다 먼저 본다.
@@ -49,6 +49,11 @@ fn signature(b: &[u8]) -> Option<(&'static str, MediaKind)> {
         _ if at(4, b"ftypM4A") || at(4, b"ftypM4B") => ("m4a", Audio),
         _ if at(4, b"ftyp") => ("mp4", Video),
         _ if at(0, b"\x1A\x45\xDF\xA3") => ("webm", Video),
+        _ if at(0, b"\0\x01\0\0") || at(0, b"true") => ("ttf", Font),
+        _ if at(0, b"OTTO") => ("otf", Font),
+        _ if at(0, b"ttcf") => ("ttc", Font),
+        _ if at(0, b"wOFF") => ("woff", Font),
+        _ if at(0, b"wOF2") => ("woff2", Font),
         _ if at(0, b"%PDF") => ("pdf", Document),
         _ if at(0, b"PK\x03\x04") => ("zip", Other),
         _ if at(0, b"MZ") => ("exe", Other),
@@ -71,6 +76,8 @@ fn find(bytes: &[u8], name: &str) -> Option<(&'static str, MediaKind)> {
     let ext = extension(name);
     let named = |e| ext.as_deref() == Some(e);
     match signature(bytes) {
+        // OTF에는 TTF와 같은 방식으로 그린 글자도 담을 수 있다.
+        Some(("ttf", _)) if named("otf") => Some(("otf", MediaKind::Font)),
         Some(("mp4", _)) if named("m4a") => Some(("m4a", MediaKind::Audio)),
         None if named("svg") && svg::looks_like(bytes) => Some(("svg", MediaKind::Image)),
         None if named("gltf") && bytes.trim_ascii_start().starts_with(b"{") => {
@@ -117,6 +124,8 @@ pub fn canonical(ext: &str) -> &str {
     }
 }
 
+/// 글자와 권리를 읽고 그대로 내보낼 수 있는 폰트.
+const FONTS: [&str; 2] = ["ttf", "otf"];
 const DECODABLE: [&str; 8] = ["png", "jpg", "webp", "bmp", "gif", "aseprite", "psd", "svg"];
 
 /// 화면이 원본 그대로 보여 주거나 들려줄 수 있는 형식의 MIME 이름. SVG는 바깥 파일을 가리킬 수 있어 뺀다.
@@ -133,6 +142,8 @@ pub fn mime(format: &str) -> Option<&'static str> {
         "ogg" => "audio/ogg",
         "mp4" => "video/mp4",
         "webm" => "video/webm",
+        "ttf" => "font/ttf",
+        "otf" => "font/otf",
         _ => return None,
     })
 }
@@ -149,7 +160,7 @@ pub fn format(bytes: &[u8], name: &str) -> String {
 /// 앞부분만 보고 파일 전체를 읽어야 하는지 알려 준다. 큰 영상이나 모델을 통째로 읽지 않기 위해서다.
 pub fn needs_full_read(header: &[u8], name: &str) -> bool {
     match find(header, name) {
-        Some((format, _)) => DECODABLE.contains(&format),
+        Some((format, _)) => DECODABLE.contains(&format) || FONTS.contains(&format),
         None => palette_format(name).is_some(),
     }
 }
@@ -204,6 +215,16 @@ pub fn probe(bytes: &[u8], name: &str, limits: &Limits) -> Probe {
     // 정보는 읽지 못하지만 Blender로 GLB를 만들 수 있다.
     if p.format == "blend" && found.is_some() {
         p.grade = SupportGrade::Transform;
+        return p;
+    }
+    if found.is_some_and(|(format, _)| FONTS.contains(&format)) {
+        match font::read(bytes) {
+            Ok(font) => {
+                p.grade = SupportGrade::Transform;
+                p.meta = serde_json::json!({ "schema_version": 1, "font": font });
+            }
+            Err(e) => p.error = Some(e),
+        }
         return p;
     }
     if !found.is_some_and(|(format, _)| DECODABLE.contains(&format)) {

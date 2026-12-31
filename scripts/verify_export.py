@@ -68,11 +68,20 @@ def problems(folder: Path) -> list[str]:
         elif "model" in item:
             # GLB의 머리말에는 전체 길이가 있다.
             actual["size"] = struct.unpack("<I", data[8:12])[0]
+        elif "font" in item:
+            if data[:4] not in (b"\0\1\0\0", b"true", b"OTTO"):
+                found.append(f"{item['path']}: 폰트가 아닙니다")
         else:
             # Vorbis의 첫 머리말에는 채널 수와 표본율이 있다.
             at = data.index(b"\x01vorbis") + 11
             actual["channels"], actual["sample_rate"] = struct.unpack("<BI", data[at : at + 5])
-        for t in [*item.get("textures", []), *item.get("engine_files", [])]:
+        for s in item.get("scales", []):
+            big = folder / s["path"]
+            if big.is_file() and struct.unpack(">II", big.read_bytes()[16:24]) != (s["width"], s["height"]):
+                found.append(f"{s['path']}: 크기가 다릅니다")
+            if [s["width"], s["height"]] != [v * s["scale"] for v in (actual["width"], actual["height"])]:
+                found.append(f"{s['path']}: 원래 크기의 {s['scale']}배가 아닙니다")
+        for t in [*item.get("textures", []), *item.get("engine_files", []), *item.get("scales", [])]:
             own = folder / t["path"]
             if not own.is_file():
                 found.append(f"{t['path']}: 파일이 없습니다")
