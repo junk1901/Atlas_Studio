@@ -58,7 +58,7 @@
 | winreg | 0.56.0 | MIT | - | Windows에 등록된 PATH 읽기. 빌드 도구가 이미 쓰던 것 | N | 5(먼저) |
 | process-wrap | 11.0.0 | Apache-2.0 OR MIT | 2026-11-24 | 자식 프로세스 관리(Job Object) | N | 2 |
 | ort | 2.0.0-rc.15 | MIT OR Apache-2.0 | 2026-10-19 | ONNX Runtime 연결 | N | 2 |
-| trash | 5.4.2 | MIT | 2026-12-13 | 휴지통 이동 | N | 2 |
+| trash | 5.4.2 | MIT | 2026-12-13 | 휴지통 이동. 더 관리하지 않는다고 적혀 있어 T6-01에서 넣지 않음(판단 350) | N | 보류 |
 | gltf | 1.4.1 | MIT OR Apache-2.0 | 2024-05-10 | glTF·GLB 읽기 | N | 3A |
 | tobj | 4.0.5 | MIT | 2026-08-02 | OBJ 읽기. ufbx가 OBJ도 읽어 T3A-01에서 넣지 않음 | N | 보류 |
 | ufbx | 0.11.8 | MIT OR Unlicense | 2026-12-13 | FBX·OBJ 읽기 | N | 3A |
