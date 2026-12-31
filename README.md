@@ -77,7 +77,7 @@
 | 3C | 몸, 동작, 붙이기, 면과 텍스처 | 완료 | [phase3.md](docs/verification/phase3.md) |
 | 4 | 워크플로 화면과 재사용 | 작업 순서 화면, 멈추고 확인하기, 순서와 규격을 파일로 주고받기, 다른 프로젝트에서 가져오기 완료 | [phase4.md](docs/verification/phase4.md) |
 | 5 | 소리, 타일, UI와 폰트, 캐릭터 파츠, 이펙트, Godot와 Unity로 내보내기 | 완료 | [phase5.md](docs/verification/phase5.md) |
-| 6 | 백업과 되살리기, 설치와 업데이트, 접근성, 속도, 고지문 | 백업과 되살리기, 안 쓰는 파일 정리, 업데이트와 재설치, 접근성 완료 | [phase6.md](docs/verification/phase6.md) |
+| 6 | 백업과 되살리기, 설치와 업데이트, 접근성, 속도, 고지문 | 백업과 되살리기, 안 쓰는 파일 정리, 업데이트와 재설치, 접근성, 속도 완료 | [phase6.md](docs/verification/phase6.md) |
 
 ## 문서
 
@@ -92,4 +92,10 @@
 
 ```powershell
 ./scripts/check.ps1
+```
+
+속도가 느려졌는지는 따로 잽니다(약 1분). 정한 시간보다 20% 넘게 느리면 실패합니다.
+
+```powershell
+cargo run --release -p studio-workflow --example bench
 ```
