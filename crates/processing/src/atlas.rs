@@ -271,6 +271,12 @@ pub fn unpack(sheet: &RgbaImage, meta: &SheetMeta) -> Result<Vec<Frame>> {
 /// 격자형 시트의 프레임 자리를 정한다. 칸이 남거나 모자라면 잘못 자른 것이므로 거부한다.
 pub fn split((w, h): (u32, u32), s: &SheetSplit) -> Result<SheetMeta> {
     let count = |side: u32, cell: u32| {
+        if s.tiles {
+            // Tiled와 같은 방식이다. 끝에 여백이 없거나 남아도 온전한 칸만 센다.
+            let inner = side.checked_sub(s.margin)?.checked_add(s.spacing)?;
+            let step = cell.checked_add(s.spacing)?;
+            return (cell > 0 && inner >= step).then(|| inner / step);
+        }
         let inner = side
             .checked_sub(s.margin.checked_mul(2)?)?
             .checked_add(s.spacing)?;
@@ -738,6 +744,7 @@ pub(crate) mod tests {
                 spacing,
                 duration_ms: 80,
                 rows,
+                tiles: false,
             };
             let meta = split(sheet.dimensions(), &s).unwrap();
             let names: Vec<_> = meta.frames.iter().map(|f| f.name.as_str()).collect();
@@ -779,6 +786,7 @@ pub(crate) mod tests {
             spacing: 0,
             duration_ms: 100,
             rows: vec![],
+            tiles: false,
         };
         for bad in [
             spec(15, 16, 0),
@@ -822,6 +830,7 @@ pub(crate) mod tests {
             spacing: 0,
             duration_ms: 100,
             rows: vec![],
+            tiles: false,
         };
         assert_eq!(split((256, 256), &one).unwrap().frames.len(), 1 << 16);
         let e = split((257, 256), &one).unwrap_err();

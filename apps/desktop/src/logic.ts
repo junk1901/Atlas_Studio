@@ -42,6 +42,7 @@ import type { RevisionState } from "./bindings/RevisionState";
 import type { RightsState } from "./bindings/RightsState";
 import type { Service } from "./bindings/Service";
 import type { ServicePlan } from "./bindings/ServicePlan";
+import type { SheetMeta } from "./bindings/SheetMeta";
 import type { SheetRow } from "./bindings/SheetRow";
 import type { SheetTag } from "./bindings/SheetTag";
 import type { Skeleton } from "./bindings/Skeleton";
@@ -1557,7 +1558,10 @@ export function firstAsk(
   if (r.format === "ogg" || (base && r.format === "glb")) return "decide";
   if (r.state !== "draft" && (review || r.state !== "in_review"))
     return "decide";
-  const type = r.recipe?.nodes[0]?.type ?? "";
+  const start = r.recipe?.nodes[0];
+  const type = start?.type ?? "";
+  // 타일셋은 대개 이미 도트로 그린 것이라 나누면 바로 쓴다.
+  if (start?.type === "sheet_split" && start.params.tiles) return "decide";
   // 텍스처까지 만든 모델은 모델째 게임에 넣으려는 것이고, 면을 다시 짠 것은 사람이 먼저 보아야 한다.
   if (type === "model_texture" || type === "model_retopo") return "decide";
   return r.origin === "original" || isModel(r.format) || PREPARED.includes(type)
@@ -1616,6 +1620,49 @@ export function gridSize(
   ];
   return columns && lines ? { columns, lines } : null;
 }
+
+/**
+ * 타일의 칸 수와 끝에 남는 픽셀. 한 칸이 안 되는 끝은 뺀다. Rust의 `atlas::split`, `tiles::check`와 같은 규칙이다.
+ */
+export function tileGrid(
+  width: number,
+  height: number,
+  cell: Area & { margin: number; spacing: number },
+) {
+  const { margin, spacing } = cell;
+  const cells = (side: number, one: number) => {
+    const n = Math.floor((side - margin + spacing) / (one + spacing || 1));
+    if (one < 1 || n < 1) return null;
+    const rest = side - margin - n * (one + spacing) + spacing;
+    return { n, rest: rest > Math.max(margin, spacing) ? rest - margin : 0 };
+  };
+  const [x, y] = [cells(width, cell.width), cells(height, cell.height)];
+  return x && y
+    ? { columns: x.n, lines: y.n, right: x.rest, bottom: y.rest }
+    : null;
+}
+
+/** 타일셋이면 타일 하나의 크기. 종류가 타일이고 모든 칸의 크기가 같아야 한다. */
+export function tileSize(
+  category: Category,
+  sheet: SheetMeta | null | undefined,
+): Area | null {
+  const first = sheet?.frames[0];
+  const even = sheet?.frames.every(
+    (f) => f.width === first?.width && f.height === first.height,
+  );
+  return category === "tile" && first && even ? sizeOf(first) : null;
+}
+
+/** 타일을 바꿀 때 쓸 도트 크기. 맵의 칸이 달라지지 않게 타일의 크기를 나누어떨어지게 하는 것만 고른다. */
+export function tileDot(tile: Area, preset: number): number {
+  const side = Math.max(tile.width, tile.height);
+  let dot = Math.max(preset, Math.round(side / 64), 1);
+  while (!splitsTile(tile, dot)) dot--;
+  return dot;
+}
+export const splitsTile = ({ width, height }: Area, dot: number) =>
+  width % dot === 0 && height % dot === 0;
 
 const DIRECTIONS = "S SSE SE ESE E ENE NE NNE N NNW NW WNW W WSW SW SSW".split(
   " ",

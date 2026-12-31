@@ -7,9 +7,9 @@ use ts_rs::TS;
 
 use crate::{
     AppError, BaseKind, Category, Decision, ExportEngine, ExportUsage, ImportOutcome, JobKind,
-    JobState, License, ModelAttach, ModelNormalize, NodeState, PortType, Recipe, RenderLook,
-    RevisionOrigin, RevisionState, Rights, RightsState, Service, ServicePlan, Severity, Skeleton,
-    SourceOrigin, StylePreset, SupportGrade, ToolKind, TurnVerdict,
+    JobState, License, MapEditor, MapLayerKind, ModelAttach, ModelNormalize, NodeState, PortType,
+    Recipe, RenderLook, RevisionOrigin, RevisionState, Rights, RightsState, Service, ServicePlan,
+    Severity, Skeleton, SourceOrigin, StylePreset, SupportGrade, ToolKind, TurnVerdict,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -499,6 +499,7 @@ pub struct ExportItemRequest {
 pub struct ExportChoice {
     pub usage: ExportUsage,
     pub engine: ExportEngine,
+    pub maps: MapEditor,
     pub items: Vec<ExportItemRequest>,
 }
 
@@ -512,6 +513,8 @@ pub struct ExportRequest {
     /// 내보낸 것을 쓸 곳.
     #[serde(default)]
     pub engine: ExportEngine,
+    #[serde(default)]
+    pub maps: MapEditor,
     /// 비우면 프로젝트의 승인된 그림, OGG, GLB를 모두 내보낸다.
     pub items: Vec<ExportItemRequest>,
 }
@@ -527,8 +530,12 @@ pub struct ExportPlanItem {
     pub sheet_path: Option<String>,
     /// 모델이면 엔진에 따로 넣는 텍스처의 경로.
     pub map_paths: Vec<String>,
-    /// 그림을 게임 엔진에서 바로 쓰게 하는 파일의 경로. Godot이면 장면, Unity면 설정과 프리팹이다.
+    /// 타일셋이면 타일 하나의 크기.
+    pub tile: Option<(u32, u32)>,
+    /// 그림을 게임 엔진이나 맵 편집기에서 바로 쓰게 하는 파일의 경로. Godot이면 장면, Unity면 설정과 프리팹이다.
     pub engine_paths: Vec<String>,
+    /// 같은 까닭의 파일이지만, 이미 있고 사람이 그 안에서 맵이나 충돌을 만들었을 수 있어 그대로 두는 것.
+    pub kept_paths: Vec<String>,
     pub rights: Rights,
 }
 
@@ -542,6 +549,43 @@ pub struct ExportPlan {
     pub conflicts: Vec<String>,
     /// 권리 문제로 이 용도로는 내보낼 수 없다.
     pub blocked: bool,
+}
+
+/// 맵이나 타일셋 파일에 든 것.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct MapInfo {
+    /// 만든 프로그램의 이름.
+    pub program: String,
+    pub version: Option<String>,
+    /// 맵의 크기(칸). 끝없는 맵이거나 레벨마다 다르면 없다.
+    pub size: Option<(u32, u32)>,
+    /// 한 칸의 크기(픽셀).
+    pub tile: Option<(u32, u32)>,
+    pub levels: Vec<String>,
+    pub layers: Vec<MapLayer>,
+    pub tilesets: Vec<MapTileset>,
+    /// 만든 사람이 붙인 속성의 이름.
+    pub properties: Vec<String>,
+    /// 이 앱이 모르는 항목. 원본에는 그대로 남아 있다.
+    pub unknown: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct MapLayer {
+    pub name: String,
+    pub kind: MapLayerKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct MapTileset {
+    pub name: String,
+    /// 가리키는 타일셋이나 그림 파일. 적힌 그대로다.
+    pub file: Option<String>,
+    pub tile: Option<(u32, u32)>,
+    pub count: Option<u32>,
 }
 
 /// 목록 조건. 비운 항목은 거르지 않는다.

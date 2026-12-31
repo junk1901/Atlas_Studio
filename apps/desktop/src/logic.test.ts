@@ -103,6 +103,9 @@ import {
   stepText,
   suggestDot,
   tagNames,
+  tileDot,
+  tileGrid,
+  tileSize,
   timeAgo,
   tripoTerms,
   turnSummary,
@@ -533,6 +536,30 @@ describe("스프라이트 시트", () => {
     });
     expect(gridSize(128, 64, { ...cell, margin: 99 })).toBeNull();
     expect(cellGuess(128, 96)).toEqual({ width: 32, height: 32 });
+  });
+  test("타일은 온전한 칸만 세고 남은 곳을 알린다", () => {
+    const cell = { width: 16, height: 16, margin: 1, spacing: 2 };
+    expect(tileGrid(77, 54, cell)).toEqual({
+      columns: 4,
+      lines: 3,
+      right: 5,
+      bottom: 0,
+    });
+    // 끝에 간격만큼 남은 것은 일부러 비운 자리다.
+    expect(tileGrid(34, 32, { ...cell, margin: 0 })?.right).toBe(0);
+    expect(tileGrid(10, 54, cell)).toBeNull();
+    expect(tileGrid(77, 54, { ...cell, width: 0 })).toBeNull();
+  });
+  test("타일의 도트 크기는 칸의 크기를 바꾸지 않는 것만 쓴다", () => {
+    const frames = [{ width: 16, height: 24 }];
+    const sheet = { frames, tags: [] } as never;
+    expect(tileSize("tile", sheet)).toEqual({ width: 16, height: 24 });
+    expect(tileSize("character", sheet)).toBeNull();
+    expect(tileSize("tile", null)).toBeNull();
+    const area = (n: number) => ({ width: n, height: n });
+    expect(tileDot(area(16), 1)).toBe(1);
+    expect(tileDot(area(16), 3)).toBe(2);
+    expect(tileDot(area(256), 1)).toBe(4);
   });
   test("번호가 빠지거나 크기가 다르면 알린다", () => {
     const rows = (...names: string[]) =>

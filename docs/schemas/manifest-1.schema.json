@@ -153,9 +153,22 @@
             "additionalProperties": false,
             "required": ["path", "sha256"],
             "properties": {
-              "path": { "type": "string", "pattern": "\\.(tscn|meta|prefab|controller)$" },
+              "path": { "type": "string", "pattern": "\\.(tscn|tres|tsx|ldtk|meta|prefab|controller)$" },
               "sha256": { "$ref": "#/$defs/hash" }
             }
+          }
+        },
+        "tileset": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["tile", "columns", "rows", "margin", "spacing", "empty"],
+          "properties": {
+            "tile": { "type": "array", "minItems": 2, "items": { "type": "integer", "minimum": 1 } },
+            "columns": { "type": "integer", "minimum": 1 },
+            "rows": { "type": "integer", "minimum": 1 },
+            "margin": { "type": "integer", "minimum": 0 },
+            "spacing": { "type": "integer", "minimum": 0 },
+            "empty": { "type": "array", "items": { "type": "integer", "minimum": 0 } }
           }
         },
         "waived_rules": { "type": "array", "items": { "type": "string" } },

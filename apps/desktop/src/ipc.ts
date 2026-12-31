@@ -31,6 +31,7 @@ import type { JobItem } from "./bindings/JobItem";
 import type { LibraryInfo } from "./bindings/LibraryInfo";
 import type { License } from "./bindings/License";
 import type { LicenseTerms } from "./bindings/LicenseTerms";
+import type { MapInfo } from "./bindings/MapInfo";
 import type { ModelAttach } from "./bindings/ModelAttach";
 import type { ModelNormalize } from "./bindings/ModelNormalize";
 import type { Motion } from "./bindings/Motion";
@@ -223,6 +224,9 @@ export const ipc = {
   pipelineRun: (projectId: string, revisionIds: string[], recipe: Recipe) =>
     call<string>("pipeline_run", { projectId, revisionIds, recipe }),
 
+  /** 맵이나 타일셋 파일에 든 것. 그런 파일이 아니면 없다. */
+  mapInfo: (revisionId: string) =>
+    call<MapInfo | null>("map_info", { revisionId }),
   sheetInfo: (revisionId: string) =>
     call<SheetMeta | null>("sheet_info", { revisionId }),
   /** 여러 그림을 시트 한 장으로 묶어 새 에셋으로 만든다. */

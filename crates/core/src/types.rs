@@ -148,6 +148,12 @@ str_enum!(
     ExportEngine { #[default] Generic = "generic", Godot = "godot", Unity = "unity", Unreal = "unreal" }
 );
 str_enum!(
+    /// 타일로 맵을 그릴 곳. `engine`이면 게임 엔진 안에서 그리므로 엔진의 파일만 준다.
+    #[derive(Default)]
+    MapEditor { #[default] Engine = "engine", Tiled = "tiled", Ldtk = "ldtk" }
+);
+str_enum!(MapLayerKind { Tiles = "tiles", Objects = "objects", Image = "image" });
+str_enum!(
     /// 노드 포트의 종류. 서로 다른 종류는 이을 수 없다.
     PortType {
         Image = "image", ImageSeq = "image_seq", Mask = "mask", Palette = "palette",

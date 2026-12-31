@@ -2,6 +2,7 @@
 import type { SheetRow } from "./SheetRow";
 
 /**
- * 시트를 같은 크기의 칸으로 나눈다. `rows`가 있으면 줄마다 동작과 방향의 이름을 붙인다.
+ * 시트를 같은 크기의 칸으로 나눈다. `rows`가 있으면 줄마다 동작과 방향의 이름을 붙인다. `tiles`면 타일셋이라,
+ * 한 칸이 안 되는 끝은 빼고 나눈다.
  */
-export type SheetSplit = { width: number, height: number, margin: number, spacing: number, duration_ms: number, rows: Array<SheetRow>, };
+export type SheetSplit = { width: number, height: number, margin: number, spacing: number, duration_ms: number, rows: Array<SheetRow>, tiles?: boolean, };

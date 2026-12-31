@@ -4,6 +4,8 @@ use std::collections::HashSet;
 
 use studio_core::{SheetFrame, SheetMeta, SheetTag, TagDirection};
 
+use crate::tiles::Tileset;
+
 /// 이보다 작은 그림은 도트로 보고, 키워도 흐려지지 않게 한다. 화면의 미리보기와 같은 값이다.
 pub(crate) const PIXEL_ART: u32 = 256;
 
@@ -21,6 +23,8 @@ pub struct Sprite<'a> {
     pub anchor: Option<(u32, u32)>,
     /// 끝나면 처음부터 되풀이한다.
     pub looped: bool,
+    /// 타일셋이면 칸이 놓인 규칙. 그때 `sheet`는 움직임이 아니라 타일이다.
+    pub tiles: Option<&'a Tileset>,
 }
 
 /// 엔진이 이름에 쓰지 못하는 글자를 바꾼다.

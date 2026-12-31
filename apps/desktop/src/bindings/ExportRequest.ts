@@ -2,12 +2,13 @@
 import type { ExportEngine } from "./ExportEngine";
 import type { ExportItemRequest } from "./ExportItemRequest";
 import type { ExportUsage } from "./ExportUsage";
+import type { MapEditor } from "./MapEditor";
 
 export type ExportRequest = { project_id: string, target_dir: string, usage: ExportUsage, 
 /**
  * 내보낸 것을 쓸 곳.
  */
-engine: ExportEngine, 
+engine: ExportEngine, maps: MapEditor, 
 /**
  * 비우면 프로젝트의 승인된 그림, OGG, GLB를 모두 내보낸다.
  */

@@ -74,8 +74,11 @@ import {
   SEVERITY,
   STATE,
   shownModel,
+  splitsTile,
   suggestDot,
   tagNames,
+  tileDot,
+  tileSize,
   unseen,
   wholeOf,
   wholeSize,
@@ -84,6 +87,7 @@ import {
   withStep,
   withWhole,
 } from "./logic";
+import { isMap, MapView } from "./map";
 import {
   AttachPanel,
   CharacterPanel,
@@ -105,6 +109,7 @@ import {
   DepthPanel,
   Player,
   SheetPanel,
+  TileDialog,
   useSheet,
   VectorPanel,
 } from "./sheet";
@@ -390,7 +395,8 @@ function Detail(
   const waiting = unseen(right);
   const whole = !preview && right.recipe ? wholeOf(right.recipe) : null;
   const found = preview?.findings ?? findings.data ?? [];
-  const moving = image && !preview && sheet && sheet.frames.length > 1;
+  const tile = tileSize(row.category, sheet);
+  const moving = image && !preview && !tile && sheet && sheet.frames.length > 1;
   // 방향이 여럿이면 하나씩 보여 준다.
   const part = tag ?? (sheet?.tags.length ? "0" : "all");
   const decidable =
@@ -563,6 +569,7 @@ function Detail(
             <FilePanel
               key={`sheet${right.id}`}
               project={project}
+              category={row.category}
               revision={right}
               onSaved={pick}
             />
@@ -648,6 +655,8 @@ function Detail(
               <SoundView revision={right} />
             ) : isVideo(right.format) ? (
               <VideoView revision={right} />
+            ) : isMap(right.format) ? (
+              <MapView revision={right} missing={detail.missing_files} />
             ) : (
               <p className="text-center">
                 {right.model
@@ -1546,6 +1555,7 @@ function Settings(props: {
   });
   const [edited, setEdited] = useState<Recipe | null>(null);
   const [choosing, setChoosing] = useState(false);
+  const [cutting, setCutting] = useState(false);
   const { error, run } = useAction();
   const job = useRevisionJob(onSaved);
   const turn = useRef(0);
@@ -1568,14 +1578,22 @@ function Settings(props: {
   );
   // 규격을 바꾼 뒤에는 지난 설정이 아니라 새 규격에서 시작한다.
   const same = props.from?.preset_revision_id === preset ? props.from : null;
-  const size = { width: base.width ?? 1, height: base.height ?? 1 };
+  // 타일셋은 타일의 크기를 그대로 둔다. 바뀌면 맵의 칸과 어긋난다.
+  const tile = tileSize(props.category, sheet.data);
+  const size = tile ?? { width: base.width ?? 1, height: base.height ?? 1 };
+  const fine = spec?.pixel_size ?? 1;
   const whole = (r: Recipe) =>
-    withWhole(r, wholeSize(size, suggestDot(size, spec?.pixel_size ?? 1)));
+    withWhole(
+      r,
+      wholeSize(size, tile ? tileDot(tile, fine) : suggestDot(size, fine)),
+    );
   // 프레임으로 나눈 시트는 프레임마다 규격의 칸에 맞춘다.
   const single = sheet.data === null;
   const first =
     start.data &&
-    (single && keepsSize(props.category) ? whole(start.data) : start.data);
+    ((single || tile) && keepsSize(props.category)
+      ? whole(start.data)
+      : start.data);
   const recipe = edited ?? same ?? first;
 
   if (!preset)
@@ -1632,7 +1650,7 @@ function Settings(props: {
         }
         about={
           base.recipe
-            ? `${base.recipe.nodes[0]?.type === "svg_raster" ? "SVG를 그린 그림" : base.recipe.nodes[0]?.type === "background_remove" ? "배경을 지운 그림" : "프레임으로 나눈 시트"}에서 바꿉니다.`
+            ? `${base.recipe.nodes[0]?.type === "svg_raster" ? "SVG를 그린 그림" : base.recipe.nodes[0]?.type === "background_remove" ? "배경을 지운 그림" : tile ? "타일로 나눈 그림" : "프레임으로 나눈 시트"}에서 바꿉니다.`
             : "원본은 그대로 두고 새 결과를 만듭니다."
         }
         actions={
@@ -1680,6 +1698,7 @@ function Settings(props: {
               value={String(kept.dot)}
               options={Object.fromEntries(
                 [...new Set([1, 2, 3, 4, 6, 8, 12, 16, kept.dot])]
+                  .filter((n) => !tile || splitsTile(tile, n))
                   .sort((a, b) => a - b)
                   .map((n) => [
                     String(n),
@@ -1700,6 +1719,15 @@ function Settings(props: {
               onChange={(method) => change(scale.key, { method })}
             />
           )}
+          {single && props.category === "tile" && (
+            <button
+              type="button"
+              className="btn mt-6 px-2"
+              onClick={() => setCutting(true)}
+            >
+              타일로 나누기
+            </button>
+          )}
           <button
             type="button"
             className="btn mt-6 max-w-32 min-w-28! px-2"
@@ -1711,6 +1739,14 @@ function Settings(props: {
           </button>
         </div>
         <ErrorBox error={error ?? job.error} />
+        {cutting && (
+          <TileDialog
+            project={project}
+            revision={base}
+            onClose={() => setCutting(false)}
+            onSaved={onSaved}
+          />
+        )}
       </Dock>
       {props.more.open && (
         <Side title="자세한 설정" onClose={props.more.toggle}>

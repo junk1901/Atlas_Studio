@@ -96,10 +96,16 @@ fn picture(out: &mut String, sprite: &Sprite<'_>, (w, h): (u32, u32), seed: &str
     let (mode, filter) = (if sprite.sheet.is_some() { 2 } else { 1 }, u8::from(!small));
     // 도트는 압축하면 색이 번진다.
     let compression = u8::from(!small);
-    let frames = sprite.sheet.map_or(&[][..], |s| &s.frames);
+    let all = sprite.sheet.map_or(&[][..], |s| &s.frames);
+    // 빈 타일은 뺀다. 남은 타일의 번호는 그대로다.
+    let shown = |i: &usize| sprite.tiles.is_none_or(|t| t.filled[*i]);
+    let frames: Vec<_> = (0..all.len()).filter(shown).map(|i| (i, &all[i])).collect();
+    // 타일은 Unity의 격자 한 칸(1)에 꼭 맞아야 한다.
+    let unit = sprite.tiles.map_or(100, |t| t.grid.tile.0);
     let base = sprite.image.strip_suffix(".png").unwrap_or(sprite.image);
-    let names: Vec<_> = (0..frames.len())
-        .map(|i| quoted(&format!("{base}_{i}")))
+    let names: Vec<_> = frames
+        .iter()
+        .map(|(i, _)| (*i, quoted(&format!("{base}_{i}"))))
         .collect();
     write!(
         out,
@@ -110,11 +116,11 @@ fn picture(out: &mut String, sprite: &Sprite<'_>, (w, h): (u32, u32), seed: &str
         writeln!(out, "  internalIDToNameTable: []")?;
     } else {
         writeln!(out, "  internalIDToNameTable:")?;
-        for (i, name) in names.iter().enumerate() {
+        for (i, name) in &names {
             writeln!(
                 out,
                 "  - first:\n      213: {}\n    second: {name}",
-                sprite_id(i)
+                sprite_id(*i)
             )?;
         }
     }
@@ -144,7 +150,7 @@ fn picture(out: &mut String, sprite: &Sprite<'_>, (w, h): (u32, u32), seed: &str
   spriteMeshType: 0
   alignment: 9
   spritePivot: {{x: {px}, y: {py}}}
-  spritePixelsToUnits: 100
+  spritePixelsToUnits: {unit}
   spriteBorder: {{x: 0, y: 0, z: 0, w: 0}}
   spriteGenerateFallbackPhysicsShape: 1
   alphaUsage: 1
@@ -171,7 +177,7 @@ fn picture(out: &mut String, sprite: &Sprite<'_>, (w, h): (u32, u32), seed: &str
     } else {
         writeln!(out, "    sprites:")?;
     }
-    for (i, (f, name)) in frames.iter().zip(&names).enumerate() {
+    for ((i, f), (_, name)) in frames.iter().zip(&names) {
         let (px, py) = pivot(sprite.anchor, (f.width, f.height), f.source);
         // Unity는 그림의 아래에서부터 센다.
         let (r, y) = (f.rect, h - f.rect.y - f.rect.h);
@@ -203,7 +209,7 @@ fn picture(out: &mut String, sprite: &Sprite<'_>, (w, h): (u32, u32), seed: &str
             r.w,
             r.h,
             guid(seed, &format!(".png#{i}")),
-            sprite_id(i)
+            sprite_id(*i)
         )?;
     }
     write!(
@@ -225,8 +231,8 @@ fn picture(out: &mut String, sprite: &Sprite<'_>, (w, h): (u32, u32), seed: &str
         writeln!(out, "    nameFileIdTable: {{}}")?;
     } else {
         writeln!(out, "    nameFileIdTable:")?;
-        for (i, name) in names.iter().enumerate() {
-            writeln!(out, "      {name}: {}", sprite_id(i))?;
+        for (i, name) in &names {
+            writeln!(out, "      {name}: {}", sprite_id(*i))?;
         }
     }
     writeln!(
@@ -501,6 +507,7 @@ mod tests {
             sheet,
             anchor: Some((16, 44)),
             looped: false,
+            tiles: None,
         };
         file(suffix, &sprite, (30, 64), seed)
     }

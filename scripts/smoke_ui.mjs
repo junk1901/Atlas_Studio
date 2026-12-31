@@ -944,6 +944,42 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
     const stopped = await run(`await press("그만두기"); return await wait("취소", async () => { const j = (await cmd("job_list"))[0]; return j.state !== "queued" && j.state !== "running" && j.state !== "awaiting_review" && j.state; })`);
     check("TC-M17-05 그만두면 이어서 하지 않는다", stopped === "cancelled", { stopped, quit });
   }
+  // 타일셋과 맵 (T5-02). 타일로 나누고, 엔진과 맵 편집기의 파일을 함께 내보낸다. 사람이 고친 파일은 덮지 않는다.
+  {
+    // 16픽셀 타일 다섯 칸씩 다섯 줄. 끝에 3픽셀이 남고, 마지막 칸은 비었다.
+    const picture = png(83, (x, y) => {
+      const [c, r, a, b] = [x >> 4, y >> 4, x & 15, y & 15];
+      return c > 4 || r > 4 || (c === 4 && r === 4) ? [0, 0, 0, 0] : [c * 50, r * 50, 40 + a * 6 + b * 6, 255];
+    });
+    writeFileSync(join(temp, "마을 타일.png"), picture);
+    pick(join(temp, "마을 타일.png"));
+    await run(`await press("모든 에셋"); await press("가져오기"); await press("파일 고르기"); await fill("분류", "타일"); await press("1개 가져오기"); await heading("마을 타일"); await press("타일로 나누기"); await fill("타일 너비", "200"); await see("타일이 그림보다 큽니다"); await fill("타일 너비", "16"); await see("타일 25개로 나눕니다. 한 줄에 5개씩 5줄입니다."); await see("오른쪽 3픽셀, 아래 3픽셀이 남아 뺍니다")`);
+    await shot("tile-split");
+    await run(`await press("나누기"); await see("이 그림을 쓸까요?"); await openSide("정보와 출처"); await see("빈 칸 1개는 타일로 쓰지 않습니다")`);
+    await shot("tile-done");
+    check("TC-M13-01 타일로 나누면 남은 곳과 빈 칸을 알린다", true);
+    const made = await run(`await press("고치기"); await see("타일로 나눈 그림에서 바꿉니다"); const dot = await control("도트 크기"); return { dot: dot.value, dots: [...dot.options].map((o) => o.value), size: all("select").some((s) => s.labels[0]?.innerText.includes("결과 크기")) }`);
+    await shot("tile-make");
+    check("TC-M13-01 타일의 크기는 바꾸지 않는다", !made.size && made.dots.every((d) => 16 % d === 0), made);
+    const game = join(temp, "타일 게임");
+    mkdirSync(game);
+    pick(game);
+    await run(`await press("도트 그림 만들기"); await see("이 그림을 쓸까요?"); await openSide("정보와 출처"); await wait("검사 통과", () => button("이 그림 쓰기")); await press("이 그림 쓰기"); await press("폴더로 내보내기"); await press(button("폴더 바꾸기") ? "폴더 바꾸기" : "내보낼 폴더 고르기"); await fill("용도", "비상업용"); await fill("쓸 게임 엔진", "Godot"); await see("함께 두는 파일: .tres, .tscn"); await fill("맵을 그릴 곳", "LDtk"); await see("함께 두는 파일: .tres, .tscn, .ldtk")`);
+    await shot("tile-export");
+    await run(`await press("1개 내보내기"); await see("폴더로 내보냈습니다")`);
+    const files = readdirSync(join(game, "tile")).sort();
+    check("TC-M13-03 고른 맵 편집기의 파일이 함께 나간다", [".ldtk", ".png", ".tres", ".tscn"].every((e) => files.includes(`마을 타일${e}`)), files);
+    const map = join(game, "tile", "마을 타일.ldtk");
+    writeFileSync(map, "사람이 그린 맵");
+    await run(`await press("처음으로"); await press("모든 에셋"); await mark("마을 타일"); await press("1개 내보내기"); await see("이미 있는 .tres, .tscn, .ldtk 파일은"); await tick("기존 파일"); await press("1개 내보내기"); await see("폴더로 내보냈습니다")`);
+    await shot("tile-again");
+    check("TC-M13-03 사람이 고친 맵은 다시 내보내도 남는다", readFileSync(map, "utf8") === "사람이 그린 맵");
+    writeFileSync(join(temp, "들판.tmx"), '<map version="1.10" tiledversion="1.12.2" width="30" height="20" tilewidth="16" tileheight="16"><properties><property name="배경음" value="a"/></properties><tileset firstgid="1" source="없는 것.tsx"/><layer name="바닥"/><objectgroup name="사람"/><future/></map>');
+    pick(join(temp, "들판.tmx"));
+    await run(`await press("모든 에셋"); await press("가져오기"); await press("파일 고르기"); await press("1개 가져오기"); await press("모든 에셋 보기"); await openTile("들판"); await heading("들판"); await see("30 × 20칸"); await see("바닥 (타일), 사람 (물체)"); await see("배경음"); await see("없는 것.tsx"); await see("future"); await see("원본에는 그대로 남아 있습니다")`);
+    await shot("map");
+    check("TC-M13-02 맵에 든 것과 모르는 항목, 빠진 파일을 보여 준다", true);
+  }
   const unknown = problems.filter((p) => p !== known);
   check("화면 오류와 막힌 요청이 없다", unknown.length === 0, unknown);
 }, { testServer: `http://127.0.0.1:${fake.address().port}` });

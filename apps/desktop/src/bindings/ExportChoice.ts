@@ -2,8 +2,9 @@
 import type { ExportEngine } from "./ExportEngine";
 import type { ExportItemRequest } from "./ExportItemRequest";
 import type { ExportUsage } from "./ExportUsage";
+import type { MapEditor } from "./MapEditor";
 
 /**
  * 내보내는 화면에서 고른 것.
  */
-export type ExportChoice = { usage: ExportUsage, engine: ExportEngine, items: Array<ExportItemRequest>, };
+export type ExportChoice = { usage: ExportUsage, engine: ExportEngine, maps: MapEditor, items: Array<ExportItemRequest>, };

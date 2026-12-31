@@ -26,6 +26,7 @@ pub mod sound;
 pub mod template;
 #[cfg(test)]
 mod testing;
+pub mod tiles;
 pub mod turntable;
 
 use std::sync::Arc;
