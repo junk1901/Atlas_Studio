@@ -1174,8 +1174,12 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems, library }) =
     const after = await run(`await press("되살린 라이브러리 열기"); await wait("되살린 라이브러리", async () => (await cmd("library_status")).root?.endsWith("되살린 것"));
       return { count: ${count}, page: (await cmd("asset_list", { filter: { project_id: null, category: null, rights: null, state: null, text: "버릴 그림", deleted: false, approved: false }, after: null })).rows.length }`);
     check("TC-M24-06 백업한 때의 에셋이 그대로 돌아온다", after.count === before && after.page === 1, { before, after });
+    const lost = join(process.env.LOCALAPPDATA, "io.github.junk1901.assetstudio", "에셋");
+    pick(lost);
+    await run(`await press("설정"); await see("ATLAS STUDIO 버전 "); await press("다른 라이브러리 열기"); await see("앱을 지울 때 함께 지워질 수 있습니다")`);
+    check("TC-M01-04 앱을 지울 때 지워질 수 있는 폴더에는 라이브러리를 만들지 않는다", !existsSync(lost), lost);
     pick(library);
-    await run(`await press("설정"); await press("다른 라이브러리 열기"); await wait("전에 쓰던 라이브러리", async () => (await cmd("library_status")).root?.endsWith("예제 라이브러리"))`);
+    await run(`await press("다른 라이브러리 열기"); await wait("전에 쓰던 라이브러리", async () => (await cmd("library_status")).root?.endsWith("예제 라이브러리"))`);
   }
   const unknown = problems.filter((p) => p !== known);
   check("화면 오류와 막힌 요청이 없다", unknown.length === 0, unknown);

@@ -943,6 +943,8 @@ pub struct ModelFile {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct SettingsView {
+    /// 앱의 버전.
+    pub version: String,
     pub limits: ResourceLimits,
     /// 비웠을 때 쓰는 값.
     pub usual: ResourceLimits,

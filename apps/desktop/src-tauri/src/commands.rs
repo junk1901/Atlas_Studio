@@ -13,7 +13,7 @@ use studio_storage::{
 };
 use studio_workflow::{
     base, character, edit, exchange, export, handoff, jobs::JobSpec, license, matte::ModelFiles,
-    model, parts, pipeline, review, serve, sheet, template, tiles, turntable, ui, vfx,
+    model, parts, pipeline, review, serve, settings, sheet, template, tiles, turntable, ui, vfx,
 };
 use tauri::{
     AppHandle, Manager, State,
@@ -65,8 +65,23 @@ pub fn library_create(app: AppHandle, s: S, token: Option<String>) -> Result<Lib
         Some(token) => s.path(&token)?,
         None => app.path().home_dir()?.join("AssetStudio"),
     };
+    // 이미 있는 라이브러리는 어디에 있든 연다.
+    if !path.join("catalog.db").is_file() {
+        keep_safe(&app, &path)?;
+    }
     s.create_library(&path)?;
     Ok(library_info(&app, &s))
+}
+
+/// 앱을 지울 때 함께 지워질 수 있는 곳에는 새로 두지 않는다.
+fn keep_safe(app: &AppHandle, folder: &std::path::Path) -> Result<()> {
+    let data = app.path().app_local_data_dir()?;
+    if settings::lost_on_uninstall(folder, &data) {
+        return Err(AppError::new(ErrorCode::InvalidInput).with_detail(
+            "이 폴더는 앱을 지울 때 함께 지워질 수 있습니다. 다른 폴더를 골라 주세요",
+        ));
+    }
+    Ok(())
 }
 
 // ---- 백업과 정리
@@ -91,6 +106,7 @@ fn report(channel: &Channel<CopyProgress>) -> impl Fn(CopyProgress) + '_ {
 /// 토큰이 없으면 지난번에 백업한 곳에 한다.
 #[tauri::command(async)]
 pub fn backup_save(
+    app: AppHandle,
     s: S,
     token: Option<String>,
     channel: Channel<CopyProgress>,
@@ -103,6 +119,7 @@ pub fn backup_save(
             None => return Err(ErrorCode::NotFound.into()),
         },
     };
+    keep_safe(&app, &folder)?;
     let made = s.copy(|cancel| backup::save(&lib, &folder, cancel, &report(&channel)))?;
     let last = LastBackup {
         folder: made.folder.clone(),
@@ -151,6 +168,7 @@ pub fn backup_restore(
         Some(token) => s.path(&token)?,
         None => restore_to(&app)?,
     };
+    keep_safe(&app, &to)?;
     let report = s.copy(|cancel| backup::restore(&from, &id, &to, cancel, &report(&channel)))?;
     let library = s.remember(vec![to]);
     Ok(Restored { report, library })

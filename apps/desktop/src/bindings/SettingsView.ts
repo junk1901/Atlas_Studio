@@ -4,7 +4,11 @@ import type { ModelFile } from "./ModelFile";
 import type { ResourceLimits } from "./ResourceLimits";
 import type { ToolInfo } from "./ToolInfo";
 
-export type SettingsView = { limits: ResourceLimits, 
+export type SettingsView = { 
+/**
+ * 앱의 버전.
+ */
+version: string, limits: ResourceLimits, 
 /**
  * 비웠을 때 쓰는 값.
  */
