@@ -677,8 +677,9 @@ export default function Viewer(props: {
         ))}
         <StageChips />
       </div>
-      <p className="pointer-events-none absolute bottom-14 left-4 text-xs opacity-70">
-        끌어서 돌리고, 휠로 확대하고, 오른쪽 버튼으로 끌어서 옮깁니다.
+      <p className="pointer-events-none absolute bottom-14 left-4 text-xs opacity-80">
+        끌어서 돌리고, 휠로 확대하고, 오른쪽 버튼으로 끌어서 옮깁니다. 키보드는
+        Shift와 화살표로 돌리고 화살표로 옮깁니다.
       </p>
     </>
   );

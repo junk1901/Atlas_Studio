@@ -6,7 +6,14 @@ import {
   Settings,
   X,
 } from "lucide-react";
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import {
+  Fragment,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { AssetScreen } from "./asset";
 import { BasesScreen } from "./bases";
 import type { AppError } from "./bindings/AppError";
@@ -38,6 +45,7 @@ import {
   type Ask,
   isActive,
   jobProgress,
+  jobStatus,
   jobTitle,
   type Step,
   stepAt,
@@ -222,6 +230,10 @@ function Shell({ root, projects }: { root: string; projects: Project[] }) {
     };
   }, [go]);
 
+  const asset = route.at === "asset" ? (route.ids[route.index] ?? null) : null;
+  const main = useRef<HTMLElement>(null);
+  useFocusOnMove(main, asset ?? route.at);
+
   if (!project)
     return (
       <main className="grid h-full place-items-center p-6">
@@ -240,7 +252,6 @@ function Shell({ root, projects }: { root: string; projects: Project[] }) {
     setBatches((old) => addBatch(old, picked));
     go({ at: "import" });
   };
-  const asset = route.at === "asset" ? (route.ids[route.index] ?? null) : null;
   return (
     <div className="flex h-full flex-col">
       <header className="grid h-15 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-3 border-b border-line bg-panel px-4">
@@ -294,7 +305,6 @@ function Shell({ root, projects }: { root: string; projects: Project[] }) {
             <button
               key={key}
               type="button"
-              aria-label={name}
               title={name}
               aria-current={
                 route.at === key || (key === "orders" && route.at === "order")
@@ -305,7 +315,7 @@ function Shell({ root, projects }: { root: string; projects: Project[] }) {
               onClick={() => go(to)}
             >
               <Icon size={18} aria-hidden />
-              <span className="hidden whitespace-nowrap min-[1200px]:inline">
+              <span className="whitespace-nowrap max-[1200px]:sr-only">
                 {name}
               </span>
               {key === "jobs" && <RunningJob />}
@@ -313,8 +323,9 @@ function Shell({ root, projects }: { root: string; projects: Project[] }) {
           ))}
         </nav>
       </header>
-      <main className="flex min-h-0 flex-1 flex-col">
+      <main ref={main} className="flex min-h-0 flex-1 flex-col">
         <div aria-live="polite">
+          <JobNews />
           {notice.text && (
             <p className="flex items-center gap-3 border-b border-line bg-raised px-5 py-2">
               <span className="flex-1">{notice.text}</span>
@@ -508,6 +519,47 @@ function Steps(props: {
       ))}
     </nav>
   );
+}
+
+/**
+ * 화면이 바뀌면 새 화면의 제목으로 초점을 옮긴다. 화면 낭독기가 어디로 왔는지 읽고, Tab이 그다음부터 이어진다.
+ * 목록으로 돌아오면 보던 에셋에서 이어 간다.
+ */
+function useFocusOnMove(main: RefObject<HTMLElement | null>, here: string) {
+  const before = useRef(here);
+  useEffect(() => {
+    if (before.current === here) return;
+    before.current = here;
+    const move = () => {
+      const to =
+        (here === "library" && main.current?.querySelector("[role=listbox]")) ||
+        main.current?.querySelector("h1");
+      if (!(to instanceof HTMLElement)) return false;
+      if (to.tagName === "H1") to.tabIndex = -1;
+      to.focus({ preventScroll: true });
+      return true;
+    };
+    if (move() || !main.current) return;
+    // 내용을 읽은 뒤에 제목이 나오는 화면도 있다.
+    const watch = new MutationObserver(() => move() && watch.disconnect());
+    watch.observe(main.current, { childList: true, subtree: true });
+    return () => watch.disconnect();
+  }, [main, here]);
+}
+
+/** 돌던 작업이 끝나거나 멈추면 화면 낭독기에 알린다. 눈으로는 "작업" 아래의 막대로 본다. */
+function JobNews() {
+  const jobs = useJobs().data;
+  const seen = useRef<string>(undefined);
+  const [news, setNews] = useState("");
+  useEffect(() => {
+    const running = jobs?.findLast((j) => isActive(j.state));
+    const ended = jobs?.find((j) => j.id === seen.current);
+    if (running) setNews("");
+    else if (ended) setNews(`${jobTitle(ended)}: ${jobStatus(ended)}`);
+    seen.current = running?.id;
+  }, [jobs]);
+  return <p className="sr-only">{news}</p>;
 }
 
 /** 도는 작업이 있으면 "작업" 아래에 얼마나 했는지, 멈춰 기다리면 점을 보여 준다. */

@@ -78,6 +78,9 @@ export async function discard(temp) {
   }
 }
 
+/** 값을 넣거나 누를 수 있는 것. 화면 낭독기가 이것들의 이름을 읽는다. */
+const CONTROLS = new Set(["button", "link", "textbox", "searchbox", "combobox", "checkbox", "radio", "slider", "spinbutton", "listbox", "option", "progressbar", "image", "dialog", "Date", "DisclosureTriangle"]);
+
 /** 앱을 한 번 켜서 `body`에 다루는 함수들을 넘기고, 끝나면 닫는다. */
 export async function launch(port, exe, args, env, body) {
   const app = spawn(exe, args, {
@@ -167,13 +170,62 @@ export async function launch(port, exe, args, env, body) {
       // 에셋 화면 오른쪽의 "정보와 출처"나 "자세한 설정"을 연다.
       window.openSide = async (name) => { const b = await wait("버튼 " + name, () => button(name)); if (b.ariaExpanded !== "true") b.click(); await see(name); };
       window.all = all;`);
+    await run(`
+      const box = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true });
+      const rgba = (color) => { box.clearRect(0, 0, 1, 1); box.fillStyle = color; box.fillRect(0, 0, 1, 1); const [r, g, b, a] = box.getImageData(0, 0, 1, 1).data; return [r, g, b, a / 255]; };
+      const over = ([r, g, b, a], [x, y, z]) => [r * a + x * (1 - a), g * a + y * (1 - a), b * a + z * (1 - a), 1];
+      const light = (c) => { const [r, g, b] = c.map((v) => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+      window.ratio = (a, b) => { const [x, y] = [light(a), light(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+      /** 겹쳐진 바탕색을 아래부터 칠한다. 그림이 깔린 곳은 잴 수 없어 건너뛴다. */
+      window.ground = (el) => { const up = []; for (let e = el; e; e = e.parentElement) up.push(getComputedStyle(e)); let c = [11, 13, 16, 1]; for (const s of up.reverse()) { if (s.backgroundImage !== "none") return null; c = over(rgba(s.backgroundColor), c); } return c; };
+      window.seen = (el) => { const b = el.getBoundingClientRect(); return b.width > 1 && b.height > 1 && el.checkVisibility({ opacityProperty: true, visibilityProperty: true }); };
+      window.faint = () => {
+        const bad = []; const root = scope(); const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        while (walk.nextNode()) {
+          const el = walk.currentNode.parentElement; const text = walk.currentNode.data.trim();
+          if (!text || !seen(el) || el.closest(":disabled, option, script, style")) continue;
+          const back = ground(el); if (!back) continue;
+          const s = getComputedStyle(el); let alpha = 1; for (let e = el; e; e = e.parentElement) alpha *= getComputedStyle(e).opacity;
+          const [r, g, b, a] = rgba(s.color); const size = parseFloat(s.fontSize); const big = size >= 24 || (size >= 18.66 && s.fontWeight >= 700);
+          const now = ratio(over([r, g, b, a * alpha], back), back);
+          if (now < (big ? 3 : 4.5)) bad.push(text.slice(0, 40) + " " + now.toFixed(2));
+        }
+        return [...new Set(bad)];
+      };
+      /** 글을 적는 칸은 테두리가 보여야 어디를 눌러야 하는지 안다. */
+      window.edges = () => [...new Set(all("input:not([type=checkbox], [type=range], [type=radio]), select, textarea", scope()).filter((el) => seen(el) && !el.disabled).map((el) => {
+        const back = el.parentElement && ground(el.parentElement); if (!back) return null;
+        const now = ratio(over(rgba(getComputedStyle(el).borderTopColor), back), back); return now < 3 ? (el.ariaLabel ?? el.labels?.[0]?.textContent ?? el.tagName) + " " + now.toFixed(2) : null; }).filter(Boolean))];`);
+    const found = { nameless: [], faint: [], edges: [], h1: [] };
+    let audited = 0;
+    /** 지금 보이는 화면을 잰다. */
+    const audit = async (screen) => {
+      audited++;
+      const { nodes } = await send("Accessibility.getFullAXTree");
+      for (const n of nodes) {
+        if (n.ignored || !CONTROLS.has(n.role?.value) || n.name?.value?.trim()) continue;
+        const { node } = await send("DOM.describeNode", { backendNodeId: n.backendDOMNodeId }).catch(() => ({ node: {} }));
+        found.nameless.push(`${screen}: ${n.role.value} ${node.localName} ${(node.attributes ?? []).join(" ").slice(0, 100)}`);
+      }
+      const seen = await run(`return { faint: faint(), edges: edges(), h1: all("h1", scope()).length }`);
+      found.faint.push(...seen.faint.map((t) => `${screen}: ${t}`));
+      found.edges.push(...seen.edges.map((t) => `${screen}: ${t}`));
+      if (seen.h1 !== 1) found.h1.push(`${screen}: ${seen.h1}`);
+    };
     const shot = async (name) => {
+      await audit(name);
       if (!shots) return;
       await sleep(400);
       const { data } = await send("Page.captureScreenshot", { format: "png" });
       writeFileSync(join(shots, `${name}.png`), Buffer.from(data, "base64"));
     };
     await body({ app, exited, send, run, shot, problems });
+    if (audited) {
+      check(`화면 ${audited}곳에서 누르고 고르는 것에 모두 이름이 있다`, !found.nameless.length, found.nameless);
+      check(`화면 ${audited}곳에서 글자가 바탕보다 4.5배 넘게 밝거나 어둡다`, !found.faint.length, found.faint);
+      check(`화면 ${audited}곳에서 글을 적는 칸의 테두리가 3배 넘게 밝다`, !found.edges.length, found.edges);
+      check(`화면 ${audited}곳에 큰 제목이 하나씩 있다`, !found.h1.length, found.h1);
+    }
     socket.close();
   } catch (e) {
     check("실행", false, String(e));

@@ -436,6 +436,7 @@ function Editor(props: Screen & { order: Order }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      <h1 className="sr-only">{name}</h1>
       <div className="flex items-center gap-3 border-b border-line px-4 py-2.5">
         <button
           type="button"

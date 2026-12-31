@@ -78,6 +78,7 @@ export function PartsScreen({
     );
   return (
     <div className="work">
+      <h1 className="sr-only">캐릭터 파츠</h1>
       <div className="view stage">
         <ErrorBox error={shown.error} />
         {image && sheet ? (

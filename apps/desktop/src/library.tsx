@@ -557,6 +557,7 @@ export function Grid(props: {
       role="listbox"
       tabIndex={0}
       aria-label="에셋 목록"
+      aria-description="화살표로 옮기고, Enter로 열고, 스페이스로 고릅니다."
       aria-multiselectable
       aria-activedescendant={rows[focus] && `asset-${rows[focus].id}`}
       className="group min-h-0 flex-1 overflow-y-scroll outline-none!"
@@ -613,7 +614,7 @@ export function Grid(props: {
                     className={`absolute top-2 right-2 grid size-6 place-items-center rounded-md border ${
                       on
                         ? "border-key bg-key text-ground"
-                        : `border-[#525866] bg-ground/80 hover:border-key ${selected.size ? "" : "opacity-0 group-hover/card:opacity-100"}`
+                        : `border-[#525866] bg-ground/80 hover:border-key ${selected.size ? "" : `opacity-0 group-hover/card:opacity-100 ${index === focus ? "group-focus-visible:opacity-100" : ""}`}`
                     }`}
                     onClick={(e) => {
                       e.stopPropagation();
